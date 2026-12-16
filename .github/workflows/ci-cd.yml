@@ -1,0 +1,96 @@
+name: Virtual office CI/CD
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and verify virtual office
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      artifact-digest: ${{ steps.upload.outputs.artifact-digest }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: server/pom.xml
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '24'
+      - name: Build and test server
+        run: mvn --batch-mode --no-transfer-progress -f server/pom.xml verify
+      - name: Test office navigation and deployment controls
+        run: |
+          node tools/test-nav.mjs
+          bash -n infra/deploy-release.sh
+          for script in scripts/*.sh; do bash -n "$script"; done
+          shellcheck infra/deploy-release.sh scripts/*.sh
+          python3 -m unittest discover -s tests -v
+      - name: Build Linux ARM64 image and test with isolated PostgreSQL
+        env:
+          SEAT_IMAGE: change-seats:${{ github.sha }}
+        run: |
+          docker build --pull --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$SEAT_IMAGE" .
+          bash scripts/check-ci.sh
+      - name: Package verified image
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: |
+          mkdir -p .release
+          docker save "change-seats:$GITHUB_SHA" | gzip -1 > .release/image.tar.gz
+          cp infra/compose.production.yml infra/deploy-release.sh scripts/check-http.sh .release/
+      - uses: actions/upload-artifact@v7.0.2
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        id: upload
+        with:
+          name: virtual-office-${{ github.sha }}-${{ github.run_attempt }}
+          path: .release/
+          include-hidden-files: true
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+
+  deploy:
+    name: Deploy virtual office to AWS
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: virtual-office-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Authenticate to AWS using OIDC
+        uses: aws-actions/configure-aws-credentials@v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::373515081815:role/github-actions-nbs-portal-deploy
+          role-session-name: seats-${{ github.run_id }}-${{ github.run_attempt }}
+          aws-region: ap-northeast-1
+          allowed-account-ids: '373515081815'
+      - name: Deploy verified artifact through SSM
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.build.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ needs.build.outputs.artifact-digest }}
+        run: python3 scripts/deploy-ssm.py
+      - name: Check public HTTPS
+        run: bash scripts/check-http.sh https://seats.nittohbs.com

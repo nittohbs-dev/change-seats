@@ -1,0 +1,26 @@
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: seatapp
+      POSTGRES_USER: seatapp
+      POSTGRES_PASSWORD: isolated-ci-password
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U seatapp -d seatapp']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    tmpfs:
+      - /var/lib/postgresql/data
+  app:
+    image: ${SEAT_IMAGE:?Set the test image}
+    ports:
+      - '127.0.0.1:18084:8081'
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/seatapp
+      DB_USER: seatapp
+      DB_PASSWORD: isolated-ci-password
+      SEAT_ADMIN_PASSWORD: isolated-ci-admin
+    depends_on:
+      db:
+        condition: service_healthy

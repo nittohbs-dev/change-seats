@@ -1,0 +1,30 @@
+# Existing EC2 database, secrets and networks are retained. Only app is managed here.
+name: seat-app
+services:
+  app:
+    image: ${SEAT_IMAGE:?Set the verified image tag or rollback image ID}
+    ports:
+      - '127.0.0.1:8084:8081'
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/seatapp
+      DB_USER: seatapp
+      DB_PASSWORD: ${DB_PASSWORD:?Existing host .env is required}
+      SEAT_ADMIN_PASSWORD: ${SEAT_ADMIN_PASSWORD:-}
+      SEAT_KAIJU_IDS: ${SEAT_KAIJU_IDS:-xxxxx}
+    networks:
+      default:
+      public_proxy:
+        aliases: [change-seats]
+    restart: unless-stopped
+    logging:
+      driver: local
+      options:
+        max-size: '10m'
+        max-file: '3'
+networks:
+  default:
+    external: true
+    name: seat-app_default
+  public_proxy:
+    external: true
+    name: nbs-public-proxy
