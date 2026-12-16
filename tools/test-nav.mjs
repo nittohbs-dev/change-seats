@@ -4,7 +4,7 @@
 //  3. 別々に作った計算（別の端末を想定）で、同じ時刻なら同じ位置になるか
 import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
-import { OfficeNav, TURN_MS, KAIJU, speechAt, SPEECH_SLOT_S, SPEECH_SHOW_S } from '../web/office-nav.js';
+import { OfficeNav, TURN_MS, KAIJU, teamWins, speechAt, SPEECH_SLOT_S, SPEECH_SHOW_S } from '../web/office-nav.js';
 import { LINES } from '../web/office-lines.js';
 
 const read = (f) => JSON.parse(readFileSync(new URL('../web/' + f, import.meta.url), 'utf8'));
@@ -124,11 +124,11 @@ check(diff === 0, `別々に作った計算でも、同じ時刻は同じ位置�
       `${activity} の滞在位置・動作・表示が別の端末と一致する`);
     check(back.state === 'sit' && !back.hidden && !nav.poses(at, []).has(id),
       `${activity} の後はターン内に席に戻り、途中で帰社した人は消える`);
-    const alarm = nav.kaijuPlan(at, solo), escape = alarm.items[0];
-    const panic = nav.poses(at + 30000, solo, at).get(id);
-    check(escape?.moving && Math.hypot(escape.from[0] - p.x, escape.from[1] - p.y) < 0.5 &&
-      panic.state === 'panic' && !panic.hidden && nav.poses(alarm.end + 1, solo, at).get(id).state === 'sit',
-      `${activity} の途中に怪獣が現れたら滞在先から逃げ、復旧後に席に戻る`);
+    const alarm = nav.kaijuPlan(at, solo), member = alarm.items[0];
+    const battle = nav.poses(at + KAIJU.CHARGE_S * 1000, solo, at).get(id);
+    check(member?.moving && Math.hypot(member.from[0] - p.x, member.from[1] - p.y) < 0.5 &&
+      battle.state === 'battle' && !battle.hidden && nav.poses(alarm.end + 1, solo, at).get(id).state === 'sit',
+      `${activity} の途中に怪獣が現れたら滞在先から集合し、決着後に席に戻る`);
   }
 }
 
@@ -243,23 +243,39 @@ check(sdiff === 0, '同じ時刻なら、同じ人が同じセリフを話す（
   check(fseen > 0 && fdiff === 0, `別々に作った計算でも、喧嘩の相手・時刻・勝ち負け・位置が同じ（喧嘩の場面 ${fseen} 回を比較、違い: ${fdiff}）`);
 }
 
-// ---- 8. 怪獣が出た時（全員が逃げて、3分後に元に戻ったら席へ戻る） ----
+// ---- 8. 怪獣が出た時（押した時点の出勤メンバーが集合し、勝っても負けても自席へ戻る） ----
 {
   const full = ids.map((id) => ({ id, since: 0 }));
   const at = 1793400000123;
+  const times = Array.from({ length: 10000 }, (_, i) => at + i);
+  const wins = times.filter(teamWins).length;
+  check(wins > 4500 && wins < 5500, `怪獣戦の勝率はほぼ半々（10000回のうち ${wins} 回勝利）`);
+  check(ids.every((_, i) => {
+    const n = i + 1, spots = nav.battleSpots(n).slice(0, n);
+    return spots.length === n && (n > 9 || spots.every((p) => p[1] === spots[0][1])) &&
+      spots.every((p, j) => nav.clear(...p, 2) && spots.slice(j + 1).every((q) => Math.hypot(p[0] - q[0], p[1] - q[1]) > 5));
+  }), '1～24人の全員に家具や人と重ならない集合場所があり、9人までは横一列に並ぶ');
   const plan = nav.kaijuPlan(at, full);
-  check(plan.items.length === 24, `怪獣が出た時、24人全員に逃げる予定がある（${plan.items.length}人）`);
-  check(new Set(plan.items.map((p) => p.spot.join())).size === 24, '逃げ場所が人ごとに散らばる（重ならない）');
-  const states = (sec) => { const c = {}; for (const p of nav.poses(at + sec * 1000, full, at).values()) c[p.state] = (c[p.state] ?? 0) + 1; return c; };
-  check(states(1).sit === 24, '怪獣が出た直後（1秒）は、まだ座っている');
-  check(states(30).panic === 24, '30秒後には、全員が逃げ場所で慌てている');
-  check(states(170).panic === 24, '3分の直前（170秒）まで、逃げ場所にいる');
-  const back = (plan.end - at) / 1000;
-  check(back > KAIJU.RESTORE_S && back < KAIJU.RESTORE_S + 40, `元に戻ってから、${(back - KAIJU.RESTORE_S).toFixed(0)}秒で全員が席に戻る`);
-  const after = Math.ceil(plan.end / TURN_MS) * TURN_MS;
-  check(states((plan.end - at) / 1000 + 0.5).sit === 24, '全員が席に戻ったあと、次のターンまでは座ったまま');
-  check([...nav.poses(after + 1, full, at).values()].every((p) => p.state === 'sit' || p.state === 'standup'), 'その次のターンから、ふだんの動きに戻る');
-  // 逃げる道・戻る道が、家具・壁を通らない（最初の「席 → 立つ場所」と最後の「立つ場所 → 席」は自分の椅子の中なので除く）
+  check(plan.items.length === 24, `怪獣が出た時、24人全員に集合予定がある（${plan.items.length}人）`);
+  for (const won of [true, false]) {
+    const start = times.find((t) => teamWins(t) === won);
+    const phase = (sec, people = full) => nav.poses(start + sec * 1000, people, start);
+    const label = won ? '勝利' : '敗北';
+    check([KAIJU.CHARGE_S, KAIJU.CLASH_S, KAIJU.IMPACT_S, KAIJU.HIDE_S].every((sec) =>
+      [...phase(sec)].every(([id, p]) => p.state === 'battle' && p.seatId === id && p.kaiju && p.t === sec &&
+        p.won === won && p.yaw === Math.atan2(KAIJU.X - p.x, p.y - KAIJU.Y))),
+      `${label}時、全員が怪獣の方を向き同じ勝敗で演出が終わるまで参加する`);
+    const changed = phase(KAIJU.IMPACT_S, [...full.slice(2), { id: ids[1], since: start + 1 }]);
+    check(!changed.has(ids[0]) && changed.get(ids[1]).state === 'sit' &&
+      full.slice(2).every(({ id }) => changed.get(id)?.won === won), `${label}時、途中退席した人は消え、後から来た人は不参加で勝敗は変わらない`);
+    check([...phase(KAIJU.END_S - 0.01).values()].every((p) => p.state === 'sit' && !p.kaiju),
+      `${label}後、全員が${KAIJU.END_S}秒以内に席に戻る`);
+    const nextTurn = Math.ceil((start + KAIJU.END_S * 1000) / TURN_MS) * TURN_MS;
+    check(isDeepStrictEqual(nav.poses(nextTurn + 18000, full, start), nav.turnPoses(nextTurn + 18000, full)),
+      `${label}後、次のターンからふだんの動きに戻る`);
+  }
+  check(nav.poses(at + KAIJU.IMPACT_S * 1000, [], at).size === 0, '無人なら参加者なし');
+  // 集合と帰りの道が、家具・壁を通らない（最初の「席 → 立つ場所」と最後の「立つ場所 → 席」は自分の椅子の中なので除く）
   let through = 0;
   for (const p of plan.items) {
     for (const [path, skipFirst] of [[p.run, !p.moving], [p.ret, false]]) {
@@ -271,12 +287,13 @@ check(sdiff === 0, '同じ時刻なら、同じ人が同じセリフを話す（
       }
     }
   }
-  check(through === 0, `逃げる道・戻る道が、家具・壁の中を通らない（通った点: ${through}）`);
+  check(through === 0, `集合する道・戻る道が、家具・壁の中を通らない（通った点: ${through}）`);
   const other = new OfficeNav(read('office-layout.json'), read('office-seats.json'));
   let kdiff = 0;
-  for (let s = 0; s < 220; s += 0.7) {
-    const a = nav.poses(at + s * 1000, full, at), b = other.poses(at + s * 1000, full, at);
-    for (const [id, p] of a) { const q = b.get(id); if (p.x !== q.x || p.y !== q.y || p.state !== q.state) kdiff++; }
+  const reversed = [...full].reverse();
+  for (let s = 0; s < KAIJU.COOLDOWN_S; s += 0.7) {
+    const a = nav.poses(at + s * 1000, full, at), b = other.poses(at + s * 1000, reversed, at);
+    if (!isDeepStrictEqual(a, b)) kdiff++;
   }
   check(kdiff === 0, `別々に作った計算でも、怪獣の時の動きが同じ（違い: ${kdiff}）`);
 }

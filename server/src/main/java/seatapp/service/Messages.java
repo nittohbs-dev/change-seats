@@ -16,7 +16,7 @@ public final class Messages {
             Map.entry("E-12", "コスチュームを一覧から選んでください"),
             Map.entry("I-01", "管理者アカウントを追加しました"),
             Map.entry("KAIJU-FORBIDDEN", "怪獣ボタンを押せるのは、決められたアカウントだけです"),
-            Map.entry("KAIJU-ACTIVE", "怪獣が暴れているところです。オフィスが元に戻るまでお待ちください"),
+            Map.entry("KAIJU-ACTIVE", "前回の対戦開始から4分経つと、また怪獣を呼べます"),
             Map.entry("AUTH", "ログインしてください"),
             Map.entry("CSRF", "画面の有効期限が切れました。ページを読み込み直してください"));
 

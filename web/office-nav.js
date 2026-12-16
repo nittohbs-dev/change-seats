@@ -23,9 +23,12 @@ const SKIP_RATE = 0.3;       // ルートごとに、そのターンは誰も歩
 // 喧嘩：歩いている2人が CONTACT_M より近づいたら「接触」。接触の FIGHT_RATE の割合で取っ組み合いになり、
 // FIGHT_S 秒のあと、2人とも怒ったまま速足（ANGRY_SPEED 倍）で自分の席へ戻る。
 // 予定はターンの初めに 0.1 秒刻みで先に動かして決める（timeline）ので、全端末で同じ相手・同じ時刻・同じ勝ち負けになる。
-// 怪獣（office-kaiju.js と共通の時刻表。押してからの秒）。分身は FLEE_FROM ごろから逃げ、RESTORE_S で元に戻ったあと席へ戻る
-export const KAIJU = { RISE_S: 4, ROAR_S: 4.5, BEAM_FROM: 7, BEAM_TO: 17, SINK_FROM: 24, SINK_TO: 30, FLEE_FROM: 2.5, RESTORE_S: 180 };
-const PANIC_MPS = 3.2;       // 逃げる速さ（メートル/秒）
+// 怪獣戦の時刻表（office-kaiju.js と共有、ボタンを押してからの秒数）。怪獣は北の窓の外。
+export const KAIJU = {
+  X: -4, Y: 73, RISE_S: 3, CHARGE_S: 9, CLASH_S: 13, DECIDE_S: 21, IMPACT_S: 22,
+  HIDE_S: 28, RETURN_S: 30, END_S: 50, COOLDOWN_S: 240,
+};
+const RUN_MPS = 3.2;         // 集合する時の速さ（メートル/秒）
 
 export const FIGHT_S = 7;
 export const FIGHT_PHASES = { grip: 0.6, throw: 4.4, down: 5.0, getUp: 6.0 };   // 寄る → つかみ合い → 投げ → 尻もち → 立つ（秒）
@@ -56,6 +59,11 @@ export function hash32(...nums) {
   return h >>> 0;
 }
 const unit = (...nums) => hash32(...nums) / 4294967296;   // 0 以上 1 未満
+
+/** 勝率は半々。サーバーが配った開始時刻の上位・下位ビットだけで決め、途中参加・帰社や再読み込みで勝敗が変わらないようにする。 */
+export function teamWins(kaijuAt) {
+  return unit(kaijuAt, Math.floor(kaijuAt / 4294967296), 53) < 0.5;
+}
 
 class MinHeap {
   constructor() { this.a = []; }
@@ -340,7 +348,7 @@ export class OfficeNav {
       { name: 'フロアをぶらぶら', points: has(tb, lounge) ? [[tb[0] - 8, center], [lounge[0] - 4, north + 2], [mid(tb)[0], center + 6]] : [], dwell: [3, 6] },
     ];
     // office.glb の実測値。歩くのは家具の手前まで。座面への移動は滞在中だけ描画し、
-    // 復路や怪獣からの避難には必ず通路上の点を使う。seat は [x, y, 床からの高さ]。
+    // 復路や怪獣戦への集合には必ず通路上の点を使う。seat は [x, y, 床からの高さ]。
     if (modju) defs.push(
       { name: 'くつろぎ部屋で昼寝', activity: 'nap', points: [[-40.25, 33.25]], seat: [-40.25, 37.1, 3], yaw: 0, dwell: [14, 20] },
       { name: 'くつろぎ部屋でボール遊び', activity: 'play', points: [[-35.25, 29.25]], yaw: -0.8, dwell: [10, 16] },
@@ -579,20 +587,21 @@ export class OfficeNav {
   /**
    * @param nowMs 時刻（サーバーの時刻に合わせたもの）
    * @param seated 着席中の席 [{id, since}]
-   * @param kaijuAt 怪獣ボタンが押された時刻（サーバーの時刻）。暴れていなければ null
-   * @returns Map(席ID → {x, y, yaw, state, t, phase, ...})  state: sit | standup | walk | idle | visit | sitdown | fight | panic（motion・kaijuMotion を参照）
+   * @param kaijuAt 怪獣ボタンが押された時刻（サーバーの時刻）。イベントがなければ null
+   * @returns Map(席ID → {x, y, yaw, state, t, phase, ...})  state: sit | standup | walk | idle | visit | sitdown | fight | battle（motion・kaijuMotion を参照）
    */
   poses(nowMs, seated, kaijuAt = null) {
     if (kaijuAt != null && nowMs >= kaijuAt) {
-      const plan = this.kaijuPlan(kaijuAt, seated);
-      const out = this.sitting(seated);
-      if (nowMs < plan.end) {
+      const end = kaijuAt + KAIJU.END_S * 1000;
+      if (nowMs < end) {
+        const plan = this.kaijuPlan(kaijuAt, seated);
+        const out = this.sitting(seated);
         const sec = (nowMs - kaijuAt) / 1000;
-        for (const p of plan.items) if (out.has(p.seatId)) out.set(p.seatId, this.kaijuMotion(p, sec));
+        for (const p of plan.items) out.set(p.seatId, this.kaijuMotion(p, sec));
         return out;
       }
       // 席に戻ったあとは、次のターンが始まるまで座ったまま（ターンの途中から急に歩き出さないように）
-      if (Math.floor(nowMs / TURN_MS) * TURN_MS < plan.end) return out;
+      if (Math.floor(nowMs / TURN_MS) * TURN_MS < end) return this.sitting(seated);
     }
     return this.turnPoses(nowMs, seated);
   }
@@ -624,86 +633,89 @@ export class OfficeNav {
     return out;
   }
 
-  // ---- 怪獣が出た時：大慌てで逃げて、復旧したら席へ戻る ----
-  /** 逃げる先の候補：怪獣（北）から遠い、南側の歩ける場所を、少しずつ離して選ぶ（全員が重ならない数になるまで、間を詰める） */
-  safeSpots() {
-    if (this._safe) return this._safe;
-    const b = this.b, south = b.y0 + (b.y1 - b.y0) * 0.32;
-    let out = [];
-    for (const step of [3, 2.5, 2, 1.5]) {
-      out = [];
-      for (let y = b.y0 + 3; y < south; y += step) {
-        for (let x = b.x0 + 3; x < b.x1 - 3; x += step) {
-          const [i, j] = this.cellOf(x, y);
-          if (this.reach[j * this.nx + i]) out.push(this.cellCenter(i, j));
-        }
-      }
-      if (out.length >= 30) break;
+  /** メインフロアの通路に、互いに重ならないように前後をずらした3列を作る。少人数なら中央から埋める。 */
+  battleSpots(count) {
+    // 1列に収まる人数なら、名前や掲げた星が隣の分身と重ならないよう横に広がる。
+    if (count <= 9) {
+      const spacing = Math.min(12, 56 / Math.max(1, count - 1));
+      const row = Array.from({ length: count }, (_, i) => this.findFree(-6 + (i - (count - 1) / 2) * spacing, 4));
+      if (row.every((p, i) => p && (!i || dist(row[i - 1], p) > 5))) return row;
     }
-    out = [...new Map(out.map((p) => [p.join(), p])).values()];   // 升目が同じになった候補は1つに
-    this._safe = out;
-    return out;
+    if (this._spots) return this._spots;
+    const spots = [];
+    // [左端の x, 列の y, 人数]。北側の列は東にラウンジがあるため短い。
+    for (const [left, y, count] of [[-37.5, 9.5, 6], [-34, 4, 9], [-37.5, -1.5, 9]]) {
+      for (let i = 0; i < count; i++) {
+        const p = this.findFree(left + 7 * i, y);
+        if (p && spots.every((s) => dist(s, p) > 5)) spots.push(p);
+      }
+    }
+    const center = [-6, 4];
+    this._spots = spots.sort((a, b) => dist(a, center) - dist(b, center));
+    return this._spots;
   }
 
-  /**
-   * 怪獣が出た時の、一人ひとりの予定（押した時刻と着席者だけから決まるので、全端末で同じ）。
-   * 押した時に歩いていた人はその場から、座っていた人は立ち上がってから、南側の逃げ場所へ走る。
-   * 逃げ場所では慌てて手を振り、復旧（RESTORE_S）のあと、ふつうの速さで席へ戻って座る。
-   */
+  /** ボタンを押した時に出勤していた人だけ、席または滞在先から集合する。戻り道は必ず自席へ。 */
   kaijuPlan(kaijuAt, seated) {
-    const ids = seated.filter((p) => (p.since ?? 0) <= kaijuAt && this.seats.has(p.id)).map((p) => p.id).sort((a, b) => a - b);
+    const members = seated.filter((p) => (p.since ?? 0) <= kaijuAt && this.seats.has(p.id));
+    const ids = members.map((p) => p.id).sort((a, b) => a - b);
     const key = kaijuAt + ':' + ids.join(',');
     if (this.kaijuCache?.key === key) return this.kaijuCache.value;
-    const base = this.turnPoses(kaijuAt, seated.filter((p) => ids.includes(p.id)));   // 押した瞬間の姿
-    const spots = this.safeSpots(), seed = kaijuAt % 1000003;
-    const panic = PANIC_MPS * this.upm;
-    const items = [], used = new Set();
-    let end = kaijuAt + KAIJU.RESTORE_S * 1000;
-    for (const id of ids) {
-      const seat = this.seats.get(id), stand = this.stands.get(id), b = base.get(id);
-      if (!seat || !stand) continue;
-      const moving = b && (b.state === 'walk' || b.state === 'idle' || b.state === 'fight' || b.state === 'visit');
-      const from = moving ? [b.x, b.y] : stand;
-      // 逃げ場所は人ごとに散らす（空いている候補が無くなるまでは、ほかの人と重ならない）
-      let si = spots.length ? hash32(seed, id, 37) % spots.length : -1;
-      for (let n = 0; si >= 0 && used.has(si) && n < spots.length; n++) si = (si + 1) % spots.length;
-      if (si >= 0) used.add(si);
-      const spot = si >= 0 ? spots[si] : stand;
-      const toSpot = this.route(from, spot);
+    const base = this.turnPoses(kaijuAt, members);
+    const spots = this.battleSpots(ids.length), seed = kaijuAt % 1000003;
+    const won = teamWins(kaijuAt), items = [];
+    const path = (pts) => {
+      const cum = [0];
+      for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + dist(pts[i - 1], pts[i]));
+      return { pts, cum, len: cum.at(-1) };
+    };
+    // 自席から近い人を優先して立ち位置を割り当てる。等距離の時は席ID順。
+    const remaining = ids.filter((id) => this.stands.get(id));
+    for (let i = 0; remaining.length; i++) {
+      const spot = spots[i] ?? this.stands.get(remaining[0]);
+      const distance = (id) => dist(this.stands.get(id), spot);
+      const id = remaining.reduce((a, b) => distance(a) <= distance(b) ? a : b);
+      remaining.splice(remaining.indexOf(id), 1);
+      const seat = this.seats.get(id), stand = this.stands.get(id), initial = base.get(id);
+      const moving = ['walk', 'idle', 'fight', 'visit'].includes(initial.state);
+      const from = [initial.x, initial.y];
+      // 椅子やソファから降りかけている時は、その席の出口を通る（最寄りの升目は壁の向こうの場合がある）。
+      const onSeat = !moving || dist(from, stand) + dist(from, [seat.x, seat.y]) <= dist([seat.x, seat.y], stand) + 0.01;
+      const start = onSeat ? stand : this.findFree(...from) ?? stand;
+      const toSpot = this.route(start, spot);
       const back = this.route(spot, stand);
-      if (!toSpot || !back) continue;                         // 道が無ければ、座ったまま
-      const mk = (pts) => { const cum = [0]; for (let k = 1; k < pts.length; k++) cum.push(cum[k - 1] + dist(pts[k - 1], pts[k])); return { pts, cum, len: cum[cum.length - 1] }; };
-      const run = mk(moving ? toSpot : [[seat.x, seat.y], ...toSpot]);
-      const ret = mk([...back, [seat.x, seat.y]]);
-      const t0 = KAIJU.FLEE_FROM + unit(seed, id, 41) * 1.5;  // 気づいて逃げ始める時刻（人によって少しずれる）
-      const runFrom = t0 + (moving ? 0 : STAND_UP_S);
-      const arrive = runFrom + run.len / panic;
-      const backFrom = KAIJU.RESTORE_S + unit(seed, id, 43) * 4;
-      const sitFrom = backFrom + ret.len / this.speed;
-      const item = { seatId: id, from, moving, fromYaw: b?.yaw ?? seat.rot, t0, runFrom, arrive, run, ret, backFrom, sitFrom, spot };
-      items.push(item);
-      end = Math.max(end, kaijuAt + (sitFrom + STAND_UP_S) * 1000);
+      if (!toSpot || !back) continue;
+      const run = path([from, ...toSpot]);
+      const ret = path([...back, [seat.x, seat.y]]);
+      const t0 = initial.state === 'sit' ? 1 + unit(seed, id, 41) : 0;
+      const runFrom = t0 + (moving ? 0 : (1 - initial.t) * STAND_UP_S);
+      // 別室からの長い道でも合流に間に合うよう、必要な時だけ速く走る。
+      const arrive = Math.min(KAIJU.CHARGE_S, runFrom + run.len / (RUN_MPS * this.upm));
+      const backFrom = KAIJU.RETURN_S + unit(seed, id, 43) * 1.5;
+      const sitFrom = Math.min(KAIJU.END_S - STAND_UP_S, backFrom + ret.len / this.speed);
+      items.push({ seatId: id, from, moving, initial, t0, runFrom, arrive, run, ret, backFrom, sitFrom, spot, won });
     }
-    const value = { items, end };
+    const value = { items, end: kaijuAt + KAIJU.END_S * 1000, won };
     this.kaijuCache = { key, value };
     return value;
   }
 
-  /** 怪獣が出てから sec 秒の姿。panic は逃げ場所で慌てている姿（t は経過秒）。逃げる・戻る間は walk に kaiju: true */
+  /** 集合 → 全員で怪獣の方を向いて戦う → 勝敗の演出が終わったら自席へ戻る。 */
   kaijuMotion(p, sec) {
     const seat = this.seats.get(p.seatId);
     const sit = { x: seat.x, y: seat.y, yaw: seat.rot, state: 'sit', t: 0, phase: 0 };
-    const north = Math.PI;                                   // 北（怪獣の方）を向く向き
-    if (sec < p.t0) return p.moving ? { x: p.from[0], y: p.from[1], yaw: p.fromYaw, state: 'idle', t: 0, phase: 0, kaiju: true } : sit;
-    if (!p.moving && sec < p.runFrom) return { ...sit, state: 'standup', t: (sec - p.t0) / STAND_UP_S };
-    if (sec < p.arrive) {
-      const d = (sec - p.runFrom) * PANIC_MPS * this.upm, at = this.at(p.run, d);
-      return { x: at.x, y: at.y, yaw: at.yaw, state: 'walk', t: 0, phase: (d / this.stride) * Math.PI, kaiju: true, panicRun: true };
+    if (sec < p.t0) return p.initial;
+    if (sec < p.runFrom) return { ...sit, state: 'standup', t: 1 - (p.runFrom - sec) / STAND_UP_S };
+    if (sec >= p.arrive && sec < p.backFrom) {
+      const [x, y] = p.spot;
+      return { x, y, yaw: Math.atan2(KAIJU.X - x, y - KAIJU.Y), state: 'battle', t: sec, phase: 0,
+        kaiju: true, won: p.won, seatId: p.seatId };
     }
-    if (sec < p.backFrom) return { x: p.spot[0], y: p.spot[1], yaw: north, state: 'panic', t: sec, phase: 0, kaiju: true };
     if (sec < p.sitFrom) {
-      const d = (sec - p.backFrom) * this.speed, at = this.at(p.ret, d);
-      return { x: at.x, y: at.y, yaw: at.yaw, state: 'walk', t: 0, phase: (d / this.stride) * Math.PI, kaiju: true, relieved: true };
+      const relieved = sec >= p.backFrom;
+      const [route, start, end] = relieved ? [p.ret, p.backFrom, p.sitFrom] : [p.run, p.runFrom, p.arrive];
+      const d = route.len * (sec - start) / (end - start);
+      return { ...this.at(route, d), state: 'walk', t: 0, phase: (d / this.stride) * Math.PI, kaiju: true, relieved, won: p.won };
     }
     if (sec < p.sitFrom + STAND_UP_S) return { ...sit, state: 'sitdown', t: 1 - (sec - p.sitFrom) / STAND_UP_S };
     return sit;

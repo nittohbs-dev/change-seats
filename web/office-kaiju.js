@@ -1,311 +1,158 @@
-// 怪獣「モリザウルス」：怪獣ボタンを押すと、北の窓の外に巨大な上半身が現れ、口からビームを出してオフィスを壊す。3分後に元に戻る。
-// - すべて「ボタンが押されてからの秒数」だけで決まる（乱数も、家具の順番と番号から作る）ので、全員の画面で同じ場面になる。
-// - 時刻表は office-nav.js の KAIJU（分身が逃げる時刻と共通）。
-// - 壊れ方：机・椅子などは吹き飛んで倒れ、壁は傾いて崩れ落ちる。焦げて黒くなり、破片・炎・煙が出る。床には焦げ跡が残る。
-// 座標：Blender の床の平面 (x, y) は、画面の (x, -y)。床の上面が高さ 0。
+// オリジナル怪獣「モリザウルス」と、みんなの星の魔法がぶつかる演出。
+// 途中から見ても同じ場面になるように、開始からの秒数と勝敗だけで姿を決める。
 import * as THREE from 'three';
-import { KAIJU, hash32 } from '/static/office-nav.js';
+import { KAIJU as K } from '/static/office-nav.js';
 
-const rnd = (...n) => hash32(...n) / 4294967296;                 // 0 以上 1 未満（どの端末でも同じ）
-const clamp01 = (x) => Math.min(1, Math.max(0, x));
-const ease = (x) => { x = clamp01(x); return x * x * (3 - 2 * x); };
+const SCALE = 0.85;              // 頭のてっぺんまで約 8.5 m
+const DROP = 3;                  // 地面に沈める深さ（m）
+const TAU = Math.PI * 2;
+const COLORS = { body: 0x5aa85f, belly: 0xcfe8a8, plate: 0x8fd36b, brow: 0x2f5e33, claw: 0xfaf6ea, pink: 0xff3eaa };
+function ease(t) {
+  const x = Math.max(0, Math.min(1, t));
+  return x * x * (3 - 2 * x);
+}
 
-// 怪獣の位置（Blender 座標。北の壁の外）と、ビームがなぞる道（Blender 座標。オフィスの北から南へジグザグ）
-const MONSTER_AT = [-4, 64];
-const MONSTER_SCALE = 0.85;   // 怪獣の大きさ（1 で頭のてっぺんまで約10m）
-const REST_DROP = 3;          // 出きった時も、これだけ（m）地面に沈めておく（いつもの視点で頭まで画面に入るように）
-const BEAM_PATH = [[12, 38], [-50, 32], [-50, 14], [30, 12], [30, -5], [-52, -6], [-48, -22], [35, -22]];
-const COLORS = { body: 0x5aa85f, belly: 0xcfe8a8, plate: 0x8fd36b, brow: 0x2f5e33, claw: 0xfaf6ea,
-                 beamCore: 0xffffff, beamGlow: 0xff4fd8, burnt: 0x2a2320, ember: 0xff7a1a, smoke: 0x6b6460, debris: 0x7a6f66 };
+/** 両チームの魔法の合流点（Three.js 座標）。決着すると、負けた側に向かって一気に動く。 */
+export function clashPoint(target, t, won, k) {
+  const u = (t - K.CLASH_S) / (K.DECIDE_S - K.CLASH_S);
+  const swing = u > 0 && u < 1 ? Math.sin(Math.PI * u) : 0;
+  const hit = ease((t - K.DECIDE_S) / (K.IMPACT_S - K.DECIDE_S));
+  return target.set(
+    K.X + 1.8 * swing * Math.sin(4 * t) - (won ? 0 : hit),
+    k * (3.4 + 0.3 * swing * Math.cos(3 * t) - hit * (won ? 0.45 : 2.4)),
+    -26 + 8 * swing * Math.sin(2.6 * t) + hit * (won ? 26 - K.Y + 2.8 * k : 31),
+  );
+}
 
-/**
- * @param scene     オフィスの Scene
- * @param model     office.glb の Scene（壊す家具・壁はこの子）
- * @param floorMesh 床（壊さない）
- * @param k         1メートルあたりの長さ
- */
-export function createKaiju({ scene, model, floorMesh, k }) {
-  let built = null;          // 初めて現れる時に作る
-  let active = false;        // 今、壊れた状態などを表示しているか
-
-  // ---- ビームの道（画面の座標） ----
-  const path = BEAM_PATH.map(([x, y]) => new THREE.Vector3(x, 0, -y));
-  const cum = [0];
-  for (let i = 1; i < path.length; i++) cum.push(cum[i - 1] + path[i].distanceTo(path[i - 1]));
-  const pathLen = cum[cum.length - 1];
-  const beamTarget = (u) => {                                    // u: 0〜1（道の上の割合）
-    const d = clamp01(u) * pathLen;
-    let i = 1;
-    while (i < cum.length - 1 && cum[i] < d) i++;
-    const f = (d - cum[i - 1]) / ((cum[i] - cum[i - 1]) || 1);
-    return path[i - 1].clone().lerp(path[i], f);
-  };
-  /** 点 p（画面の xz）に、ビームがいちばん近づく道の割合 */
-  const nearestU = (p) => {
-    let best = Infinity, bu = 0;
-    for (let i = 1; i < path.length; i++) {
-      const a = path[i - 1], b = path[i], ab = b.clone().sub(a), t = clamp01(p.clone().sub(a).dot(ab) / ab.lengthSq());
-      const q = a.clone().addScaledVector(ab, t), d = (q.x - p.x) ** 2 + (q.z - p.z) ** 2;
-      if (d < best) { best = d; bu = (cum[i - 1] + t * (cum[i] - cum[i - 1])) / pathLen; }
+export function createKaiju({ scene, k }) {
+  // 最初の対戦でだけ作る。ふだんは Scene から外しておく。家具や座席には触れない。
+  let monster, magic;
+  const group = new THREE.Group();
+  function update(t, won) {
+    if (t == null || t < 0 || t >= K.HIDE_S) {
+      if (group.parent) group.removeFromParent();
+      return 0;
     }
-    return bu;
-  };
-  const beamTime = (u) => KAIJU.BEAM_FROM + u * (KAIJU.BEAM_TO - KAIJU.BEAM_FROM);
+    if (!monster) {
+      monster = makeMonster();
+      monster.root.scale.setScalar(SCALE * k);
+      group.add(monster.root);
+      magic = makeMagic(group, k);
+    }
+    if (!group.parent) scene.add(group);
+    poseMonster(monster, t, won, k);
+    magic(t, won, monster.mouthGlow);
+    const impact = t - K.IMPACT_S;
+    if (impact >= 0) return 0.62 * (1 - ease(impact / 0.7));
+    if (t < K.RISE_S) return 0.24 * Math.sin(Math.PI * t / K.RISE_S);
+    return t >= K.CLASH_S ? 0.09 : 0;
+  }
+  return { update };
+}
 
-  function build() {
-    model.updateMatrixWorld(true);
-    const monsterPos = new THREE.Vector3(MONSTER_AT[0], 0, -MONSTER_AT[1]);
-    // ---- 壊れるもの（office.glb の家具・壁。床は除く） ----
-    const parts = [];
-    model.children.forEach((node, i) => {
-      if (node === floorMesh) return;
-      const box = new THREE.Box3().setFromObject(node);
-      if (box.isEmpty()) return;
-      node.updateMatrix();
-      const c = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
-      const kind = node.name.replace(/^mat_/, '').replace(/_\d+$/, '');
-      const wall = kind === 'wall' || size.y > 8 * k / 5.74 * 1.0 && Math.max(size.x, size.z) > 6;
-      const hit = beamTime(nearestU(c)) + rnd(i, 3) * 0.3;
-      // 吹き飛ぶ向き：怪獣から離れる向きに、少しばらつかせる
-      const away = c.clone().sub(monsterPos).setY(0).normalize().applyAxisAngle(new THREE.Vector3(0, 1, 0), (rnd(i, 5) - 0.5) * 1.2);
-      parts.push({
-        node, i, c, size, wall, hit, away,
-        local: c.clone().sub(model.position),                    // 親（model）の中での中心（model は上下に動かしているだけ）
-        orig: node.matrix.clone(),
-        push: (2 + rnd(i, 7) * 4) * k / 5.74 * (wall ? 0.15 : 1),
-        tilt: wall ? (rnd(i, 11) < 0.5 ? -1 : 1) * (0.18 + rnd(i, 13) * 0.15) : 1.0 + rnd(i, 17) * 0.6,
-        burnt: null,
-      });
+function poseMonster(mon, t, won, k) {
+  const rise = ease(t / K.RISE_S);
+  const roar = Math.sin(Math.PI * ease((t - K.RISE_S) / 3));
+  const charge = ease((t - K.CHARGE_S) / (K.CLASH_S - K.CHARGE_S));
+  const elapsed = t - K.IMPACT_S;
+  const hit = ease(elapsed / 0.46);
+  const sink = ease((t - K.HIDE_S + 2.8) / 2.8);
+  const stagger = won ? hit * Math.exp(-Math.max(0, elapsed - 0.46) * 1.8) : 0;
+  const laugh = won ? 0 : hit * (0.5 + 0.5 * Math.sin(elapsed * 11));
+  const push = charge * (1 - hit);
+  // 押し合い → 大きくのけぞって目を回す、または両手を上げて高笑い → 退場。
+  mon.root.position.set(K.X, k * (-DROP - 7 * (1 - rise) - 9 * sink + 0.45 * laugh + 0.7 * stagger), -K.Y - k * stagger);
+  mon.root.rotation.set(-0.16 * stagger, 0, 0.03 * Math.sin(t * 1.3) + (won ? 0.18 * hit * Math.sin(elapsed * 4) : 0));
+  mon.body.scale.y = 1 + Math.sin(t * 2.2) * 0.015 - 0.07 * stagger;
+  mon.head.rotation.set(
+    -0.42 * roar - 0.3 * stagger - 0.32 * laugh + (won ? 0.25 * hit : 0) + 0.055 * Math.sin(t * 3),
+    (1 - push) * Math.sin(t * 1.5) * 0.19, 0,
+  );
+  mon.jaw.rotation.x = 0.07 + 0.64 * roar + 0.49 * push + 0.5 * stagger + 0.62 * laugh;
+  const arms = -0.68 - 0.65 * roar - 0.56 * push - 1.1 * stagger - (won ? 0 : 1.45 * hit + 0.4 * laugh);
+  mon.armL.rotation.x = arms + Math.sin(t * 4) * 0.14;
+  mon.armR.rotation.x = arms - Math.sin(t * 4) * 0.14;
+  mon.mouthGlow.visible = charge > 0 && elapsed < 0;
+  mon.mouthGlow.scale.setScalar(charge * (1.16 + 0.1 * Math.sin(t * 17)));
+  mon.pupils.visible = elapsed < 0;
+  mon.crosses.visible = mon.dizzy.visible = elapsed >= 0 && won;
+  mon.smiles.visible = elapsed >= 0 && !won;
+  if (mon.dizzy.visible) {
+    mon.stars.forEach((star, i) => {
+      const angle = 3.8 * elapsed + TAU * i / mon.stars.length;
+      star.position.set(2.1 * Math.cos(angle), 0, 2.1 * Math.sin(angle));
+      star.rotation.z = -angle;
     });
-    // ---- 破片・炎・煙・焦げ跡（まとめて描く） ----
-    const chunks = [];
-    for (const p of parts) {
-      const n = p.wall ? 8 : 4;
-      for (let j = 0; j < n && chunks.length < 900; j++) {
-        const s = (0.35 + rnd(p.i, j, 19) * 0.9) * k / 5.74 * (p.wall ? 1.6 : 1);
-        chunks.push({
-          p, s,
-          from: p.c.clone().add(new THREE.Vector3((rnd(p.i, j, 23) - 0.5) * p.size.x * 0.8, (rnd(p.i, j, 29) - 0.3) * p.size.y * 0.6, (rnd(p.i, j, 31) - 0.5) * p.size.z * 0.8)),
-          v: new THREE.Vector3((rnd(p.i, j, 37) - 0.5) * 14, 6 + rnd(p.i, j, 41) * 10, (rnd(p.i, j, 43) - 0.5) * 14).addScaledVector(p.away, 6),
-          spin: new THREE.Vector3(rnd(p.i, j, 47), rnd(p.i, j, 53), rnd(p.i, j, 59)).multiplyScalar(8),
-          color: new THREE.Color(rnd(p.i, j, 61) < 0.5 ? COLORS.debris : COLORS.burnt),
-        });
-      }
-    }
-    const debris = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ roughness: 0.9 }), chunks.length);
-    chunks.forEach((c, j) => debris.setColorAt(j, c.color));
-    debris.castShadow = true;
-    const fires = new THREE.InstancedMesh(new THREE.ConeGeometry(0.5, 1.6, 7), new THREE.MeshBasicMaterial({ color: COLORS.ember, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false }), parts.length);
-    const smokes = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 10, 8), new THREE.MeshStandardMaterial({ color: COLORS.smoke, transparent: true, opacity: 0.22, depthWrite: false, roughness: 1 }), parts.length);
-    const scorchPts = [];
-    for (let d = 0; d <= pathLen; d += 3) scorchPts.push({ at: beamTarget(d / pathLen), t: beamTime(d / pathLen), s: (2.2 + rnd(d | 0, 67) * 1.6) * k / 5.74 });
-    const scorch = new THREE.InstancedMesh(new THREE.CircleGeometry(1, 16).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x1c1714, transparent: true, opacity: 0.7, depthWrite: false }), scorchPts.length);
-    for (const m of [debris, fires, smokes, scorch]) { m.frustumCulled = false; m.count = 0; scene.add(m); }
-
-    // ---- ビーム（白い芯と、ピンクの光）と、当たったところの光 ----
-    const beamGroup = new THREE.Group();
-    const core = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 1, 12, 1, true).translate(0, 0.5, 0).rotateX(Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color: COLORS.beamCore }));
-    const glow = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, 1, 16, 1, true).translate(0, 0.5, 0).rotateX(Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color: COLORS.beamGlow, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
-    beamGroup.add(core, glow);
-    const impact = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshBasicMaterial({ color: 0xffd0f4, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false }));
-    const light = new THREE.PointLight(0xff7ad9, 0, 90 * k / 5.74, 1.5);
-    beamGroup.visible = impact.visible = false;
-    scene.add(beamGroup, impact, light);
-
-    const monster = makeMonster();
-    monster.root.position.copy(monsterPos);
-    monster.root.scale.setScalar(k * MONSTER_SCALE);
-    monster.root.visible = false;
-    scene.add(monster.root);
-    return { parts, chunks, debris, fires, smokes, scorchPts, scorch, beamGroup, core, glow, impact, light, monster };
   }
+}
 
-  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), e = new THREE.Euler(), one = new THREE.Vector3(1, 1, 1);
-
-  /** 壊れた姿の行列：中心を軸に、吹き飛ばして・倒して・沈める */
-  function brokenMatrix(p, t) {
-    const u = (t - p.hit) / (p.wall ? 1.6 : 0.9);
-    if (u <= 0) {
-      // 壁は、崩れる直前に少し震える
-      if (p.wall && u > -0.35) return m4.makeTranslation(Math.sin(t * 60) * 0.12, 0, Math.cos(t * 53) * 0.12).multiply(p.orig);
-      return null;
-    }
-    const f = ease(u);
-    let axis, ang, dx, dy, dz;
-    if (p.wall) {
-      axis = p.size.x > p.size.z ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 0, 1);
-      ang = p.tilt * f;
-      dx = p.away.x * p.push * f; dz = p.away.z * p.push * f;
-      dy = -p.size.y * 0.45 * f;
-    } else {
-      axis = new THREE.Vector3(-p.away.z, 0, p.away.x);          // 吹き飛ぶ向きに倒れる
-      ang = p.tilt * f;
-      dx = p.away.x * p.push * f; dz = p.away.z * p.push * f;
-      dy = Math.sin(Math.PI * Math.min(1, u)) * 3 * k / 5.74 - p.size.y * 0.22 * f;
-    }
-    q.setFromAxisAngle(axis, ang);
-    const back = new THREE.Matrix4().makeTranslation(-p.local.x, -p.local.y, -p.local.z);
-    const rot = new THREE.Matrix4().makeRotationFromQuaternion(q);
-    const fwd = new THREE.Matrix4().makeTranslation(p.local.x + dx, p.local.y + dy, p.local.z + dz);
-    return m4.copy(fwd).multiply(rot).multiply(back).multiply(p.orig);
+/** ピンクの魔力、せめぎ合う光の玉、決着の時にはじける光。全員分の星の魔法は別に描く。 */
+function makeMagic(group, k) {
+  const pink = COLORS.pink;
+  const basic = (color) => new THREE.MeshBasicMaterial({ color });
+  const glow = (color, opacity) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false });
+  const sphere = new THREE.SphereGeometry(1, 16, 12);
+  const beam = new THREE.Group();
+  const tube = (radius) => new THREE.CylinderGeometry(radius, radius, 1, 10, 1, true).translate(0, 0.5, 0).rotateX(Math.PI / 2);
+  beam.add(new THREE.Mesh(tube(0.48), basic(0xffdfef)), new THREE.Mesh(tube(1.12), glow(pink, 0.73)));
+  const orb = new THREE.Group();
+  const shell = new THREE.Mesh(sphere, glow(pink, 0.46));
+  shell.scale.setScalar(1.4);
+  orb.add(new THREE.Mesh(sphere, basic(0xfffde2)), shell);
+  const hoops = new THREE.TorusGeometry(1.55, 0.082, 6, 36);
+  for (const sign of [-1, 1]) {
+    const ring = new THREE.Mesh(hoops, basic(sign < 0 ? 0xffbd35 : pink));
+    ring.rotation.x = sign * 0.91;
+    orb.add(ring);
   }
-
-  /** 当たったものを焦がす（マテリアルを複製して黒っぽくする。元に戻す時は元のマテリアルへ） */
-  function burn(p, t) {
-    if (!p.burnt) {
-      p.burnt = [];
-      p.node.traverse((o) => {
-        if (!o.isMesh) return;
-        const orig = o.material;
-        const list = (Array.isArray(orig) ? orig : [orig]).map((mm) => {
-          const c = mm.clone();
-          if (c.color) c.color.lerp(new THREE.Color(COLORS.burnt), 0.6);
-          if (c.emissive) c.emissive.set(COLORS.ember);
-          return c;
-        });
-        o.material = Array.isArray(orig) ? list : list[0];
-        p.burnt.push({ o, orig, list });
+  const flash = new THREE.Mesh(sphere, glow(0xffefbb, 0.7));
+  const sparks = new THREE.InstancedMesh(new THREE.OctahedronGeometry(), basic(0xffffff), 36);
+  sparks.frustumCulled = false;
+  sparks.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  const spark = new THREE.Object3D();
+  const directions = [];
+  for (let i = 0; i < sparks.count; i++) {
+    const angle = i * 2.4;
+    directions.push(new THREE.Vector3(Math.cos(angle), Math.sin(1.7 * i) * 0.58, Math.sin(angle)).multiplyScalar(k * (1.5 + i % 5 * 0.47)));
+    sparks.setColorAt(i, new THREE.Color([0xffb500, 0xffffff, pink][i % 3]));
+  }
+  group.add(beam, orb, flash, sparks);
+  return (t, won, mouth) => {
+    const dt = t - K.IMPACT_S;
+    const target = clashPoint(orb.position, t, won, k);
+    beam.visible = t >= K.CLASH_S && dt < 0;
+    if (beam.visible) {
+      mouth.getWorldPosition(beam.position);
+      beam.lookAt(target);
+      const width = 1 + 0.14 * Math.sin(t * 23);
+      beam.scale.set(width, width, beam.position.distanceTo(target));
+    }
+    orb.visible = t > K.CHARGE_S && dt < 0;
+    if (orb.visible) {
+      const charge = ease((t - K.CHARGE_S) / (K.CLASH_S - K.CHARGE_S));
+      orb.scale.setScalar(k * charge * (0.5 + 0.06 * Math.sin(t * 10)));
+      orb.rotation.set(0.2, t * 2, t * 3.5);
+    }
+    flash.visible = dt >= 0 && dt < 0.52;
+    if (flash.visible) {
+      flash.position.copy(target);
+      flash.scale.setScalar(k * (0.72 + 1.62 * ease(dt / 0.52)));
+      flash.material.opacity = 0.8 * (1 - dt / 0.52);
+    }
+    sparks.visible = dt >= 0 && dt < 1;
+    if (sparks.visible) {
+      const size = k * 0.115 * (1 - dt * dt);
+      spark.scale.set(size, size * 2.4, size);
+      directions.forEach((v, i) => {
+        spark.position.copy(target).addScaledVector(v, 1 - (1 - dt) ** 3);
+        spark.position.y += k * (2 * dt - 3.2 * dt * dt);
+        spark.rotation.set(i, 0, 8 * dt + i);
+        spark.updateMatrix();
+        sparks.setMatrixAt(i, spark.matrix);
       });
+      sparks.instanceMatrix.needsUpdate = true;
     }
-    const glowAmt = Math.max(0, 1 - (t - p.hit) / 3);           // 当たった直後は赤く光り、だんだん消える
-    for (const b of p.burnt) for (const mm of b.list) if (mm.emissive) mm.emissiveIntensity = glowAmt * 0.9;
-  }
-
-  function restore() {
-    if (!built) return;
-    for (const p of built.parts) {
-      p.node.matrix.copy(p.orig);
-      p.node.matrix.decompose(p.node.position, p.node.quaternion, p.node.scale);
-      p.node.matrixAutoUpdate = true;
-      if (p.burnt) {
-        for (const b of p.burnt) { b.o.material = b.orig; for (const mm of b.list) mm.dispose(); }
-        p.burnt = null;
-      }
-    }
-    for (const mesh of [built.debris, built.fires, built.smokes, built.scorch]) mesh.count = 0;
-    built.beamGroup.visible = built.impact.visible = false;
-    built.light.intensity = 0;
-    built.monster.root.visible = false;
-    active = false;
-  }
-
-  /**
-   * @param t 怪獣ボタンが押されてからの秒数。暴れていなければ null
-   * @returns 画面の揺れの大きさ（0 以上。見ている視点を、この分だけ揺らす）
-   */
-  function update(t) {
-    if (t == null || t < 0 || t >= KAIJU.RESTORE_S) { if (active) restore(); return 0; }
-    built ??= build();
-    active = true;
-    const B = built, K = KAIJU;
-
-    // ---- 怪獣：せり上がる → 吠える → ビーム → 沈む ----
-    const mon = B.monster;
-    const rise = ease(t / K.RISE_S), sink = ease((t - K.SINK_FROM) / (K.SINK_TO - K.SINK_FROM));
-    mon.root.visible = t < K.SINK_TO;
-    mon.root.position.y = (-REST_DROP - 16 * (1 - rise) - 18 * sink) * k;
-    mon.root.rotation.z = Math.sin(t * 1.3) * 0.03;
-    mon.body.scale.y = 1 + Math.sin(t * 2.2) * 0.015;            // 息づかい
-    const beaming = t >= K.BEAM_FROM && t < K.BEAM_TO;
-    const target = beamTarget((t - K.BEAM_FROM) / (K.BEAM_TO - K.BEAM_FROM));
-    let jaw = 0.05, headUp = Math.sin(t * 0.9) * 0.08, look = Math.sin(t * 0.6) * 0.3;
-    if (t >= K.ROAR_S && t < K.BEAM_FROM) {                      // 吠える・ためる
-      const r = (t - K.ROAR_S) / (K.BEAM_FROM - K.ROAR_S);
-      jaw = 0.55 * Math.sin(Math.PI * Math.min(1, r * 1.2)) + 0.3 * r; headUp = -0.45 * Math.sin(Math.PI * r);
-    }
-    if (beaming || (t >= K.BEAM_FROM - 0.2 && t < K.BEAM_TO + 0.3)) {
-      // ビームの当たる所へ顔を向ける
-      mon.head.updateWorldMatrix(true, false);
-      const hp = mon.head.getWorldPosition(v);
-      const dx = target.x - hp.x, dz = target.z - hp.z, dy = target.y - hp.y;
-      look = Math.atan2(dx, dz); headUp = -Math.atan2(dy, Math.hypot(dx, dz)) - 0.1; jaw = 0.5;
-    }
-    mon.head.rotation.set(headUp, look, 0);
-    mon.jaw.rotation.x = jaw;
-    const charge = t >= K.ROAR_S && t < K.BEAM_TO ? Math.min(1, (t - K.ROAR_S) / (K.BEAM_FROM - K.ROAR_S)) : 0;
-    mon.mouthGlow.scale.setScalar(0.2 + charge * (beaming ? 1.2 + Math.sin(t * 40) * 0.15 : 0.9));
-    mon.mouthGlow.visible = charge > 0;
-    mon.armL.rotation.x = mon.armR.rotation.x = -0.6 - (t > K.BEAM_TO && t < K.SINK_FROM ? 0.6 + Math.sin(t * 6) * 0.3 : 0);
-
-    // ---- ビーム ----
-    B.beamGroup.visible = B.impact.visible = beaming;
-    B.light.intensity = beaming ? 4 + Math.sin(t * 30) : 0;
-    if (beaming) {
-      const mp = mon.mouthGlow.getWorldPosition(new THREE.Vector3());
-      const len = mp.distanceTo(target);
-      B.beamGroup.position.copy(mp);
-      B.beamGroup.lookAt(target);
-      const w = (1 + Math.sin(t * 35) * 0.12) * k / 5.74;
-      B.core.scale.set(w, w, len);
-      B.glow.scale.set(w * 1.3, w * 1.3, len);
-      B.impact.position.copy(target).setY(0.6 * k / 5.74);
-      B.impact.scale.setScalar((3 + Math.sin(t * 25) * 0.6) * k / 5.74);
-      B.light.position.copy(target).setY(4 * k / 5.74);
-    }
-
-    // ---- 家具・壁が壊れる ----
-    for (const p of B.parts) {
-      const mat = brokenMatrix(p, t);
-      if (mat) { p.node.matrixAutoUpdate = false; p.node.matrix.copy(mat); p.node.matrixWorldNeedsUpdate = true; }
-      else if (!p.node.matrixAutoUpdate) { p.node.matrix.copy(p.orig); p.node.matrixWorldNeedsUpdate = true; }
-      if (t >= p.hit) burn(p, t);
-    }
-    // 破片：放物線で飛んで、床で止まる
-    const g = 30 * k / 5.74, floorY = 0.25 * k / 5.74;
-    let n = 0;
-    for (const c of B.chunks) {
-      const tau = t - c.p.hit;
-      if (tau < 0) continue;
-      const tl = (c.v.y + Math.sqrt(c.v.y * c.v.y + 2 * g * Math.max(0, c.from.y - floorY))) / g;   // 床に着く時刻
-      const s = Math.min(tau, tl);
-      v.set(c.from.x + c.v.x * s * 0.6, Math.max(floorY, c.from.y + c.v.y * s - 0.5 * g * s * s), c.from.z + c.v.z * s * 0.6);
-      e.set(c.spin.x * s, c.spin.y * s, c.spin.z * s);
-      B.debris.setMatrixAt(n, m4.compose(v, q.setFromEuler(e), new THREE.Vector3(c.s, c.s * 0.6, c.s * 0.8)));
-      B.debris.setColorAt(n, c.color);
-      n++;
-    }
-    B.debris.count = n;
-    B.debris.instanceMatrix.needsUpdate = true;
-    if (B.debris.instanceColor) B.debris.instanceColor.needsUpdate = true;
-    // 炎（当たってから 8 秒）と煙（14 秒）
-    let nf = 0, ns = 0;
-    for (const p of B.parts) {
-      const tau = t - p.hit;
-      if (tau < 0) continue;
-      if (tau < 8) {
-        const s = (1.2 + Math.sin(t * 13 + p.i) * 0.25) * Math.min(1, tau * 3) * (1 - tau / 8) * k / 5.74 * (p.wall ? 2.4 : 1.6);
-        B.fires.setMatrixAt(nf++, m4.compose(v.set(p.c.x, Math.min(p.c.y, 2 * k / 5.74) + s * 0.6, p.c.z), q.identity(), new THREE.Vector3(s, s * 1.4, s)));
-      }
-      // 煙は1つの家具に1つ、10秒で消える（多すぎると部屋が見えなくなる）
-      for (let j = 0; j < 1 && tau < 10; j++) {
-        const tt = tau;
-        const fade = Math.min(1, tt) * Math.min(1, (10 - tau) / 3);
-        const s = (1.0 + tt * 0.45) * fade * k / 5.74 * (p.wall ? 1.3 : 0.9);
-        B.smokes.setMatrixAt(ns++, m4.compose(v.set(p.c.x + Math.sin(tt + j) * 2, p.c.y + (2 + tt * 2.2) * k / 5.74, p.c.z + tt * 0.6), q.identity(), one.clone().multiplyScalar(s)));
-      }
-    }
-    B.fires.count = nf; B.fires.instanceMatrix.needsUpdate = true;
-    B.smokes.count = ns; B.smokes.instanceMatrix.needsUpdate = true;
-    // 焦げ跡：ビームが通った所に残る
-    let nsc = 0;
-    for (const s of B.scorchPts) {
-      if (t < s.t) continue;
-      B.scorch.setMatrixAt(nsc++, m4.compose(v.set(s.at.x, 0.03 * k / 5.74, s.at.z), q.identity(), new THREE.Vector3(s.s, 1, s.s)));
-    }
-    B.scorch.count = nsc; B.scorch.instanceMatrix.needsUpdate = true;
-
-    // ---- 画面の揺れ ----
-    if (t < K.RISE_S) return 0.6 * (1 - t / K.RISE_S) + 0.3;
-    if (t < K.BEAM_FROM) return 0.35;
-    if (beaming) return 0.8;
-    if (t < K.BEAM_TO + 2) return 0.5 * (1 - (t - K.BEAM_TO) / 2);
-    if (t >= K.SINK_FROM && t < K.SINK_TO) return 0.3;
-    return 0;
-  }
-
-  return { update, restore };
+  };
 }
 
 /**
@@ -359,11 +206,34 @@ function makeMonster() {
   head.add(jaw);
   mesh(jaw, new THREE.SphereGeometry(1.2, 18, 12), belly, 0, -0.25, 1.15, [1, 0.38, 1.3]);
   const mouthGlow = mesh(head, new THREE.SphereGeometry(0.6, 16, 12),
-    new THREE.MeshBasicMaterial({ color: COLORS.beamGlow, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false }), 0, -0.55, 2.2);
+    new THREE.MeshBasicMaterial({ color: COLORS.pink, transparent: true, opacity: 0.91, depthWrite: false }), 0, -0.91, 3.05);
+  const pupils = new THREE.Group(), crosses = new THREE.Group(), smiles = new THREE.Group();
+  head.add(pupils, crosses, smiles);
   for (const sx of [-1, 1]) {
-    mesh(head, new THREE.SphereGeometry(0.5, 16, 12), white, sx * 0.85, 0.75, 1.35);
-    mesh(head, new THREE.SphereGeometry(0.24, 12, 8), black, sx * 0.8, 0.72, 1.78);
-    mesh(head, new THREE.BoxGeometry(0.9, 0.18, 0.3), brow, sx * 0.85, 1.35, 1.45, null, [0, 0, sx * -0.35]);   // 怒った眉
+    const x = sx * 0.86;
+    mesh(head, new THREE.SphereGeometry(0.54, 16, 12), white, x, 0.93, 1.6);
+    mesh(pupils, new THREE.SphereGeometry(0.25, 12, 8), black, x * 0.94, 0.91, 2.04);
+    mesh(pupils, new THREE.BoxGeometry(0.9, 0.18, 0.3), brow, x, 1.48, 1.72, null, [0, 0, sx * 0.35]);
+    for (const sign of [-1, 1]) {
+      mesh(crosses, new THREE.BoxGeometry(0.88, 0.15, 0.14), black, x, 0.95, 2.17, null, [0, 0, sign * Math.PI / 4]);
+    }
+    mesh(smiles, new THREE.TorusGeometry(0.27, 0.08, 6, 12, Math.PI), black, x, 0.84, 2.14);
   }
-  return { root, body: torso, head, jaw, mouthGlow, armL, armR };
+  // 負けた時は頭の上を星がくるくる回る。
+  const dizzy = new THREE.Group();
+  dizzy.position.y = 2.45;
+  dizzy.rotation.x = 0.18;
+  head.add(dizzy);
+  const gold = new THREE.MeshBasicMaterial({ color: 0xffb800, side: THREE.DoubleSide });
+  mesh(dizzy, new THREE.TorusGeometry(2.1, 0.035, 5, 36), gold, 0, 0, 0, null, [Math.PI / 2, 0, 0]);
+  const starShape = new THREE.Shape();
+  for (let i = 0; i < 10; i++) {
+    const r = i % 2 ? 0.22 : 0.51, angle = TAU * i / 10;
+    const x = r * Math.sin(angle), y = r * Math.cos(angle);
+    if (i === 0) starShape.moveTo(x, y);
+    else starShape.lineTo(x, y);
+  }
+  const star = new THREE.ShapeGeometry(starShape);
+  const stars = Array.from({ length: 4 }, () => mesh(dizzy, star, gold, 0, 0, 0));
+  return { root, body: torso, head, jaw, mouthGlow, armL, armR, pupils, crosses, smiles, dizzy, stars };
 }

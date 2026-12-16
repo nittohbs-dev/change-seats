@@ -425,6 +425,62 @@ body.login .card {
 }
 .office-kaiju-btn.busy, .office-kaiju-btn:disabled { color: #fff; background: var(--muted); border-color: var(--muted); }
 
+/* 対戦中の案内。カメラ操作や名前のクリックを遮らない。 */
+.office-battle {
+  position: absolute;
+  z-index: 2;
+  bottom: 42px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 8px 19px;
+  border: 2px solid #ffe99c;
+  border-radius: 28px;
+  box-shadow: 0 4px 12px #21133438;
+  background: #29254d;
+  color: white;
+  font-size: clamp(14px, 2vw, 19px);
+  font-weight: 800;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.office-battle::before, .office-battle::after { content: '✦'; color: #ffdc65; margin-inline: 8px; }
+.office-battle[data-state="win"] { background: #125d59; color: #ffefab; }
+.office-battle[data-state="lose"] { background: #712550; }
+.monster-line {
+  padding: 6px 14px;
+  background: #fff;
+  border: 2px solid #372853;
+  border-radius: 18px;
+  color: #372853;
+  font-size: clamp(13px, 2vw, 18px);
+  font-weight: 800;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.monster-line::after {
+  content: '';
+  position: absolute;
+  bottom: -10px;
+  left: 14px;
+  width: 14px;
+  height: 14px;
+  background: #fff;
+  border-bottom: 2px solid #372853;
+  border-left: 2px solid #372853;
+  transform: skew(-20deg) rotate(-45deg);
+}
+.office-view:has(.office-battle:not([hidden])) .person-label {
+  font-size: 10px;
+  padding: 1px 5px;
+}
+@media (max-width: 620px) {
+  .office-battle { bottom: 92px; padding: 5px 8px; font-size: 13px; }
+  .office-battle::before, .office-battle::after { margin-inline: 4px; }
+}
+@media (max-height: 360px) {
+  .office-battle { bottom: 9px; padding: 4px 8px; font-size: 12px; }
+}
+
 /* ---- マイページ：分身のコスチューム（左に回る見本、右に選ぶボタン） ---- */
 .costume-picker { display: flex; gap: 12px; align-items: stretch; }
 .costume-preview {

@@ -173,7 +173,7 @@ window.demoBackend = (() => {
     if (method === 'GET' && url === '/seat-map') return seatMap(s, user);
     if (method === 'POST' && url === '/kaiju') {
       if (!KAIJU_IDS.includes(user)) throw { error: 'KAIJU-FORBIDDEN', message: '怪獣ボタンを押せるのは、決められたアカウントだけです' };
-      if (kaijuSince(s)) throw { error: 'KAIJU-ACTIVE', message: '怪獣が暴れているところです。オフィスが元に戻るまでお待ちください' };
+      if (kaijuSince(s)) throw { error: 'KAIJU-ACTIVE', message: '前回の対戦開始から4分経つと、また怪獣を呼べます' };
       s.kaijuAt = Date.now();
       return done({ kaiju: s.kaijuAt, now: Date.now() });
     }

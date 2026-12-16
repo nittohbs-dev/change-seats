@@ -11,9 +11,10 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { OfficeNav, speechAt, hash32, FIGHT_S, FIGHT_PHASES, KAIJU } from '/static/office-nav.js';
+import { OfficeNav, speechAt, hash32, FIGHT_S, FIGHT_PHASES, KAIJU, teamWins } from '/static/office-nav.js';
 import { LINES, FIGHT_LINES, ANGRY_LINES, KAIJU_LINES, RELIEF_LINES } from '/static/office-lines.js';
 import { createKaiju } from '/static/office-kaiju.js';
+import { battlePose, createStarMagic } from '/static/office-battle.js';
 import { createAvatarPool, costumeOf } from '/static/office-avatar.js';
 import { visitPose, visitLine } from '/static/office-visits.js';
 import { createLaptops } from '/static/office-laptop.js';
@@ -115,8 +116,11 @@ export async function createOfficeView(container, opts = {}) {
 
   // なめらかに視点を移す
   let flight = null;
+  let framedAt = null, priorView = null;
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   let placed = false;   // 最初の視点を置いたか（画面の大きさが決まってから置く）
   function flyTo({ target, position }, ms = 600) {
+    priorView = null;    // 視点を手動で変えたら、対戦後もその視点を維持
     flight = {
       t0: performance.now(), ms,
       fromT: controls.target.clone(), toT: target,
@@ -171,12 +175,17 @@ export async function createOfficeView(container, opts = {}) {
   const roomName = el('div', 'office-room-name', office.label);
   const roomBar = el('div', 'office-rooms');
   const hint = el('div', 'office-hint', 'ドラッグ：回転　右ドラッグ／2本指：移動　ホイール／ピンチ：拡大縮小　ダブルクリック：その場所へ移動');
-  // 怪獣ボタン：押せるアカウントにだけ出す（座席図のデータの canKaiju）。暴れている間は、元に戻るまでの残り時間を出して押せなくする
+  // 対戦の案内と結果は全員に、怪獣ボタンは権限がある人にだけ見せる。
+  const result = el('div', 'office-battle');
+  result.setAttribute('role', 'status');
+  result.hidden = true;
+  let summoning = false;
   const kaijuBtn = el('button', 'office-kaiju-btn', '怪獣ボタン');
   kaijuBtn.type = 'button';
   kaijuBtn.hidden = true;
   kaijuBtn.addEventListener('click', async () => {
-    if (!opts.startKaiju || !confirm('怪獣「モリザウルス」を呼びますか？ 全員の画面でオフィスが壊れます（3分後に元に戻ります）')) return;
+    if (summoning || !opts.startKaiju || !confirm('モリザウルスを呼びますか？\n出勤中の全員が星の杖で戦います。負けると全員が吹き飛びます！\n次に呼べるのは4分後です。')) return;
+    summoning = true;
     kaijuBtn.disabled = true;
     try {
       const r = await opts.startKaiju();
@@ -184,9 +193,10 @@ export async function createOfficeView(container, opts = {}) {
     } catch (e) {
       alert(e?.message || '怪獣を呼べませんでした');
     }
-    kaijuBtn.disabled = false;
+    summoning = false;
+    invalidate();
   });
-  container.append(createFullscreenButton(container), toolbar, pad, roomName, roomBar, kaijuBtn, hint);
+  container.append(createFullscreenButton(container), toolbar, pad, roomName, roomBar, kaijuBtn, result, hint);
 
   function renderRoomButtons() {
     roomBar.replaceChildren(...ROOMS.filter((r) => r.id !== room.id).map((r) =>
@@ -208,6 +218,8 @@ export async function createOfficeView(container, opts = {}) {
       // 名前ラベルは表示中の部屋の分しか更新されないので、離れる部屋のラベルは隠しておく
       room.scene.traverse((o) => { if (o.isCSS2DObject) o.element.style.display = 'none'; });
       room = rooms.get(id);
+      framedAt = priorView = null;
+      result.hidden = true;
       kaijuBtn.hidden = room !== office || !canKaiju;
       invalidate();
       fitRoom(room);
@@ -286,13 +298,21 @@ export async function createOfficeView(container, opts = {}) {
   const officeSeat = [...seats.values()].find((s) => s.type === 'chair') ?? [...seats.values()][0];
   const k = officeSeat.pos.y / 0.45;   // 1m あたりの大きさ
   const nav = new OfficeNav(layoutData, seatData, { unitsPerMeter: k });
-  const laptops = createLaptops(officeModel, seats, k);   // 机の上の置き場所は、怪獣で壊れる前の形で決めておく
-  const kaiju = createKaiju({ scene: office.scene, model: officeModel, floorMesh: officeFloor, k });
+  const laptops = createLaptops(officeModel, seats, k);
+  const kaiju = createKaiju({ scene: office.scene, k });
   const figures = new Map();           // 席ID → 分身
   const people = new THREE.Group();    // 名前を描く時は、家具を含む部屋全体をたどらず分身だけをたどる
   office.scene.add(people);
   const avatars = createAvatarPool(THREE, k, office.scene, seats.size);
-  office.scene.onBeforeRender = () => avatars.sync(figures.values());
+  let magic = null, battleTime = null, won = false;
+  office.scene.onBeforeRender = () => {
+    avatars.sync(figures.values());
+    magic?.(figures, battleTime, won, camera);
+  };
+  const shout = new CSS2DObject(el('div', 'monster-line', 'やられた〜！'));
+  shout.visible = false;
+  shout.position.set(KAIJU.X + 26, 31, -KAIJU.Y + 5);
+  people.add(shout);
   let seatedList = [];                 // 着席中の席 [{id, since}]
   let warmed = false;                  // 道の先読みが終わったか
   let clockOffset = 0;                 // サーバーの時刻 − この端末の時刻（全端末で同じ動きにするため）
@@ -370,11 +390,11 @@ export async function createOfficeView(container, opts = {}) {
       const i = hash32(pose.key, id) % FIGHT_LINES.length;
       key = 'f' + i; text = FIGHT_LINES[i];
     } else if (pose?.kaiju && kaijuAt != null) {
-      // 怪獣が出ている間：逃げながら・逃げた先で叫ぶ（4秒ごとに、半分くらいの人が）。席へ戻る時はほっとする
+      // 集合中と帰り道に掛け声を出す。対戦中は魔法や表情が見えるように空けておく。
       const sec = (nowMs - kaijuAt) / 1000, slot = Math.floor(sec / 4);
       if (pose.relieved) {
         if (hash32(slot, id, 5) % 3 === 0) { const i = hash32(kaijuAt % 1000003, id, 7) % RELIEF_LINES.length; key = 'r' + i; text = RELIEF_LINES[i]; }
-      } else if (sec < 60 && sec - slot * 4 < 3 && hash32(slot, id, 9) % 2 === 0) {
+      } else if (pose.state === 'walk' && sec - slot * 4 < 2.5 && hash32(slot, id, 9) % Math.ceil(figures.size / 3) === 0) {
         const i = hash32(kaijuAt % 1000003, id, slot) % KAIJU_LINES.length;
         key = 'k' + slot + ':' + i; text = KAIJU_LINES[i];
       }
@@ -396,6 +416,8 @@ export async function createOfficeView(container, opts = {}) {
 
   /** その時刻の姿（office-nav.js の poses の1人分）を、関節の角度に反映する */
   function applyPose(f, pose, dt) {
+    f.battling = pose.state === 'battle';
+    f.label.visible = true;
     // 外出中も座席・ノートPCは残す。名前と吹き出しは root と一緒に隠れる。
     f.root.visible = !pose.hidden;
     if (pose.hidden) { f.yaw = null; return; }
@@ -410,7 +432,6 @@ export async function createOfficeView(container, opts = {}) {
     f.torso.rotation.x = 0;
     f.armL.rotation.z = f.armR.rotation.z = 0;
     if (pose.state === 'fight') { fightPose(f, pose, dt); return; }
-    if (pose.state === 'panic') { panicPose(f, pose, dt); return; }
     const e = pose.state === 'sit' ? 0 : pose.state === 'standup' || pose.state === 'sitdown' ? ease(pose.t) : 1;
     const walking = pose.state === 'walk';
     const ph = pose.phase;
@@ -442,11 +463,7 @@ export async function createOfficeView(container, opts = {}) {
     }
     if (pose.angry && walking) f.pelvis.rotation.x = 0.1;
     if (f.typing && f.laptop?.visible && e < 1) typePose(f, 1 - e);
-    if (pose.panicRun && walking) {                  // 両手を上げて、ばたばた走って逃げる
-      f.armL.rotation.x = -2.5 + Math.sin(ph * 2) * 0.5;
-      f.armR.rotation.x = -2.5 - Math.sin(ph * 2) * 0.5;
-      f.armL.rotation.z = -0.3; f.armR.rotation.z = 0.3;
-    }
+    if (f.battling) battlePose(f, pose, k);
   }
 
   /**
@@ -464,28 +481,6 @@ export async function createOfficeView(container, opts = {}) {
     f.armL.rotation.z = mix(f.armL.rotation.z, T.bL);
     f.armR.rotation.z = mix(f.armR.rotation.z, T.bR);
     f.torso.rotation.x = w * (reading ? 0.09 : 0.04);
-  }
-
-  /** 逃げた先で慌てる：怪獣の方を向き、両手を振り回して、その場で足踏み・小さく跳ねる */
-  function panicPose(f, pose, dt) {
-    f.root.position.set(pose.x, 0, -pose.y);
-    let d = pose.yaw - (f.yaw ?? pose.yaw);
-    d = Math.atan2(Math.sin(d), Math.cos(d));
-    f.yaw = (f.yaw ?? pose.yaw) + Math.sign(d) * Math.min(Math.abs(d), 6 * dt);
-    f.root.rotation.y = f.yaw + Math.sin(pose.t * 2.3 + pose.x) * 0.25;
-    const t = pose.t * 9;
-    f.pelvis.position.set(0, STAND_HIP + Math.abs(Math.sin(t)) * 0.05 * k, 0);
-    f.pelvis.rotation.set(-0.08, 0, Math.sin(t * 0.5) * 0.06);
-    f.torso.position.z = 0;
-    f.L.thigh.position.z = f.R.thigh.position.z = 0;
-    f.L.thigh.rotation.x = -Math.max(0, Math.sin(t)) * 0.5;
-    f.R.thigh.rotation.x = -Math.max(0, -Math.sin(t)) * 0.5;
-    f.L.knee.rotation.x = Math.max(0, Math.sin(t)) * 0.9;
-    f.R.knee.rotation.x = Math.max(0, -Math.sin(t)) * 0.9;
-    f.armL.rotation.x = -2.7 + Math.sin(t * 1.3) * 0.6;
-    f.armR.rotation.x = -2.7 - Math.sin(t * 1.3) * 0.6;
-    f.armL.rotation.z = -0.35 - Math.sin(t) * 0.2;
-    f.armR.rotation.z = 0.35 + Math.sin(t) * 0.2;
   }
 
   /**
@@ -622,6 +617,7 @@ export async function createOfficeView(container, opts = {}) {
     renderer.setDrawingBufferSize(w, h, ratio);
     labels.setSize(w, h);
     placeHome();
+    if (priorView) jumpTo(battleView());
     invalidate();
   }
   function placeHome() {
@@ -665,38 +661,80 @@ export async function createOfficeView(container, opts = {}) {
       nextShadow = now + 1000 / 15 - 1;
     }
     dirty = false;
-    // 怪獣が暴れている間は、画面を揺らす（描く時だけずらして、すぐ戻す）
+    // 登場・決着の瞬間だけ画面を揺らす（描く時だけずらして、すぐ戻す）
     const jolt = shake > 0 ? new THREE.Vector3(Math.sin(nowMs * 0.09), Math.sin(nowMs * 0.13), Math.cos(nowMs * 0.07)).multiplyScalar(shake * 0.25 * k) : null;
     if (jolt) camera.position.add(jolt);
     renderer.render(room.scene, camera);
-    if (room === office && figures.size) labels.render(people, camera);
+    if (room === office && (figures.size || shout.visible)) labels.render(people, camera);
     if (jolt) camera.position.sub(jolt);
+  }
+
+  // 北の窓の外にいる怪獣と、メインフロアの全員を一緒に収める。
+  function battleView() {
+    const target = new THREE.Vector3(-6, 12, -21);
+    const position = new THREE.Vector3(-0.36, 0.72, 1)
+      .setLength(Math.max(119, 119 / camera.aspect)).add(target);
+    return { target, position };
+  }
+
+  function showBattle(t) {
+    const active = t != null && t >= 0 && t < KAIJU.RETURN_S;
+    if (active && framedAt !== kaijuAt) {
+      framedAt = kaijuAt;
+      const previous = { target: controls.target.clone(), position: camera.position.clone() };
+      if (!panelSeat) {
+        if (reducedMotion.matches) jumpTo(battleView());
+        else flyTo(battleView(), 1100);
+        priorView = previous;
+      }
+      magic ??= createStarMagic(office.scene, seats.size, k);
+    }
+    if (!active && framedAt != null) {
+      framedAt = null;
+      if (priorView) {
+        if (reducedMotion.matches) jumpTo(priorView);
+        else flyTo(priorView, 950);
+        priorView = null;
+      }
+    }
+    battleTime = active ? t : null;
+    shout.visible = active && won && t >= KAIJU.IMPACT_S + 0.25 && t < KAIJU.HIDE_S - 1;
+    if (!shout.visible && !figures.size && shout.element.isConnected) shout.element.remove();
+    if (result.hidden === active) result.hidden = !active;
+    if (!active) return;
+    const decided = t >= KAIJU.IMPACT_S;
+    const caption = decided ? (won ? 'みんなの勝利！' : 'モリザウルスの勝利！')
+      : t < KAIJU.RISE_S ? 'モリザウルス出現！' : t < KAIJU.CHARGE_S ? '全員集合！'
+      : t < KAIJU.CLASH_S ? '星の力をひとつに！' : 'みんなで押し返せ！';
+    if (result.textContent !== caption) {
+      result.textContent = caption;
+      result.dataset.state = decided ? (won ? 'win' : 'lose') : 'battle';
+    }
   }
 
   function updateOffice(dt, nowMs) {
     if (!warmed) warmed = nav.warmUp(3, figures.keys()) === 0;
     const kaijuSec = kaijuAt != null ? (nowMs - kaijuAt) / 1000 : null;
-    const shake = kaiju.update(kaijuSec);
-    // 怪獣ボタン：押せる人に、オフィスを表示している時だけ出す。暴れている間は、元に戻るまでの残り時間
-    const left = kaijuSec != null ? Math.ceil(KAIJU.RESTORE_S - kaijuSec) : 0;
-    const busy = kaijuSec != null && kaijuSec < 240;
-    const label = !busy ? '怪獣ボタン' : left > 0 ? `復旧まで ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : '片づけ中…';
+    won = kaijuAt != null && teamWins(kaijuAt);
+    showBattle(kaijuSec);
+    const shake = kaiju.update(kaijuSec, won);
+    const left = kaijuSec != null ? Math.ceil(KAIJU.COOLDOWN_S - kaijuSec) : 0;
+    const busy = summoning || left > 0 || !figures.size;
+    const label = left > 0 ? `次回まで ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : '怪獣ボタン';
     if (kaijuBtn.textContent !== label) kaijuBtn.textContent = label;
     kaijuBtn.classList.toggle('busy', busy);
     if (kaijuBtn.disabled !== busy) kaijuBtn.disabled = busy;
     if (figures.size) {
       const poses = nav.poses(nowMs, seatedList, kaijuAt);
-      const laptopsOn = !(kaijuSec != null && kaijuSec >= 0 && kaijuSec < KAIJU.RESTORE_S);   // 怪獣でオフィスが壊れている間は、しまう
       for (const [id, f] of figures) {
-        if (f.laptop) f.laptop.visible = laptopsOn;
         const p = poses.get(id);
         if (p) applyPose(f, p, dt);
         applySpeech(f, id, nowMs, p);
       }
     }
-    return shake;
+    return reducedMotion.matches ? 0 : shake;
   }
-  controls.addEventListener('start', () => { flight = null; });
+  controls.addEventListener('start', () => { flight = priorView = null; });
 
   return { update, openProfile, closeProfile, switchRoom, seatCount: seats.size, nav };
 }

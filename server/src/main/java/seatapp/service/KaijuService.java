@@ -8,13 +8,13 @@ import org.springframework.stereotype.Service;
 
 /**
  * 怪獣ボタン：押した時刻だけをサーバーで覚えて、全員の画面へ配る（座席図のデータの kaiju）。
- * 怪獣の出現・ビーム・破壊・分身が逃げる・3分後の復旧は、どの画面も「押した時刻からの経過時間」で計算するので、全員の画面で同じになる。
- * 押せるのは設定 app.kaiju.allowed-ids に書いたアカウントだけ。破壊から復旧して、分身が席に戻るまでは押し直せない。
+ * ブラウザが開始時刻から勝敗を、経過時間から分身と怪獣の動きを決めるので、全員の画面で同じになる。
+ * 押せるのは設定 app.kaiju.allowed-ids に書いたアカウントだけ。
  * 覚えるのはメモリの中だけ（サーバーを再起動すれば、何も起きていない状態に戻る）。
  */
 @Service
 public class KaijuService {
-    /** 押してから、次に押せるようになるまで（復旧 3分 ＋ 分身が席へ戻る時間） */
+    /** 押してから、次に押せるようになるまで。対戦終了後の待ち時間も含む。 */
     public static final long ACTIVE_MS = 240_000;
 
     private final Set<String> allowed;
@@ -26,7 +26,7 @@ public class KaijuService {
 
     public boolean allowed(String accountId) { return accountId != null && allowed.contains(accountId); }
 
-    /** 怪獣を出す。押せない人は 403、暴れている間は 409。 */
+    /** 怪獣を出す。押せない人は 403、再使用までの間は 409。 */
     public synchronized long start(String accountId) {
         if (!allowed(accountId)) throw new ApiException(403, "KAIJU-FORBIDDEN");
         long now = System.currentTimeMillis();
@@ -35,7 +35,7 @@ public class KaijuService {
         return now;
     }
 
-    /** 暴れている間（押してから ACTIVE_MS の間）は押した時刻、それ以外は null */
+    /** 押してから ACTIVE_MS の間は押した時刻、それ以外は null */
     public Long activeSince() {
         long s = startedAt;
         return s > 0 && System.currentTimeMillis() - s < ACTIVE_MS ? s : null;
