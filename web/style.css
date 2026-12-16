@@ -402,7 +402,8 @@ body.login .card {
   pointer-events: none;
   animation: anger-pop 0.5s ease-in-out infinite alternate;
 }
-@keyframes anger-pop { from { transform: scale(0.85); } to { transform: scale(1.15); } }
+/* CSS2DRenderer が分身の位置を transform に設定するので、倍率だけを変える */
+@keyframes anger-pop { from { scale: 0.85; } to { scale: 1.15; } }
 @media (prefers-reduced-motion: reduce) {
   .fight-dust span, .fight-dust b, .anger-mark { animation: none; }
 }

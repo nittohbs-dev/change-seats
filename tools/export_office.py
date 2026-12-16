@@ -308,6 +308,21 @@ def named(prefix): return [o for o in objs if o.name.startswith(prefix)]
 
 # ルートの目印（家具のまとまりの外枠）。分身の行き先は、この近くの歩ける場所に自動で合わせる
 conference = [t for t in tops if t not in long_tables and len(by_top[t.name]) >= 4]
+
+# 玄関のアーチは上部の曲面を投影すると開口まで埋まる。この壁だけ、頭の高さで通れる幅を残す。
+for i, it in enumerate(items):
+    if it == dict(kind='wall', x0=18.0, y0=18.5, x1=38.0, y1=19.5):
+        items[i:i + 1] = [dict(it, x1=21.5), dict(it, x0=26.0)]
+        break
+
+# 会議机の東側は狭く、升目に切り上げると通路がふさがる。天板を囲む長方形の東端だけ実寸に戻す。
+for t in conference:
+    x0, y0, x1, y1 = rect([t])
+    for it in items:
+        if (it['kind'] == 'table' and it['x0'] <= x0 and x1 <= it['x1'] < x1 + CELL
+                and it['y0'] <= y0 and y1 <= it['y1']):
+            it['x1'] = x1
+
 anchors = {
     'copier': rect([o for o in objs if KINDS[o.name] == 'copier']),
     'sofa': rect([o for o in objs if KINDS[o.name] == 'sofa']),

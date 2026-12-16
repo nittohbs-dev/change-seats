@@ -44,9 +44,21 @@ export function buildAvatar(THREE, k, costume = 'none') {
   const torso = mesh(pelvis, new THREE.LatheGeometry(outline.getPoints(28), 28), body, 0, 0, 0);
   // 顔（正面＝+z）：出っぱった白い目と黒目、小さな鼻
   const eyeWhite = mat(PERSON.eyeWhite, 0.3), pupil = mat(PERSON.pupil, 0.3), sprout = mat(PERSON.sprout, 0.6);
+  const eyes = new THREE.Group(), lids = new THREE.Group();
+  eyes.position.y = 0.6 * k;
+  lids.position.copy(eyes.position);
+  lids.visible = false;
+  torso.add(eyes, lids);
   for (const sx of [-1, 1]) {
-    mesh(torso, ball(0.048), eyeWhite, sx * 0.075, 0.6, 0.185, [1, 1, 0.75]);
-    mesh(torso, ball(0.02, 12, 8), pupil, sx * 0.07, 0.6, 0.222);
+    mesh(eyes, ball(0.048), eyeWhite, sx * 0.075, 0, 0.185, [1, 1, 0.75]);
+    mesh(eyes, ball(0.02, 12, 8), pupil, sx * 0.07, 0, 0.222);
+    // まぶたは丸い顔の表面に沿わせる。
+    const lid = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(sx * 0.035, 0, 0.207).multiplyScalar(k),
+      new THREE.Vector3(sx * 0.075, -0.017, 0.199).multiplyScalar(k),
+      new THREE.Vector3(sx * 0.113, 0, 0.175).multiplyScalar(k),
+    ]);
+    mesh(lids, new THREE.TubeGeometry(lid, 8, 0.009 * k, 6), pupil, 0, 0, 0);
     // 頭の上の小さな耳
     mesh(torso, ball(0.032, 12, 8), body, sx * 0.11, 0.765, 0, [1, 0.8, 0.8]);
   }
@@ -82,7 +94,7 @@ export function buildAvatar(THREE, k, costume = 'none') {
   };
   const L = leg(-0.11), R = leg(0.11);
   const armL = arm(-1), armR = arm(1);
-  const f = { root, pelvis, torso, L, R, armL, armR, top: 1.08 };
+  const f = { root, pelvis, torso, eyes, lids, L, R, armL, armR, top: 1.08 };
 
   // ---- コスチューム ----
   const pts = outline.getPoints(120);

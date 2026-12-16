@@ -3,6 +3,7 @@
 //  2. 同時に同じルートを歩く分身がいないか／1人が同時に2か所にいないか／1ターンに収まるか
 //  3. 別々に作った計算（別の端末を想定）で、同じ時刻なら同じ位置になるか
 import { readFileSync } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 import { OfficeNav, TURN_MS, KAIJU, speechAt, SPEECH_SLOT_S, SPEECH_SHOW_S } from '../web/office-nav.js';
 import { LINES } from '../web/office-lines.js';
 
@@ -14,13 +15,13 @@ const check = (ok, msg) => { console.log((ok ? 'OK   ' : 'NG   ') + msg); if (!o
 
 // ---- 0. ルートと席の準備 ----
 console.log('ルート:'); for (const r of nav.routes) console.log(`  ${r.id} ${r.name}: 目的地 ${r.points.length} 点`);
-check(nav.routes.length === 24, `ルートが24本ある（${nav.routes.length}本）`);
+check(nav.routes.length >= seatsData.seats.length, `席数以上のルートがある（${nav.routes.length}本）`);
 check(seatsData.seats.length === 24, `席が24席ある（${seatsData.seats.length}席）`);
 const noStand = [...nav.stands].filter(([, p]) => !p).map(([id]) => id);
 check(noStand.length === 0, `すべての席に、椅子から立つ場所がある（なし: ${noStand.join(',') || '0席'}）`);
 
 // ---- 1. 貫通しないか ----
-let pairs = 0, noPath = [], touching = 0, minClear = Infinity;
+let pairs = 0, noPath = [], touching = 0, minClear = Infinity, missedDoor = 0;
 const rects = layout.items;
 const distToRects = (x, y) => Math.min(...rects.map((it) => Math.hypot(Math.max(it.x0 - x, 0, x - it.x1), Math.max(it.y0 - y, 0, y - it.y1))));
 for (const seat of seatsData.seats) {
@@ -28,9 +29,15 @@ for (const seat of seatsData.seats) {
     const p = nav.pathFor(seat.id, rt.id);
     pairs++;
     if (!p) { noPath.push(`${seat.id}×${rt.id}`); continue; }
+    let crossings = 0;
     // 椅子から立つ最初の区間と、座る最後の区間は、自分の椅子の中を通るので除く
     for (let k = 1; k < p.pts.length - 2; k++) {
       const [a, b] = [p.pts[k], p.pts[k + 1]];
+      // 会議室と外出の往復では、東のロビーの開口部（y=19）を通る。
+      if ((a[1] < 19) !== (b[1] < 19)) {
+        const x = a[0] + (b[0] - a[0]) * (19 - a[1]) / (b[1] - a[1]);
+        if (x > 20 && x < 27) crossings++;
+      }
       const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.1));
       for (let i = 0; i <= n; i++) {
         const x = a[0] + (b[0] - a[0]) * i / n, y = a[1] + (b[1] - a[1]) * i / n;
@@ -39,8 +46,10 @@ for (const seat of seatsData.seats) {
         if (d <= 0) touching++;
       }
     }
+    if ((rt.activity === 'meeting' || rt.activity === 'outside') && crossings !== 2) missedDoor++;
   }
 }
+check(missedDoor === 0, `会議室と外出ではどの席からも往復とも東のロビーの入口を通る（例外: ${missedDoor}組）`);
 check(touching === 0, `道が家具・壁の中を通らない（家具の中を通った点: ${touching}。最も近づいた距離: ${minClear.toFixed(2)}）`);
 check(noPath.length === 0, `すべての席×ルート（${pairs}組）に道がある（道なし: ${noPath.length}組 ${noPath.slice(0, 8).join(' ')}）`);
 const longest = Math.max(...seatsData.seats.flatMap((s) => nav.routes.map((r) => nav.pathFor(s.id, r.id)?.len ?? 0)));
@@ -80,6 +89,48 @@ for (let t = 0; t < 5 * TURN_MS; t += 700) {
   for (const [id, p] of a) { const q = b.get(id); if (p.x !== q.x || p.y !== q.y || p.state !== q.state) diff++; }
 }
 check(diff === 0, `別々に作った計算でも、同じ時刻は同じ位置・同じ動きになる（違い: ${diff}）`);
+
+// ---- 3a. 1人でも別室や外に出かける。目的地が壁の手前に置き換わっていないかも確認 ----
+{
+  const id = ids[0], solo = [{ id, since: 0 }], visits = new Map();
+  const [x0, y0, x1, y1] = layout.anchors.modju;
+  const inRoom = ({ activity, x, y }) => {
+    if (activity === 'meeting') return x > 15 && x < 18 && y > 20 && y < 38;
+    if (activity === 'outside') return x > 32 && y > 19 && y < 41;
+    return x > x0 && x < x1 && y > y0 && y < y1;
+  };
+  const stops = nav.routes.filter((r) => r.activity);
+  check(stops.length >= 4 && stops.every((r) => {
+    const [x, y] = r.points.at(-1) ?? [];
+    return inRoom({ activity: r.activity, x, y }) && nav.clear(x, y);
+  }), 'すべての立ち寄り先が目的の部屋内または出口にあり、安全に立てる');
+  for (let turn = 1000; turn < 1024; turn++) {
+    const [plan] = nav.timeline(turn, [id]);
+    if (!plan) continue;
+    for (let sec = 0; sec < TURN_MS / 1000; sec++) {
+      const m = nav.motion(plan, sec);
+      if (m.state !== 'visit') continue;
+      // 滞在の中間の時刻を求め、途中から表示した別の端末とも比較する。
+      visits.set(m.activity, turn * TURN_MS + (sec - m.t + plan.dwell / 2) * 1000);
+      break;
+    }
+  }
+  check(['nap', 'play', 'meeting', 'outside'].every((a) => visits.has(a)), '1人でも24ターンで昼寝・遊び・会議・外出がすべて起こる');
+  for (const [activity, at] of visits) {
+    const p = nav.poses(at, solo).get(id);
+    const back = nav.poses(Math.ceil(at / TURN_MS) * TURN_MS - 1, solo).get(id);
+    check(p.state === 'visit' && p.activity === activity && Math.abs(p.t - p.duration / 2) < 0.001 &&
+      inRoom(p) && !!p.hidden === (activity === 'outside') && isDeepStrictEqual(p, nav2.poses(at, solo).get(id)),
+      `${activity} の滞在位置・動作・表示が別の端末と一致する`);
+    check(back.state === 'sit' && !back.hidden && !nav.poses(at, []).has(id),
+      `${activity} の後はターン内に席に戻り、途中で帰社した人は消える`);
+    const alarm = nav.kaijuPlan(at, solo), escape = alarm.items[0];
+    const panic = nav.poses(at + 30000, solo, at).get(id);
+    check(escape?.moving && Math.hypot(escape.from[0] - p.x, escape.from[1] - p.y) < 0.5 &&
+      panic.state === 'panic' && !panic.hidden && nav.poses(alarm.end + 1, solo, at).get(id).state === 'sit',
+      `${activity} の途中に怪獣が現れたら滞在先から逃げ、復旧後に席に戻る`);
+  }
+}
 
 // ---- 4. 途中で人が帰っても、他の人の動きがあまり変わらないか ----
 let changed = 0, total = 0;
@@ -123,7 +174,7 @@ check(sdiff === 0, '同じ時刻なら、同じ人が同じセリフを話す（
       walkSum += moving; walkMax = Math.max(walkMax, moving); n++;
     }
   }
-  check(used.size === 24, `40ターンのうちに、24本すべてのルートが使われる（使われたルート: ${used.size}本）`);
+  check(used.size === nav.routes.length, `40ターンのうちにすべてのルートが使われる（${used.size} / ${nav.routes.length}本）`);
   console.log(`     24人が座っている時、同時に歩いている人: 平均 ${(walkSum / n).toFixed(1)} 人、最大 ${walkMax} 人`);
   // ターンの切り替わりで、道の計算に時間がかかってカクつかないか（先に計算しておいた時／していない時）
   const cold = new OfficeNav(read('office-layout.json'), read('office-seats.json'));

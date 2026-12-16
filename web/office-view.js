@@ -15,6 +15,7 @@ import { OfficeNav, speechAt, hash32, FIGHT_S, FIGHT_PHASES, KAIJU } from '/stat
 import { LINES, FIGHT_LINES, ANGRY_LINES, KAIJU_LINES, RELIEF_LINES } from '/static/office-lines.js';
 import { createKaiju } from '/static/office-kaiju.js';
 import { buildAvatar, costumeOf } from '/static/office-avatar.js';
+import { visitPose, visitLine } from '/static/office-visits.js';
 import { createLaptops } from '/static/office-laptop.js';
 
 // 家具の色（モデルにマテリアルがないので、名前の種類で塗り分ける）
@@ -317,7 +318,8 @@ export async function createOfficeView(container, opts = {}) {
    */
   function makeAvatar(mine, seat, costume) {
     const sit = sitPose(seat);
-    const { root, pelvis, torso, L, R, armL, armR, top } = buildAvatar(THREE, k, costume);
+    const avatar = buildAvatar(THREE, k, costume);
+    const { root, pelvis, top } = avatar;
 
     // 頭上の名前（押すとプロフィール）。芽（コック帽）の上に出す
     const tag = el('button', 'person-label' + (mine ? ' mine' : ''));
@@ -350,7 +352,7 @@ export async function createOfficeView(container, opts = {}) {
     root.add(dust);
 
     office.scene.add(root);
-    return { root, pelvis, torso, L, R, armL, armR, label, bubble, speech, anger, dust, said: null, mine, costume, yaw: null, sit };
+    return { ...avatar, label, bubble, speech, anger, dust, said: null, mine, costume, yaw: null, sit };
   }
 
   /** 話しているセリフに合わせて、吹き出しを出す・消す（変わった時だけ DOM を触る） */
@@ -373,6 +375,9 @@ export async function createOfficeView(container, opts = {}) {
     } else if (pose?.angry && (pose.rt ?? 0) < 3) {
       const i = hash32(pose.key ?? 0, id, 3) % ANGRY_LINES.length;
       key = 'a' + i; text = ANGRY_LINES[i];
+    } else if (pose?.state === 'visit' || pose?.outing) {
+      text = visitLine(pose);
+      if (text) key = text;
     } else if (pose?.state !== 'fight') {
       const line = speechAt(nowMs, id, LINES.length);
       if (line >= 0) { key = 'n' + line; text = LINES[line]; }
@@ -385,6 +390,14 @@ export async function createOfficeView(container, opts = {}) {
 
   /** その時刻の姿（office-nav.js の poses の1人分）を、関節の角度に反映する */
   function applyPose(f, pose, dt) {
+    // 外出中も座席・ノートPCは残す。名前と吹き出しは root と一緒に隠れる。
+    f.root.visible = !pose.hidden;
+    if (pose.hidden) { f.yaw = null; return; }
+    if (f.ball) f.ball.visible = false;
+    f.eyes.visible = true;
+    f.lids.visible = false;
+    f.label.position.set(0, f.top * k, 0);
+    f.bubble.position.copy(f.label.position);
     f.anger.visible = pose.state === 'fight' || !!pose.angry;
     f.dust.visible = pose.state === 'fight' && pose.role === 'win' && pose.t >= 0.4 && pose.t < FIGHT_PHASES.down + 0.3;
     f.pelvis.rotation.set(0, 0, 0);
@@ -417,6 +430,10 @@ export async function createOfficeView(container, opts = {}) {
     const swing = pose.angry ? 0.95 : 0.5;            // 怒っている時は、腕を大きく振ってずんずん歩く
     f.armL.rotation.x = -0.6 * (1 - e) + sw * swing;
     f.armR.rotation.x = -0.6 * (1 - e) - sw * swing;
+    if (pose.state === 'visit') {
+      visitPose(f, pose, k);
+      return;
+    }
     if (pose.angry && walking) f.pelvis.rotation.x = 0.1;
     if (f.typing && f.laptop?.visible && e < 1) typePose(f, 1 - e);
     if (pose.panicRun && walking) {                  // 両手を上げて、ばたばた走って逃げる
@@ -592,7 +609,7 @@ export async function createOfficeView(container, opts = {}) {
       if (t === 1) flight = null;
     }
     room.mixers?.forEach((m) => m.update(dt));   // 部屋のアニメーション（yogibo部屋の走る人・踊る人）
-    if (!warmed) warmed = nav.warmUp(3) === 0;   // 24席×24ルートの道を、描画の合間に少しずつ先に計算しておく
+    if (!warmed) warmed = nav.warmUp(3) === 0;   // 各席からの道を、描画の合間に少しずつ先に計算しておく
     const nowMs = Date.now() + clockOffset;
     const kaijuSec = kaijuAt != null ? (nowMs - kaijuAt) / 1000 : null;
     const shake = kaiju.update(kaijuSec);

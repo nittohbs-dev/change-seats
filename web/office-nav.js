@@ -3,7 +3,7 @@
 // 考え方
 // - 動きは「サーバーの時刻」と「誰がいつから座っているか」だけから計算する。全員が同じ式で計算するので、
 //   端末が違っても同じ動きになる（サーバーは動きを管理しない）。
-// - 時間を TURN_MS（60秒）の「ターン」に区切り、ターンごとに、ルート0,1,2…へ着席者を1人ずつ割り当てる。
+// - 時間を TURN_MS（60秒）の「ターン」に区切り、行き先の順番を変えながら各ルートに着席者を1人ずつ割り当てる。
 //   1人は1ターンに1ルートだけ、1ルートは1ターンに1人だけ → 同じルートを同時に歩くことはない。
 //   割り当てられなかった人は座ったまま。割り当ては「最大ハッシュ」方式なので、誰かが座る・帰っても他の人の割り当ては変わりにくい。
 // - 道は、家具の床面の長方形（office-layout.json）を分身の半径ぶん広げて「通れない場所」にした碁盤の目の上で、
@@ -129,6 +129,7 @@ export class OfficeNav {
     this.stands = new Map();                              // 席ID → 椅子から立って出る場所
     for (const s of this.seats.values()) this.stands.set(s.id, this.standPoint(s));
     this.routes = this.buildRoutes();
+    this.visits = this.routes.filter((r) => r.activity);
     this.pathCache = new Map();
     this.turnCache = null;
   }
@@ -229,6 +230,12 @@ export class OfficeNav {
 
   /** 椅子から立った時に出る場所：椅子の背もたれ側（机と反対側） */
   standPoint(seat) {
+    // 長いソファは背後が会議室の壁。壁の反対側へ出ず、近い方の端から降りる。
+    const sofa = this.layout.anchors?.sofa;
+    if (seat.type === 'sofa' && sofa) {
+      const side = seat.x < (sofa[0] + sofa[2]) / 2 ? sofa[0] : sofa[2] + 2;
+      return this.findFree(side, seat.y - 1);
+    }
     const fx = Math.sin(seat.rot), fy = -Math.cos(seat.rot);   // 椅子の正面（机の方向）
     const dist = seat.type === 'lounge_chair' ? 3.4 : 3.8;
     return this.findFree(seat.x - fx * dist, seat.y - fy * dist);
@@ -298,14 +305,14 @@ export class OfficeNav {
     /** 長方形を d だけ広げた四隅（1周する道） */
     const around = (r, d) => [[r[0] - d, r[1] - d], [r[2] + d, r[1] - d], [r[2] + d, r[3] + d], [r[0] - d, r[3] + d]];
     const has = (...rs) => rs.every(Boolean);
-    const { copier, lounge, partition, modju, shelf, desk1, desk2 } = A;
+    const { copier, lounge, partition, modju, shelf, desk1, desk2, conference } = A;
     const ta = T.A?.area, tb = T.B?.area, tc = T.C?.area;
     const aisleBC = has(tb, tc) ? (tb[0] + tc[2]) / 2 : 0;                  // 中の机と西の机の間の通路
     const aisleWest = has(tc) ? tc[0] - 4 : 0;                               // 西の机のさらに西の通路
     const aisleAB = has(tb, partition) ? (tb[2] + partition[0]) / 2 : 0;     // 中の机と、ついたての間の通路
     const north = has(tb) ? tb[3] + 3 : 0;                                   // 机の列の北側
     const center = has(lounge) ? lounge[1] - 4 : 0;                          // ラウンジの南（フロア中央の通路）
-    // ルートは24本（人数と同じ。1ターンに1ルート1人まで）。目的地は、いちばん近い歩ける場所に自動で合わせる。
+    // 1ターンに1ルート1人まで。目的地は、いちばん近い歩ける場所に自動で合わせる。
     // dwell は最後の目的地で立ち止まる秒数の範囲（1周するルートは 0）
     const defs = [
       { name: 'コピー機へ', points: has(copier) ? [[mid(copier)[0], copier[1] - 3]] : [], dwell: [6, 10] },
@@ -326,14 +333,32 @@ export class OfficeNav {
       { name: '西の机の北側を通る', points: has(tc) ? [[tc[2] + 1, north], [tc[0] - 1, north]] : [], dwell: [2, 5] },
       { name: '西の事務机へ', points: has(desk1) ? [[desk1[2] + 3, mid(desk1)[1]]] : [], dwell: [5, 9] },
       { name: '南西の事務机へ', points: has(desk2) ? [[desk2[2] + 3, mid(desk2)[1]]] : [], dwell: [5, 9] },
-      { name: 'くつろぎスペースへ', points: has(modju) ? [[mid(modju)[0] + 4, mid(modju)[1]]] : [], dwell: [6, 12] },
-      { name: 'くつろぎスペースを1周', points: has(modju) ? around([modju[0] + 9, modju[1] + 9, modju[2] - 2, modju[3] - 6], 0) : [], dwell: [0, 0] },
+      { name: 'くつろぎスペースを1周', points: has(modju) ? around([modju[0] + 9, modju[1] + 9, modju[2], modju[3] - 8], 0) : [], dwell: [0, 0] },
       { name: '棚へ', points: has(shelf) ? [[shelf[2] + 2.5, mid(shelf)[1]]] : [], dwell: [5, 9] },
       { name: 'フロア中央の通路を東へ', points: has(tc, lounge) ? [[tc[0], center - 4], [lounge[2] + 3, center - 4]] : [], dwell: [2, 5] },
       { name: 'フロア中央の通路を西へ', points: has(tc, lounge) ? [[lounge[2] + 3, center - 7], [tc[0] - 3, center - 7]] : [], dwell: [2, 5] },
       { name: 'フロアをぶらぶら', points: has(tb, lounge) ? [[tb[0] - 8, center], [lounge[0] - 4, north + 2], [mid(tb)[0], center + 6]] : [], dwell: [3, 6] },
     ];
-    return defs.filter((d) => d.points.length).map((d, id) => ({ id, ...d, points: d.points.map(([x, y]) => this.findFree(x, y)).filter(Boolean) }));
+    // office.glb の実測値。歩くのは家具の手前まで。座面への移動は滞在中だけ描画し、
+    // 復路や怪獣からの避難には必ず通路上の点を使う。seat は [x, y, 床からの高さ]。
+    if (modju) defs.push(
+      { name: 'くつろぎ部屋で昼寝', activity: 'nap', points: [[-40.25, 33.25]], seat: [-40.25, 37.1, 3], yaw: 0, dwell: [14, 20] },
+      { name: 'くつろぎ部屋でボール遊び', activity: 'play', points: [[-35.25, 29.25]], yaw: -0.8, dwell: [10, 16] },
+    );
+    if (conference) defs.push(
+      { name: '会議室で打ち合わせ', activity: 'meeting', points: [[16.25, 36.75]], seat: [11.8, 37, 2.58], yaw: 0, dwell: [12, 18] },
+      { name: 'ロビーから外出', activity: 'outside', points: [[31.25, 26.75], [37.25, 26.75]], yaw: Math.PI / 2, dwell: [8, 15] },
+      { name: '会議室で発表', activity: 'meeting', points: [[16.25, 28.75]], yaw: -Math.PI / 2, dwell: [10, 16] },
+    );
+    const routes = [];
+    for (const def of defs) {
+      if (!def.points.length) continue;
+      const points = def.points.map(([x, y]) => this.findFree(x, y));
+      // モデル変更で入口がふさがった時、別の部屋で寝たり外出したりしない。
+      if (points.some((p, i) => !p || (def.activity && dist(p, def.points[i]) > CELL))) continue;
+      routes.push({ id: routes.length, ...def, points });
+    }
+    return routes;
   }
 
   /** 席 → ルート の道（席→立つ場所→目的地…→立つ場所→席）。通れなければ null */
@@ -383,8 +408,16 @@ export class OfficeNav {
     if (this.turnCache?.key === key) return this.turnCache.value;
     const value = [];
     const taken = new Set();
-    for (const rt of this.routes) {
-      if (unit(turn, rt.id, 7) < SKIP_RATE) continue;            // このルートは、このターンは誰も歩かない
+    // 先頭から埋めるだけだと、少人数のときに同じ行き先ばかりになる。
+    // 1人なら隔ターン、複数人なら毎ターン、別室や外出を1つ優先。残りも全端末で同じ順に混ぜる。
+    const solo = participants.length === 1;
+    const index = solo ? Math.floor(turn / 2) : turn;
+    const priority = !this.visits.length || (solo && turn % 2) ? null : this.visits[index % this.visits.length];
+    const order = this.routes.map((rt) => ({ rt, rank: rt === priority ? -1 : hash32(turn, rt.id, 19) }));
+    order.sort((a, b) => a.rank - b.rank);
+    for (const { rt } of order) {
+      if (taken.size === participants.length) break;
+      if (rt !== priority && unit(turn, rt.id, 7) < SKIP_RATE) continue;
       let best = null, bestH = -1;
       for (const id of participants) {                           // 最大ハッシュ：メンバーが変わっても他の人は変わりにくい
         if (taken.has(id)) continue;
@@ -392,7 +425,6 @@ export class OfficeNav {
         if (hv > bestH) { bestH = hv; best = id; }
       }
       if (best == null) continue;
-      taken.add(best);
       const path = this.pathFor(best, rt.id);
       if (!path) continue;
       const dwell = rt.dwell[0] + unit(turn, rt.id, best, 3) * (rt.dwell[1] - rt.dwell[0]);
@@ -400,6 +432,7 @@ export class OfficeNav {
       const dur = STAND_UP_S * 2 + walkS + (path.dwellDist >= 0 ? dwell : 0);
       const room = TURN_MS / 1000 - dur - 1;
       if (room <= 0) continue;                                   // 1ターンに収まらないルートは使わない
+      taken.add(best);
       value.push({ seatId: best, routeId: rt.id, start: 0.5 + unit(turn, rt.id, best, 5) * room, dwell: path.dwellDist >= 0 ? dwell : 0, path, dur });
     }
     this.turnCache = { key, value };
@@ -482,7 +515,7 @@ export class OfficeNav {
 
   /**
    * 予定 p の人の、ターンの開始から sec 秒の姿。
-   * state: sit | standup | walk | idle | sitdown | fight。fight の時は t（喧嘩の経過秒）・role・partner・key。
+   * state: sit | standup | walk | idle | visit | sitdown | fight。visit の時は activity と滞在の経過秒 t、全体の秒数 duration。
    * 喧嘩のあとの戻り道は walk に angry: true と rt（戻り始めてからの秒）・key が付く
    */
   motion(p, sec) {
@@ -507,10 +540,20 @@ export class OfficeNav {
     else {
       const toDwell = dwellDist / this.speed;                    // 最後の目的地に着くまでの時間
       if (w < toDwell) d = w * this.speed;
-      else if (w < toDwell + p.dwell) { d = dwellDist; state = 'idle'; }
-      else d = Math.min(plen, dwellDist + (w - toDwell - p.dwell) * this.speed);
+      else if (w < toDwell + p.dwell) {
+        const rt = this.routes[p.routeId];
+        if (rt.activity) {
+          const [x, y] = rt.points.at(-1);
+          return { x, y, yaw: rt.yaw, state: 'visit', activity: rt.activity, seat: rt.seat,
+            t: w - toDwell, duration: p.dwell, phase: 0, hidden: rt.activity === 'outside' };
+        }
+        d = dwellDist; state = 'idle';
+      } else d = Math.min(plen, dwellDist + (w - toDwell - p.dwell) * this.speed);
     }
     const at = this.at(p.path, d);
+    if (this.routes[p.routeId].activity === 'outside' && Math.abs(d - dwellDist) < this.speed * 1.6) {
+      return { ...at, state, t: 0, phase: (d / this.stride) * Math.PI, outing: d < dwellDist ? 'leave' : 'return' };
+    }
     return { x: at.x, y: at.y, yaw: at.yaw, state, t: 0, phase: (d / this.stride) * Math.PI };
   }
 
@@ -536,7 +579,7 @@ export class OfficeNav {
    * @param nowMs 時刻（サーバーの時刻に合わせたもの）
    * @param seated 着席中の席 [{id, since}]
    * @param kaijuAt 怪獣ボタンが押された時刻（サーバーの時刻）。暴れていなければ null
-   * @returns Map(席ID → {x, y, yaw, state, t, phase, ...})  state: sit | standup | walk | idle | sitdown | fight | panic（motion・kaijuMotion を参照）
+   * @returns Map(席ID → {x, y, yaw, state, t, phase, ...})  state: sit | standup | walk | idle | visit | sitdown | fight | panic（motion・kaijuMotion を参照）
    */
   poses(nowMs, seated, kaijuAt = null) {
     if (kaijuAt != null && nowMs >= kaijuAt) {
@@ -618,7 +661,7 @@ export class OfficeNav {
     for (const id of ids) {
       const seat = this.seats.get(id), stand = this.stands.get(id), b = base.get(id);
       if (!seat || !stand) continue;
-      const moving = b && (b.state === 'walk' || b.state === 'idle' || b.state === 'fight');
+      const moving = b && (b.state === 'walk' || b.state === 'idle' || b.state === 'fight' || b.state === 'visit');
       const from = moving ? [b.x, b.y] : stand;
       // 逃げ場所は人ごとに散らす（空いている候補が無くなるまでは、ほかの人と重ならない）
       let si = spots.length ? hash32(seed, id, 37) % spots.length : -1;
