@@ -180,6 +180,11 @@ check(sdiff === 0, '同じ時刻なら、同じ人が同じセリフを話す（
   const cold = new OfficeNav(read('office-layout.json'), read('office-seats.json'));
   let t0 = performance.now(); cold.assignments(9001, ids); const coldMs = performance.now() - t0;
   const warm = new OfficeNav(read('office-layout.json'), read('office-seats.json'));
+  const partial = new OfficeNav(layout, seatsData);
+  const warmSeats = (n) => partial.warmUp(Infinity, ids.slice(0, n));
+  check(warmSeats(0) === 0 && partial.pathCache.size === 0, '無人の時は道を先読みしない');
+  check(warmSeats(1) === 0 && partial.pathCache.size === partial.routes.length, '着席している人の道だけを先読みする');
+  check(warmSeats(2) === 0 && partial.pathCache.size === 2 * partial.routes.length, '後から着席した人の道も追加で先読みする');
   t0 = performance.now(); let slices = 0; while (warm.warmUp(3) > 0) slices++; const warmAll = performance.now() - t0;
   t0 = performance.now(); warm.timeline(9001, ids); const warmMs = performance.now() - t0;   // 喧嘩の予定（0.1秒刻みの先読み）も含む
   console.log(`     ターン切り替わりの計算: 先に計算なし ${coldMs.toFixed(0)} ミリ秒 / 先に計算あり ${warmMs.toFixed(1)} ミリ秒（先に計算するのに全部で ${warmAll.toFixed(0)} ミリ秒、${slices + 1} 回に分けて）`);

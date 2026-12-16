@@ -66,17 +66,41 @@
   const topicText = document.getElementById('topic-text');
   const updateBtn = document.getElementById('topic-update');
   let editingId = null;
-  const viewReady = createSeatMap(document.getElementById('table-list'));
+  const tables = document.getElementById('tab-tables');
+  let tableViewReady = null, tableRequest = 0;
 
   // タブ切り替え（ページを読み込み直さない）
   document.querySelectorAll('.tabs button').forEach((tab) => {
     tab.addEventListener('click', () => {
       document.querySelectorAll('.tabs button').forEach((t) => t.classList.toggle('active', t === tab));
       document.querySelectorAll('.tab-panel').forEach((p) => { p.hidden = p.id !== 'tab-' + tab.dataset.tab; });
+      if (!tables.hidden) {
+        // 座席配置図を初めて開いた時だけ3Dモデルを読み込み、席の通知を受け始める。
+        if (!tableViewReady) {
+          tableViewReady = createSeatMap(document.getElementById('table-list'));
+          watchSeatMap(() => refreshTables());
+        }
+        refreshTables();
+      }
     });
   });
 
-  function render(data) {
+  // モデルの準備後に席だけを取得する。再表示やリセットと重なった古い応答は使わない。
+  async function refreshTables(data) {
+    if (tables.hidden) return;
+    const request = ++tableRequest;
+    const current = () => !tables.hidden && request === tableRequest;
+    try {
+      const view = await tableViewReady;
+      if (!current()) return;
+      const seats = data ?? await api('/seat-map');
+      if (!current()) return;
+      view.update(seats);
+      if (tableMsg.classList.contains('error')) showMsg(tableMsg, '');
+    } catch (err) { if (current()) fail(tableMsg)(err); }
+  }
+
+  function renderTopics(data) {
     // お題
     const list = document.getElementById('topic-list');
     list.replaceChildren();
@@ -92,22 +116,19 @@
         topicText.value = t.text;
         updateBtn.disabled = false;
         topicText.focus();
-        render(data);
+        renderTopics(data);
       });
       item.append(text, edit);
       list.append(item);
     }
-
-    // 座席配置図
-    viewReady.then((view) => view.update(data));
   }
 
   async function call(url, method, data, msgEl) {
     showMsg(msgEl, '');
     try {
       const r = await api(url, { method, data });
-      render(r);
-      return true;
+      renderTopics(r);
+      return r;
     } catch (err) { fail(msgEl)(err); return false; }
   }
 
@@ -129,7 +150,11 @@
 
   document.getElementById('daily-reset').addEventListener('click', async () => {
     if (!confirm('全員を強制帰社にします。よろしいですか？')) return;
-    if (await call('/admin/daily-reset', 'POST', null, tableMsg)) showMsg(tableMsg, '0時の処理を実行しました', 'success');
+    const data = await call('/admin/daily-reset', 'POST', null, tableMsg);
+    if (data) {
+      refreshTables(data);
+      showMsg(tableMsg, '0時の処理を実行しました', 'success');
+    }
   });
 
   document.getElementById('admin-form').addEventListener('submit', async (e) => {
@@ -142,10 +167,7 @@
     } catch (err) { fail(adminMsg)(err); }
   });
 
-  // 3つのタブの内容は、画面を開いた時にまとめて読み込む
-  api('/admin/data').then(render).catch(fail(topicMsg));
-  // 席の状況が変わったら、座席配置図だけ更新する（入力中のお題の欄は触らない）
-  watchSeatMap(() => api('/admin/data').then((d) => viewReady.then((view) => view.update(d))).catch(() => {}));
+  api('/admin/data').then(renderTopics).catch(fail(topicMsg));
 </script>
 </body>
 </html>

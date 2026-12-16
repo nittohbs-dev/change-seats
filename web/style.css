@@ -115,7 +115,7 @@ a:has(> .btn-block) { display: block; }
   outline: none;
 }
 .office-view:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
-.office-view canvas { display: block; touch-action: none; }
+.office-view canvas { display: block; width: 100%; height: 100%; touch-action: none; }
 /* 全画面では背後のページをスクロールや Tab キーの操作対象から外す */
 html:has(.office-view.is-fullscreen) { overflow: hidden; }
 .card:has(.office-view.is-fullscreen) { visibility: hidden; }

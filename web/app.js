@@ -78,8 +78,10 @@ async function serverApi(url, { method = 'GET', data } = {}) {
  */
 function watchSeatMap(refresh) {
   let timer = null;
-  const soon = () => { clearTimeout(timer); timer = setTimeout(refresh, 150); };   // 続けて届いた通知はまとめる
-  setInterval(refresh, POLL_MS);
+  const refreshVisible = () => { if (!document.hidden) refresh(); };
+  const soon = () => { clearTimeout(timer); timer = setTimeout(refreshVisible, 150); };   // 続けて届いた通知はまとめる
+  setInterval(refreshVisible, POLL_MS);
+  document.addEventListener('visibilitychange', soon);
   backendReady.then((mode) => {
     if (mode === 'server') {
       const es = new EventSource('/api/events');   // 切れたらブラウザが自動で再接続し、再接続のたびに最新を取り直す
@@ -89,6 +91,29 @@ function watchSeatMap(refresh) {
       window.addEventListener('storage', (e) => { if (e.key === 'seat-demo-v4') soon(); });
     }
   });
+}
+
+// 着席後の2D図・3Dオフィス用。自分の席も座席図に含まれるので、毎回 /me を別に取得する必要はない。
+function watchMySeat(viewReady, msg) {
+  let latest = 0;
+  async function refresh() {
+    const request = ++latest;
+    try {
+      const data = await api('/seat-map');
+      if (request !== latest) return;
+      if (!data.seats.some((s) => s.state === 'mine')) {
+        alert('0時になったため、自動で帰社しました。');
+        return logoutAndGoHome();
+      }
+      const receivedAt = Date.now();
+      const view = await viewReady;
+      if (request !== latest) return;
+      view.update(data, receivedAt);
+      showMsg(msg, '');
+    } catch (err) { if (request === latest) fail(msg)(err); }
+  }
+  refresh();
+  watchSeatMap(refresh);
 }
 
 function showMsg(el, text, kind = 'error') {

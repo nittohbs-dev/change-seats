@@ -388,17 +388,18 @@ export class OfficeNav {
     return result;
   }
 
-  /** まだ計算していない「席×ルート」の道を、maxMs ミリ秒だけ先に計算しておく。残りの数を返す（0 なら完了） */
-  warmUp(maxMs = 3) {
+  /** 指定された席の道だけを maxMs ミリ秒ずつ先読みする。未計算の道の数を返す。 */
+  warmUp(maxMs = 3, seatIds = this.seats.keys()) {
     const t0 = Date.now();
-    for (const seatId of this.seats.keys()) {
+    let remaining = 0;
+    for (const seatId of seatIds) {
       for (const rt of this.routes) {
         if (this.pathCache.has(seatId * 64 + rt.id)) continue;
-        this.pathFor(seatId, rt.id);
-        if (Date.now() - t0 >= maxMs) return this.seats.size * this.routes.length - this.pathCache.size;
+        if (remaining || Date.now() - t0 >= maxMs) remaining++;
+        else this.pathFor(seatId, rt.id);
       }
     }
-    return 0;
+    return remaining;
   }
 
   // ---- ターンごとの割り当て ----

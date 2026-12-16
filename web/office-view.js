@@ -14,7 +14,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { OfficeNav, speechAt, hash32, FIGHT_S, FIGHT_PHASES, KAIJU } from '/static/office-nav.js';
 import { LINES, FIGHT_LINES, ANGRY_LINES, KAIJU_LINES, RELIEF_LINES } from '/static/office-lines.js';
 import { createKaiju } from '/static/office-kaiju.js';
-import { buildAvatar, costumeOf } from '/static/office-avatar.js';
+import { createAvatarPool, costumeOf } from '/static/office-avatar.js';
 import { visitPose, visitLine } from '/static/office-visits.js';
 import { createLaptops } from '/static/office-laptop.js';
 
@@ -45,9 +45,9 @@ export async function createOfficeView(container, opts = {}) {
   // ---- 描画の土台（全部屋で共有） ----
   const camera = new THREE.PerspectiveCamera(45, 1, 0.5, 2000);
   const renderer = new THREE.WebGLRenderer({ antialias: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.autoUpdate = false;
   // 金属（椅子の脚・昇降部のクロムなど）が映り込む景色。明るい部屋を計算で作るので、ダウンロードは増えない
   roomEnv = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
   const labels = new CSS2DRenderer();
@@ -208,6 +208,8 @@ export async function createOfficeView(container, opts = {}) {
       // 名前ラベルは表示中の部屋の分しか更新されないので、離れる部屋のラベルは隠しておく
       room.scene.traverse((o) => { if (o.isCSS2DObject) o.element.style.display = 'none'; });
       room = rooms.get(id);
+      kaijuBtn.hidden = room !== office || !canKaiju;
+      invalidate();
       fitRoom(room);
       jumpTo(homeView());
     } catch (e) {
@@ -287,6 +289,10 @@ export async function createOfficeView(container, opts = {}) {
   const laptops = createLaptops(officeModel, seats, k);   // 机の上の置き場所は、怪獣で壊れる前の形で決めておく
   const kaiju = createKaiju({ scene: office.scene, model: officeModel, floorMesh: officeFloor, k });
   const figures = new Map();           // 席ID → 分身
+  const people = new THREE.Group();    // 名前を描く時は、家具を含む部屋全体をたどらず分身だけをたどる
+  office.scene.add(people);
+  const avatars = createAvatarPool(THREE, k, office.scene, seats.size);
+  office.scene.onBeforeRender = () => avatars.sync(figures.values());
   let seatedList = [];                 // 着席中の席 [{id, since}]
   let warmed = false;                  // 道の先読みが終わったか
   let clockOffset = 0;                 // サーバーの時刻 − この端末の時刻（全端末で同じ動きにするため）
@@ -318,7 +324,7 @@ export async function createOfficeView(container, opts = {}) {
    */
   function makeAvatar(mine, seat, costume) {
     const sit = sitPose(seat);
-    const avatar = buildAvatar(THREE, k, costume);
+    const avatar = avatars.make(costume);
     const { root, pelvis, top } = avatar;
 
     // 頭上の名前（押すとプロフィール）。芽（コック帽）の上に出す
@@ -351,7 +357,7 @@ export async function createOfficeView(container, opts = {}) {
     dust.visible = false;
     root.add(dust);
 
-    office.scene.add(root);
+    people.add(root);
     return { ...avatar, label, bubble, speech, anger, dust, said: null, mine, costume, yaw: null, sit };
   }
 
@@ -535,7 +541,7 @@ export async function createOfficeView(container, opts = {}) {
   function removePerson(id) {
     const f = figures.get(id);
     if (!f) return;
-    office.scene.remove(f.root);
+    people.remove(f.root);
     if (f.laptop) office.scene.remove(f.laptop);   // 形と色は全員で共有しているので、捨てない
     f.label.element.remove();
     f.bubble.element.remove();
@@ -547,10 +553,12 @@ export async function createOfficeView(container, opts = {}) {
   }
 
   /** /api/seat-map の結果で、着席者の分身と名前を更新する（別の部屋を表示中でも更新しておく） */
-  function update(data) {
-    if (typeof data?.now === 'number') clockOffset = data.now - Date.now();
+  function update(data, receivedAt = Date.now()) {
+    invalidate();
+    if (typeof data?.now === 'number') clockOffset = data.now - receivedAt;
     if (data && 'kaiju' in data) kaijuAt = typeof data.kaiju === 'number' ? data.kaiju : null;
     if (data && 'canKaiju' in data) canKaiju = !!data.canKaiju;
+    kaijuBtn.hidden = room !== office || !canKaiju;
     const now = new Map((data?.seats ?? []).filter((s) => s.state !== 'free').map((s) => [s.id, s]));
     seatedList = [...now.values()].map((s) => ({ id: s.id, since: s.since ?? 0 }));
     for (const id of [...figures.keys()]) {
@@ -570,24 +578,51 @@ export async function createOfficeView(container, opts = {}) {
         f.typing = laptops.arms(id, f.sit.hip);
         f.typeShift = (hash32(id, 11) % 900) / 100;
         figures.set(id, f);
+        warmed = false;
         const seat = seats.get(id);
         applyPose(f, { x: seat.x, y: seat.y, yaw: seat.rot, state: 'sit', t: 0, phase: 0 }, 0);
       }
       const tag = figures.get(id).label.element;
-      tag.textContent = (s.state === 'mine' ? '自分：' : '') + (s.name || s.initial || '');
-      tag.setAttribute('aria-label', (s.name || '着席者') + 'のプロフィールを表示');
+      const name = (s.state === 'mine' ? '自分：' : '') + (s.name || s.initial || '');
+      if (tag.textContent !== name) {
+        tag.textContent = name;
+        tag.setAttribute('aria-label', (s.name || '着席者') + 'のプロフィールを表示');
+      }
     }
   }
 
   // ---- 大きさの追従と描画 ----
+  let inView = false, hasSize = false, running = false;
+  let dirty = true, cameraMoving = false, nextFrame = 0, nextShadow = 0;
+  function invalidate() {
+    dirty = true;
+    nextFrame = nextShadow = 0;
+  }
+  // 管理画面の別タブや画面外では GPU への命令も分身の計算も止める。
+  // 再表示時の分身の位置は、停止中のフレームを追いかけずサーバー時刻から求め直す。
+  function syncLoop() {
+    const visible = hasSize && inView && !document.hidden;
+    if (visible === running) return;
+    running = visible;
+    if (running) {
+      invalidate();
+      clock.start();
+    }
+    renderer.setAnimationLoop(running ? drawFrame : null);
+  }
   function resize() {
     const w = container.clientWidth, h = container.clientHeight;
-    if (!w || !h) return;
+    hasSize = !!(w && h);
+    syncLoop();
+    if (!hasSize) return;
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
-    renderer.setSize(w, h);
+    // 高精細ディスプレイで全画面にしても、3Dの描画は約250万画素まで。名前は常に等倍。
+    const ratio = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(2500000 / (w * h)));
+    renderer.setDrawingBufferSize(w, h, ratio);
     labels.setSize(w, h);
     placeHome();
+    invalidate();
   }
   function placeHome() {
     if (placed || !container.clientWidth) return;
@@ -597,10 +632,21 @@ export async function createOfficeView(container, opts = {}) {
   fitRoom(office);
   jumpTo({ target: office.center.clone(), position: office.center.clone().add(new THREE.Vector3(0, office.span, -office.span)) });
   new ResizeObserver(resize).observe(container);
-  resize();
+  new IntersectionObserver((entries) => {
+    inView = entries.at(-1).isIntersecting;
+    syncLoop();
+  }).observe(container);
+  document.addEventListener('visibilitychange', syncLoop);
 
-  renderer.setAnimationLoop(() => {
-    const dt = clock.getDelta();
+  // 視点を操作している間は滑らかに、眺めている間は毎秒30枚。無人の静止画は描き直さない。
+  controls.addEventListener('change', () => { cameraMoving = true; });
+  function drawFrame(now) {
+    const moving = flight || cameraMoving;
+    const animate = room !== office || figures.size || kaijuAt != null;
+    if (!dirty && !moving && !animate) return;
+    if (!dirty && !moving && now + 1 < nextFrame) return;
+    nextFrame = moving ? now : Math.max(nextFrame + 1000 / 30, now + 1000 / 60);
+    const dt = Math.min(clock.getDelta(), 0.1);
     if (flight) {
       const t = Math.min(1, (performance.now() - flight.t0) / flight.ms);
       const e = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
@@ -609,18 +655,35 @@ export async function createOfficeView(container, opts = {}) {
       if (t === 1) flight = null;
     }
     room.mixers?.forEach((m) => m.update(dt));   // 部屋のアニメーション（yogibo部屋の走る人・踊る人）
-    if (!warmed) warmed = nav.warmUp(3) === 0;   // 各席からの道を、描画の合間に少しずつ先に計算しておく
     const nowMs = Date.now() + clockOffset;
+    const shake = room === office ? updateOffice(dt, nowMs) : 0;
+    cameraMoving = false;   // 慣性で動き続ける時は update 中に再度 change が届く
+    controls.update();
+    // 光源は固定。影は視点を動かしても変わらないので、本体とは別の頻度で更新する。
+    if (dirty || (animate && now >= nextShadow)) {
+      renderer.shadowMap.needsUpdate = true;
+      nextShadow = now + 1000 / 15 - 1;
+    }
+    dirty = false;
+    // 怪獣が暴れている間は、画面を揺らす（描く時だけずらして、すぐ戻す）
+    const jolt = shake > 0 ? new THREE.Vector3(Math.sin(nowMs * 0.09), Math.sin(nowMs * 0.13), Math.cos(nowMs * 0.07)).multiplyScalar(shake * 0.25 * k) : null;
+    if (jolt) camera.position.add(jolt);
+    renderer.render(room.scene, camera);
+    if (room === office && figures.size) labels.render(people, camera);
+    if (jolt) camera.position.sub(jolt);
+  }
+
+  function updateOffice(dt, nowMs) {
+    if (!warmed) warmed = nav.warmUp(3, figures.keys()) === 0;
     const kaijuSec = kaijuAt != null ? (nowMs - kaijuAt) / 1000 : null;
     const shake = kaiju.update(kaijuSec);
     // 怪獣ボタン：押せる人に、オフィスを表示している時だけ出す。暴れている間は、元に戻るまでの残り時間
-    kaijuBtn.hidden = !canKaiju || room !== office;
     const left = kaijuSec != null ? Math.ceil(KAIJU.RESTORE_S - kaijuSec) : 0;
     const busy = kaijuSec != null && kaijuSec < 240;
     const label = !busy ? '怪獣ボタン' : left > 0 ? `復旧まで ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : '片づけ中…';
     if (kaijuBtn.textContent !== label) kaijuBtn.textContent = label;
     kaijuBtn.classList.toggle('busy', busy);
-    kaijuBtn.disabled = busy;
+    if (kaijuBtn.disabled !== busy) kaijuBtn.disabled = busy;
     if (figures.size) {
       const poses = nav.poses(nowMs, seatedList, kaijuAt);
       const laptopsOn = !(kaijuSec != null && kaijuSec >= 0 && kaijuSec < KAIJU.RESTORE_S);   // 怪獣でオフィスが壊れている間は、しまう
@@ -631,14 +694,8 @@ export async function createOfficeView(container, opts = {}) {
         applySpeech(f, id, nowMs, p);
       }
     }
-    controls.update();
-    // 怪獣が暴れている間は、画面を揺らす（描く時だけずらして、すぐ戻す）
-    const jolt = room === office && shake > 0 ? new THREE.Vector3(Math.sin(nowMs * 0.09), Math.sin(nowMs * 0.13), Math.cos(nowMs * 0.07)).multiplyScalar(shake * 0.25 * k) : null;
-    if (jolt) camera.position.add(jolt);
-    renderer.render(room.scene, camera);
-    labels.render(room.scene, camera);
-    if (jolt) camera.position.sub(jolt);
-  });
+    return shake;
+  }
   controls.addEventListener('start', () => { flight = null; });
 
   return { update, openProfile, closeProfile, switchRoom, seatCount: seats.size, nav };
@@ -819,6 +876,14 @@ const DANCER = { x: 3.5, z: 3.0, yaw: Math.atan2(-0.49, -0.87) };
 function paint(model) {
   model.traverse((o) => {
     if (!o.isMesh) return;
+    // 窓の屈折は全景をもう一度描く必要があるため、薄い半透明のガラスで表現する。
+    if (o.material.transmission > 0) {
+      o.material.transmission = 0;
+      o.material.transparent = true;
+      o.material.opacity = 0.1;
+      o.material.depthWrite = false;
+      o.material.forceSinglePass = true;
+    }
     o.castShadow = true;
     o.receiveShadow = true;
     if (/^mat_/.test(o.name) || /^mat_/.test(o.parent?.name ?? '')) return;

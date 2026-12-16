@@ -85,12 +85,19 @@
       camera.position.set(0, 1.35, 5.6);                    // 足元からコック帽の上まで（高さ約2.2m）が入るように
       camera.lookAt(0, 1.08, 0);
       const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      let figure = null;
+      let figure = null, nextFrame = 0;
       const t0 = performance.now();
-      renderer.setAnimationLoop((now) => {
-        if (figure) figure.root.rotation.y = still ? 0.5 : 0.5 + Math.sin((now - t0) / 1600) * 0.9;
+      function draw(now) {
+        if (!figure || now + 1 < nextFrame) return;
+        nextFrame = now + 1000 / 30;
+        figure.root.rotation.y = still ? 0.5 : 0.5 + Math.sin((now - t0) / 1600) * 0.9;
         renderer.render(scene, camera);
-      });
+      }
+      if (!still) {
+        new IntersectionObserver((entries) => {
+          renderer.setAnimationLoop(entries.at(-1).isIntersecting ? draw : null);
+        }).observe(box);
+      }
       return {
         dress(costume) {
           if (figure) {
@@ -101,6 +108,8 @@
           figure.pelvis.position.y = 0.93;                     // 立った時の腰の高さ
           figure.armL.rotation.z = -0.12; figure.armR.rotation.z = 0.12;
           scene.add(figure.root);
+          nextFrame = 0;
+          if (still) draw(performance.now());
         },
       };
     } catch (e) {

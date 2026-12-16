@@ -17,6 +17,58 @@ export const COSTUMES = [
 export const costumeOf = (id) => (COSTUMES.some((c) => c.id === id) ? id : 'none');
 
 /**
+ * 同じ服の分身は部品ごとにまとめて描く。形と材質は服ごとに1組で、
+ * 人ごとに持つのはポーズを付けるための関節・部品の位置だけ。
+ */
+export function createAvatarPool(THREE, k, scene, capacity) {
+  const templates = new Map(), batches = new Map();
+  function make(costume) {
+    if (!templates.has(costume)) templates.set(costume, buildAvatar(THREE, k, costume));
+    const template = templates.get(costume);
+    const nodes = new Map();
+    function copy(part) {
+      const node = new THREE.Object3D().copy(part, false);
+      nodes.set(part, node);
+      if (part.isMesh) {
+        if (!batches.has(part)) {
+          const batch = new THREE.InstancedMesh(part.geometry, part.material, capacity);
+          batch.castShadow = part.castShadow;
+          batch.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+          batch.frustumCulled = false;  // 毎フレーム移動するので、初期位置で描画を省略しない
+          batches.set(part, batch);
+          scene.add(batch);
+        }
+        node.batch = batches.get(part);
+      }
+      for (const child of part.children) node.add(copy(child));
+      return node;
+    }
+    const root = copy(template.root);
+    const leg = ({ thigh, knee }) => ({ thigh: nodes.get(thigh), knee: nodes.get(knee) });
+    return {
+      root, pelvis: nodes.get(template.pelvis), torso: nodes.get(template.torso), top: template.top,
+      eyes: nodes.get(template.eyes), lids: nodes.get(template.lids),
+      armL: nodes.get(template.armL), armR: nodes.get(template.armR), L: leg(template.L), R: leg(template.R),
+    };
+  }
+
+  // scene の行列更新後、影を描く前に呼ぶ。外出中の人や閉じた目などは数に入れない。
+  function collect(node) {
+    const batch = node.batch;
+    if (batch) batch.setMatrixAt(batch.count++, node.matrixWorld);
+  }
+  function sync(figures) {
+    for (const batch of batches.values()) batch.count = 0;
+    for (const person of figures) person.root.traverseVisible(collect);
+    for (const batch of batches.values()) {
+      batch.visible = batch.count > 0;
+      if (batch.visible) batch.instanceMatrix.needsUpdate = true;
+    }
+  }
+  return { make, sync };
+}
+
+/**
  * 分身を1体作る。costume は COSTUMES の id。
  * 戻り値：root（置く場所）・pelvis（腰）・torso（体）・L/R（脚の thigh・knee）・armL/armR（肩）・top（頭のてっぺんの高さ。名前を出す高さ）
  */
