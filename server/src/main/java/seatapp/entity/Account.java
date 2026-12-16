@@ -10,6 +10,8 @@ import java.time.Instant;
 @Entity
 @Table(name = "accounts")
 public class Account {
+    public static final String DEFAULT_AVATAR = "nukumo";
+
     @Id
     @Column(name = "account_id", length = 20)
     public String accountId;
@@ -34,6 +36,10 @@ public class Account {
     /** 分身のコスチューム（none・suit・chef・ninja。AccountService.COSTUMES）。前からあるアカウントは null ＝ none */
     @Column(length = 20)
     public String costume = "none";
+
+    /** 分身のキャラクター。既存の行は null のままでも「ぬくも」として表示する。 */
+    @Column(length = 20)
+    public String avatar = DEFAULT_AVATAR;
 
     @Column(name = "created_at", nullable = false)
     public Instant createdAt = Instant.now();

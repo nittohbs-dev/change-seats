@@ -15,7 +15,7 @@ import { OfficeNav, speechAt, hash32, FIGHT_S, FIGHT_PHASES, KAIJU, teamWins } f
 import { LINES, FIGHT_LINES, ANGRY_LINES, KAIJU_LINES, RELIEF_LINES } from '/static/office-lines.js';
 import { createKaiju } from '/static/office-kaiju.js';
 import { battlePose, createStarMagic } from '/static/office-battle.js';
-import { createAvatarPool, costumeOf } from '/static/office-avatar.js';
+import { createAvatarPool, costumeOf, avatarOf } from '/static/office-avatar.js';
 import { visitPose, visitLine } from '/static/office-visits.js';
 import { createLaptops } from '/static/office-laptop.js';
 
@@ -342,9 +342,9 @@ export async function createOfficeView(container, opts = {}) {
   /**
    * 分身（形とコスチュームは office-avatar.js）に、頭上の名前・吹き出し・喧嘩の演出を付けて、オフィスに置く
    */
-  function makeAvatar(mine, seat, costume) {
+  function makeAvatar(mine, seat, costume, character) {
     const sit = sitPose(seat);
-    const avatar = avatars.make(costume);
+    const avatar = avatars.make(costume, character);
     const { root, pelvis, top } = avatar;
 
     // 頭上の名前（押すとプロフィール）。芽（コック帽）の上に出す
@@ -381,7 +381,7 @@ export async function createOfficeView(container, opts = {}) {
     root.add(dust);
 
     people.add(root);
-    return { ...avatar, label, bubble, speech, anger, dust, said: null, mine, costume, yaw: null, sit };
+    return { ...avatar, label, bubble, speech, anger, dust, said: null, mine, costume, character, yaw: null, sit };
   }
 
   /** 話しているセリフに合わせて、吹き出しを出す・消す（変わった時だけ DOM を触る） */
@@ -560,14 +560,15 @@ export async function createOfficeView(container, opts = {}) {
     const now = new Map((data?.seats ?? []).filter((s) => s.state !== 'free').map((s) => [s.id, s]));
     seatedList = [...now.values()].map((s) => ({ id: s.id, since: s.since ?? 0 }));
     for (const id of [...figures.keys()]) {
-      // 座っている人が変わった・コスチュームを着替えた時は、作り直す
+      // 分身や服が変わった場合も、ほかの席はそのままで本人だけ作り直す
       const s = now.get(id), f = figures.get(id);
-      if (!s || f.mine !== (s.state === 'mine') || f.costume !== costumeOf(s.costume)) removePerson(id);
+      if (!s || f.mine !== (s.state === 'mine') || f.costume !== costumeOf(s.costume) ||
+          f.character !== avatarOf(s.avatar)) removePerson(id);
     }
     for (const [id, s] of now) {
       if (!seats.has(id)) continue;
       if (!figures.has(id)) {
-        const f = makeAvatar(s.state === 'mine', seats.get(id), costumeOf(s.costume));
+        const f = makeAvatar(s.state === 'mine', seats.get(id), costumeOf(s.costume), avatarOf(s.avatar));
         f.label.element.addEventListener('click', (e) => { e.stopPropagation(); openProfile(id); });
         f.label.element.addEventListener('pointerdown', (e) => e.stopPropagation());
         // 席が決まったら、その席の机にノートパソコンを置く（立って歩いている間も、机に置いたまま）

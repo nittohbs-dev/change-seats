@@ -3,13 +3,19 @@
 // 腰・膝・肩を関節（Group）にして、座る・立つ・歩く・喧嘩を、関節の角度で表す（角度は office-view.js が決める）。
 // コスチュームは、体・腕・脚に「少し大きい服の形」を重ねて作る。長さの単位はメートル（× k）
 
-// 分身の色（全員同じ。自分かどうかは頭上の名前ラベルで見分ける）
-const PERSON = { body: 0x8e5cc7, eyeWhite: 0xffffff, pupil: 0x222222, sprout: 0x6fbf5a };
+// キャラクターと服は別々に選ぶ。既存のアカウントにはこれまでのぬくもを表示する。
+export const AVATARS = [
+  { id: 'nukumo', name: 'ぬくも', note: '頭に小さな芽', color: '#8e5cc7' },
+  { id: 'komugi', name: 'こむぎ', note: '金色のキツネ', color: '#ef932d' },
+  { id: 'shizuku', name: 'しずく', note: '水色の小竜', color: '#26b7ce' },
+  { id: 'momone', name: 'ももね', note: '花飾りのウサギ', color: '#f58da6' },
+];
+export const avatarOf = (id) => AVATARS.find((c) => c.id === id)?.id ?? 'nukumo';
 export const THIGH = 0.42, SHIN = 0.46;          // 太もも・すねの長さ（m）
 
 /** 選べるコスチューム（id はサーバーに保存する値。サーバーの AccountService.COSTUMES と同じにする） */
 export const COSTUMES = [
-  { id: 'none', name: 'いつもの', note: '紫のまま' },
+  { id: 'none', name: 'いつもの', note: 'キャラそのまま' },
   { id: 'suit', name: 'スーツ', note: '紺のスーツに赤いネクタイ' },
   { id: 'chef', name: 'コックさん', note: '白いコック帽とコックコート' },
   { id: 'ninja', name: '忍者', note: '黒装束に赤いはちまき' },
@@ -17,14 +23,15 @@ export const COSTUMES = [
 export const costumeOf = (id) => (COSTUMES.some((c) => c.id === id) ? id : 'none');
 
 /**
- * 同じ服の分身は部品ごとにまとめて描く。形と材質は服ごとに1組で、
+ * 同じキャラクター・服の分身は部品ごとにまとめて描く。形と材質は組み合わせごとに1組で、
  * 人ごとに持つのはポーズを付けるための関節・部品の位置だけ。
  */
 export function createAvatarPool(THREE, k, scene, capacity) {
   const templates = new Map(), batches = new Map();
-  function make(costume) {
-    if (!templates.has(costume)) templates.set(costume, buildAvatar(THREE, k, costume));
-    const template = templates.get(costume);
+  function make(costume, avatar = 'nukumo') {
+    const key = avatar + ':' + costume;
+    if (!templates.has(key)) templates.set(key, buildAvatar(THREE, k, costume, avatar));
+    const template = templates.get(key);
     const nodes = new Map();
     function copy(part) {
       const node = new THREE.Object3D().copy(part, false);
@@ -69,13 +76,16 @@ export function createAvatarPool(THREE, k, scene, capacity) {
 }
 
 /**
- * 分身を1体作る。costume は COSTUMES の id。
+ * 分身を1体作る。costume は COSTUMES、avatar は AVATARS の id。
  * 戻り値：root（置く場所）・pelvis（腰）・torso（体）・L/R（脚の thigh・knee）・armL/armR（肩）・top（頭のてっぺんの高さ。名前を出す高さ）
  */
-export function buildAvatar(THREE, k, costume = 'none') {
+export function buildAvatar(THREE, k, costume = 'none', avatar = 'nukumo') {
+  const character = AVATARS.find((c) => c.id === avatar) ?? AVATARS[0];
+  const original = character.id === 'nukumo';
   const root = new THREE.Group();
   const mat = (color, roughness = 0.55, side = THREE.FrontSide) => new THREE.MeshStandardMaterial({ color, roughness, side });
-  const body = mat(PERSON.body);
+  const body = mat(character.color);
+  const paws = original ? body : mat({ komugi: 0x74402e, shizuku: 0x1976b9, momone: 0xffefd9 }[character.id]);
   const mesh = (parent, geo, material, x, y, z, scale = null) => {
     const m = new THREE.Mesh(geo, material);
     m.position.set(x * k, y * k, z * k);
@@ -95,15 +105,16 @@ export function buildAvatar(THREE, k, costume = 'none') {
   ].map(([r, y]) => new THREE.Vector2(r * k, y * k)));
   const torso = mesh(pelvis, new THREE.LatheGeometry(outline.getPoints(28), 28), body, 0, 0, 0);
   // 顔（正面＝+z）：出っぱった白い目と黒目、小さな鼻
-  const eyeWhite = mat(PERSON.eyeWhite, 0.3), pupil = mat(PERSON.pupil, 0.3), sprout = mat(PERSON.sprout, 0.6);
+  const eyeWhite = mat(0xffffff, 0.3), pupil = mat(original ? 0x222222 : 0x302039, 0.3);
   const eyes = new THREE.Group(), lids = new THREE.Group();
   eyes.position.y = 0.6 * k;
   lids.position.copy(eyes.position);
   lids.visible = false;
   torso.add(eyes, lids);
   for (const sx of [-1, 1]) {
-    mesh(eyes, ball(0.048), eyeWhite, sx * 0.075, 0, 0.185, [1, 1, 0.75]);
-    mesh(eyes, ball(0.02, 12, 8), pupil, sx * 0.07, 0, 0.222);
+    mesh(eyes, ball(original ? 0.048 : 0.054), eyeWhite, sx * 0.075, 0, 0.185, [1, 1, 0.75]);
+    mesh(eyes, ball(original ? 0.02 : 0.033, 12, 8), pupil, sx * 0.07, 0, 0.222);
+    if (!original) mesh(eyes, ball(0.009, 8, 6), eyeWhite, sx * 0.07 - 0.009, 0.012, 0.251);
     // まぶたは丸い顔の表面に沿わせる。
     const lid = new THREE.CatmullRomCurve3([
       new THREE.Vector3(sx * 0.035, 0, 0.207).multiplyScalar(k),
@@ -111,15 +122,16 @@ export function buildAvatar(THREE, k, costume = 'none') {
       new THREE.Vector3(sx * 0.113, 0, 0.175).multiplyScalar(k),
     ]);
     mesh(lids, new THREE.TubeGeometry(lid, 8, 0.009 * k, 6), pupil, 0, 0, 0);
-    // 頭の上の小さな耳
-    mesh(torso, ball(0.032, 12, 8), body, sx * 0.11, 0.765, 0, [1, 0.8, 0.8]);
+    if (original) mesh(torso, ball(0.032, 12, 8), body, sx * 0.11, 0.765, 0, [1, 0.8, 0.8]);
   }
-  mesh(torso, ball(0.013, 10, 8), body, 0, 0.52, 0.222);
-  // 頭の芽：少し傾いた細い茎と、葉
-  const stem = mesh(torso, new THREE.CapsuleGeometry(0.008 * k, 0.07 * k, 4, 6), sprout, 0.01, 0.85, 0);
-  stem.rotation.z = -0.3;
-  const leaf = mesh(torso, ball(0.035, 12, 8), sprout, 0.045, 0.895, 0, [1, 0.35, 0.6]);
-  leaf.rotation.z = 0.5;
+  if (original) {
+    mesh(torso, ball(0.013, 10, 8), body, 0, 0.52, 0.222);
+    const sprout = mat(0x6fbf5a, 0.6);
+    const stem = mesh(torso, new THREE.CapsuleGeometry(0.008 * k, 0.07 * k, 4, 6), sprout, 0.01, 0.85, 0);
+    stem.rotation.z = -0.3;
+    const leaf = mesh(torso, ball(0.035, 12, 8), sprout, 0.045, 0.895, 0, [1, 0.35, 0.6]);
+    leaf.rotation.z = 0.5;
+  }
 
   const leg = (sx) => {
     const thigh = new THREE.Group();
@@ -132,7 +144,8 @@ export function buildAvatar(THREE, k, costume = 'none') {
     thigh.add(knee);
     mesh(knee, ball(0.05), body, 0, 0, 0);
     mesh(knee, ball(0.065), body, 0, -SHIN / 2, 0, [1, (SHIN / 2) * 0.92 / 0.065, 1]);
-    mesh(knee, ball(0.07), body, 0, -SHIN - 0.02, 0.05, [0.85, 0.35, 1.5]);
+    if (original) mesh(knee, ball(0.07), body, 0, -SHIN - 0.02, 0.05, [0.85, 0.35, 1.5]);
+    else if (costume === 'none') mesh(knee, ball(0.07), paws, 0, -SHIN - 0.005, 0.045, [1, 0.64, 1.58]);
     return { thigh, knee };
   };
   const arm = (sx) => {
@@ -140,13 +153,15 @@ export function buildAvatar(THREE, k, costume = 'none') {
     const shoulder = new THREE.Group();
     shoulder.position.set(sx * 0.265 * k, 0.45 * k, 0);
     pelvis.add(shoulder);
+    if (!original && costume === 'none') mesh(pelvis, ball(0.046, 12, 8), body, sx * 0.249, 0.45, 0);
     mesh(shoulder, new THREE.CapsuleGeometry(0.032 * k, 0.48 * k, 4, 8), body, 0, -0.27, 0);
-    mesh(shoulder, ball(0.045), body, 0, -0.54, 0);
+    mesh(shoulder, ball(original ? 0.045 : 0.057), paws, 0, -0.54, 0);
     return shoulder;
   };
   const L = leg(-0.11), R = leg(0.11);
   const armL = arm(-1), armR = arm(1);
   const f = { root, pelvis, torso, eyes, lids, L, R, armL, armR, top: 1.08 };
+  if (!original) f.top = addFeatures(character.id, costume, { THREE, k, torso, mesh, ball, mat, body });
 
   // ---- コスチューム ----
   const pts = outline.getPoints(120);
@@ -160,12 +175,16 @@ export function buildAvatar(THREE, k, costume = 'none') {
   const radiusAt = (y) => pts.reduce((a, p) => (Math.abs(p.y - y * k) < Math.abs(a.y - y * k) ? p : a)).x / k;
   /** 袖・ズボン・靴：腕と脚に、少し太い同じ形を重ねる */
   const clothe = (cloth, shoe, sleeve = cloth) => {
-    for (const s of [armL, armR]) mesh(s, new THREE.CapsuleGeometry(0.041 * k, 0.42 * k, 4, 8), sleeve, 0, -0.24, 0);
+    for (const s of [armL, armR]) {
+      if (!original) mesh(pelvis, ball(0.046, 12, 8), sleeve, Math.sign(s.position.x) * 0.249, 0.45, 0);
+      mesh(s, new THREE.CapsuleGeometry(0.041 * k, 0.42 * k, 4, 8), sleeve, 0, -0.24, 0);
+    }
     for (const { thigh, knee } of [L, R]) {
       mesh(thigh, ball(0.083), cloth, 0, -THIGH / 2, 0, [1, (THIGH / 2 + 0.01) / 0.083, 1]);
       mesh(knee, ball(0.058), cloth, 0, 0, 0);
       mesh(knee, ball(0.073), cloth, 0, -SHIN / 2, 0, [1, (SHIN / 2) * 0.97 / 0.073, 1]);
-      mesh(knee, ball(0.077), shoe, 0, -SHIN - 0.02, 0.05, [0.85, 0.38, 1.5]);
+      if (original) mesh(knee, ball(0.077), shoe, 0, -SHIN - 0.02, 0.05, [0.85, 0.38, 1.5]);
+      else mesh(knee, ball(0.077), shoe, 0, -SHIN - 0.01, 0.045, [0.94, 0.52, 1.5]);
     }
   };
   if (costume === 'suit') {
@@ -203,4 +222,103 @@ export function buildAvatar(THREE, k, costume = 'none') {
     clothe(black, black);
   }
   return f;
+}
+
+/** 胴体に付ける耳・ひれ・しっぽ。共通の関節を使うので、眠る時や着せ替えでも同じように動く。 */
+function addFeatures(id, costume, { THREE, k, torso, mesh, ball, mat, body }) {
+  const cream = mat(0xfff1d4), cocoa = mat(0x4a2730);
+  const plain = costume === 'none', chef = costume === 'chef', ninja = costume === 'ninja';
+  const oval = (color, x, y, z, w, h, d, tilt = 0) => {
+    const o = mesh(torso, ball(w, 16, 12), color, x, y, z, [1, h / w, d / w]);
+    o.rotation.z = tilt;
+    return o;
+  };
+  // 先細りの耳・しっぽは、太さと高さを指定した曲面で作る。
+  const tapered = (color, profile, x, y, z, depth, tilt) => {
+    const points = profile.map(([r, h]) => new THREE.Vector2(r * k, h * k));
+    const o = mesh(torso, new THREE.LatheGeometry(points, 16), color, x, y, z, [1, 1, depth]);
+    o.rotation.z = tilt;
+    return o;
+  };
+  if (plain) {
+    const belly = id === 'shizuku' ? mat(0xc8faec) : cream;
+    mesh(torso, ball(0.169, 32, 24), belly, 0, 0.207, 0.204, [1, 1.41, 0.51]);
+  }
+
+  if (id === 'komugi') {
+    // こむぎ：黒い耳先と白い口元、先が白い大きなしっぽ。
+    const inner = mat(0xffc180);
+    for (const s of [-1, 1]) {
+      const x = s * (chef ? 0.17 : 0.125), tilt = -s * (chef ? 0.64 : 0.34);
+      tapered(body, [[0, -0.06], [0.072, -0.02], [0.094, 0.035], [0.08, 0.095], [0.041, 0.17], [0, 0.2]],
+        x, 0.725, 0, 0.66, tilt);
+      tapered(cocoa, [[0.052, 0.15], [0.028, 0.201], [0.014, 0.22], [0, 0.224]],
+        x, 0.725, 0, 0.66, tilt);
+      tapered(inner, [[0, -0.015], [0.051, 0.011], [0.045, 0.048], [0, 0.126]],
+        x + s * 0.014, 0.751, 0.051, 0.27, tilt);
+      if (!ninja) oval(cream, s * 0.052, 0.504, 0.198, 0.088, 0.049, 0.046, s * 0.23);
+    }
+    if (!ninja) oval(cocoa, 0, 0.537, 0.24, 0.034, 0.023, 0.022);
+    if (plain) {
+      for (const s of [-1, 1]) oval(cream, s * 0.078, 0.398, 0.203, 0.107, 0.056, 0.047, s * 0.48);
+    }
+    const plume = [[0, -0.04], [0.056, 0], [0.105, 0.1], [0.118, 0.17], [0.105, 0.245]];
+    tapered(body, plume, -0.105, 0.06, -0.22, 0.85, 0.79);
+    tapered(cream, [[0.105, 0.245], [0.084, 0.302], [0.045, 0.36], [0, 0.415]],
+      -0.105, 0.06, -0.22, 0.85, 0.79);
+    return 1.1;
+  }
+
+  if (id === 'shizuku') {
+    // しずく：水かきのような両耳と額のしずく。後ろからも青い背びれが見える。
+    const blue = mat(0x1976b9), mint = mat(0xa0f5e0), gold = mat(0xffbc4d);
+    for (const s of [-1, 1]) {
+      for (let i = 0; i < 3; i++) {
+        oval(i === 1 ? body : blue, s * 0.226, 0.565 + 0.066 * i, -0.015,
+          0.053, 0.117 - 0.009 * (2 - i), 0.04, -s * (1.7 - 0.37 * i));
+      }
+      oval(gold, s * 0.128, 0.787, -0.021, 0.044, 0.115, 0.046, -s * (chef ? 1.05 : 0.54));
+      for (let j = 0; j < 2; j++) {
+        oval(mint, s * (0.132 + j * 0.031), 0.554 + j * 0.023, 0.17 - j * 0.044,
+          0.015, 0.014, 0.014);
+      }
+      if (!ninja) oval(blue, s * 0.037, 0.518, 0.219, 0.012, 0.01, 0.009);
+    }
+    if (!chef) {
+      tapered(blue, [[0, 0], [0.07, 0.048], [0.078, 0.108], [0.053, 0.173], [0, 0.25]],
+        0, 0.739, -0.035, 1, 0).rotation.x = -0.48;
+      if (!ninja) oval(mint, 0, 0.719, 0.179, 0.027, 0.044, 0.021);
+    }
+    for (let i = 0; i < 3; i++) {
+      oval(blue, 0, 0.66 - i * 0.16, -0.18 - i * 0.034, 0.042, 0.103, 0.094).rotation.x = -0.5;
+    }
+    if (plain) for (const y of [-0.08, 0.025, 0.124]) {
+      const points = [-0.122, -0.061, 0, 0.061, 0.122].map((x) => {
+        const yy = y + x * x * 1.8;
+        const z = 0.204 + 0.086 * Math.sqrt(1 - (x / 0.169) ** 2 - (yy / 0.238) ** 2);
+        return new THREE.Vector3(x, 0.207 + yy, z).multiplyScalar(k);
+      });
+      mesh(torso, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 12, 0.007 * k, 5), mint, 0, 0, 0);
+    }
+    return 1.12;
+  }
+
+  // ももね：片耳を寝かせたウサギ。コック帽の時は耳を横へ開く。
+  const pink = mat(0xffced4), rose = mat(0xdc506e), honey = mat(0xffb632);
+  for (const s of [-1, 1]) {
+    const tilt = s < 0 ? (chef ? 0.86 : 0.16) : (chef ? -1.03 : -0.73);
+    const x = s * 0.098 - Math.sin(tilt) * 0.12, y = 0.747 + Math.cos(tilt) * 0.12;
+    oval(body, x, y, -0.008, 0.072, 0.195, 0.061, tilt);
+    oval(pink, x, y + 0.01, 0.034, 0.043, 0.144, 0.024, tilt);
+    if (!ninja) oval(rose, s * 0.133, 0.525, 0.17, 0.041, 0.022, 0.017).rotation.y = s * 0.66;
+  }
+  if (!ninja) oval(cocoa, 0, 0.523, 0.224, 0.023, 0.016, 0.013);
+  const x = chef ? 0.189 : 0.148;
+  for (let i = 0; i < 5; i++) {
+    const angle = i * Math.PI * 2 / 5;
+    oval(cream, x - 0.041 * Math.sin(angle), 0.77 + 0.041 * Math.cos(angle), 0.105, 0.03, 0.041, 0.019, angle);
+  }
+  oval(honey, x, 0.77, 0.125, 0.03, 0.03, 0.021);
+  oval(cream, 0, 0.112, -0.281, 0.105, 0.102, 0.092);
+  return 1.21;
 }

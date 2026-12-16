@@ -147,6 +147,43 @@ class SeatAppTests {
     }
 
     @Test
+    void キャラクターは服と別々に保存でき一般と管理の座席図に出る() {
+        String id = "avataruser";
+        Account a = accounts.register(id, "password1", false);
+        assertThat(a.avatar).isEqualTo("nukumo");
+        seating.assign(id, "分身を選ぶ人");
+        accounts.saveProfile(id, "分身を選ぶ人", "", "", "chef");
+        for (String avatar : List.of("komugi", "shizuku", "momone", "nukumo")) {
+            accounts.saveProfile(id, "分身を選ぶ人", "", "", "", avatar);
+            Account saved = accounts.get(id);
+            assertThat(saved.avatar).isEqualTo(avatar);
+            assertThat(saved.costume).isEqualTo("chef");
+            for (String viewer : new String[] { id, null }) {
+                @SuppressWarnings("unchecked") List<Map<String, Object>> list = (List<Map<String, Object>>) seating.seatMap(viewer).get("seats");
+                String state = viewer == null ? "taken" : "mine";
+                assertThat(list.stream().filter((s) -> state.equals(s.get("state"))).findFirst().orElseThrow())
+                        .containsEntry("avatar", avatar).containsEntry("costume", "chef");
+            }
+        }
+    }
+
+    @Test
+    void 既存のキャラクターは未指定や不正な入力で変わらない() {
+        String id = "oldavatar";
+        Account old = accounts.register(id, "password1", false);
+        old.avatar = null;   // キャラクター列を追加する前のアカウント
+        accountRepo.save(old);
+        assertThat(AccountService.avatarOf(accounts.get(id))).isEqualTo("nukumo");
+        accounts.saveProfile(id, "名前", "", "", "", "komugi");
+        accounts.saveProfile(id, "名前", "", "", "ninja");
+        accounts.saveProfile(id, "名前", "", "", "", "  ");
+        assertThat(code(() -> accounts.saveProfile(id, "名前", "", "", "suit", "unknown"))).isEqualTo("E-13");
+        Account saved = accounts.get(id);
+        assertThat(saved.avatar).isEqualTo("komugi");
+        assertThat(saved.costume).isEqualTo("ninja");
+    }
+
+    @Test
     void 怪獣ボタンは決められたアカウントだけが押せて_暴れている間は押し直せない() {
         KaijuService k = new KaijuService("boss1, boss2");
         assertThat(k.activeSince()).isNull();

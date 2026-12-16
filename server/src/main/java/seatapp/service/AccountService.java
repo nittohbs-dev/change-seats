@@ -2,6 +2,7 @@ package seatapp.service;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -80,12 +81,17 @@ public class AccountService {
         return accounts.findById(id).orElseThrow(() -> new ApiException(401, "AUTH"));
     }
 
-    /** 選べるコスチューム（画面の office-avatar.js の COSTUMES と同じにする） */
-    public static final java.util.Set<String> COSTUMES = java.util.Set.of("none", "suit", "chef", "ninja");
+    /** 選べるコスチュームとキャラクター（画面の office-avatar.js と同じにする） */
+    public static final Set<String> COSTUMES = Set.of("none", "suit", "chef", "ninja");
+    public static final Set<String> AVATARS = Set.of(Account.DEFAULT_AVATAR, "komugi", "shizuku", "momone");
 
     /** 保存されたコスチューム（前からあるアカウント・知らない値は none） */
     public static String costumeOf(Account a) {
         return a.costume != null && COSTUMES.contains(a.costume) ? a.costume : "none";
+    }
+
+    public static String avatarOf(Account a) {
+        return a != null && a.avatar != null && AVATARS.contains(a.avatar) ? a.avatar : Account.DEFAULT_AVATAR;
     }
 
     /** 名前・課題・取り組みを保存する（変更するまで残る）。課題と取り組みは任意。 */
@@ -94,9 +100,14 @@ public class AccountService {
         return saveProfile(id, name, issue, effort, null);
     }
 
-    /** 名前・課題・取り組み・コスチュームを保存する。コスチュームが空なら、今のままにする。選べない値は E-12 */
     @Transactional
     public Account saveProfile(String id, String name, String issue, String effort, String costume) {
+        return saveProfile(id, name, issue, effort, costume, null);
+    }
+
+    /** コスチュームとキャラクターは独立して保存する。空欄・未指定の項目は以前の選択を維持する。 */
+    @Transactional
+    public Account saveProfile(String id, String name, String issue, String effort, String costume, String avatar) {
         Account a = get(id);
         a.name = Validators.required(name, Validators.NAME_MAX);
         a.issue = Validators.optional(issue, Validators.LONG_MAX);
@@ -104,6 +115,10 @@ public class AccountService {
         if (costume != null && !costume.isBlank()) {
             if (!COSTUMES.contains(costume.trim())) throw new ApiException(400, "E-12");
             a.costume = costume.trim();
+        }
+        if (avatar != null && !avatar.isBlank()) {
+            if (!AVATARS.contains(avatar.trim())) throw new ApiException(400, "E-13");
+            a.avatar = avatar.trim();
         }
         return accounts.save(a);
     }
