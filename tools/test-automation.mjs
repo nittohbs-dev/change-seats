@@ -150,6 +150,24 @@ test('初日だけの9件と通常の正午投稿を区別し、停止中や受�
   assert.deepEqual(result.disabled, ['', '', 0, 0]);
 });
 
+test('継続運用は当日の件数と次回時刻を表示し、運用日数や総件数を表示しない', async t => {
+  const page = await open(t);
+  const result = await page.evaluate(async () => {
+    const { state, client, value } = mock;
+    Object.assign(state, { firstDayHours: '9-17', limit: -1, plannedCount: 0, count: 9, nextAt: 1000 });
+    await client.refresh();
+    const first = [value('schedule'), value('progress'), value('next')];
+    Object.assign(state, { firstDayHours: '', count: 0 });
+    await client.refresh();
+    return { first, next: [value('schedule'), value('progress')] };
+  });
+  assert.match(result.first[0], /初日.*9回.*2日目以降は正午/);
+  assert.equal(result.first[1], '本日の公開済み 9件　運用期限なし');
+  assert.match(result.first[2], /time-1000/);
+  assert.match(result.next[0], /毎日.*正午/);
+  assert.equal(result.next[1], '本日の公開済み 0件　運用期限なし');
+});
+
 test('受付中だけ、対応できる分身からランダムに選ぶ。カードを閉じていてもJPEGと席番号は一度だけ送る', async t => {
   const page = await open(t);
   assert.equal(await page.locator('.ig-auto-tab').evaluate(tab => tab.hidden), false);

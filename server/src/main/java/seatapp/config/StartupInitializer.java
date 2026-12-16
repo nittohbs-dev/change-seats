@@ -9,6 +9,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import seatapp.entity.Seat;
 import seatapp.repository.AccountRepository;
@@ -25,6 +26,7 @@ import seatapp.service.TopicService;
  * 4. 0時の処理の補正：今日のお題がまだない（0時をまたいで止まっていた・初回）なら、強制帰社＋今日のお題を選ぶ。
  */
 @Component
+@ConditionalOnProperty(name = "seat.instagram.worker-only", havingValue = "false", matchIfMissing = true)
 public class StartupInitializer implements ApplicationRunner {
     private static final Logger log = LoggerFactory.getLogger(StartupInitializer.class);
     private static final String CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";

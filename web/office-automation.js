@@ -72,13 +72,16 @@ export function setupAutomation({ box, figures, account, capture, available, sho
     silence();
     const live = target.imageUrl.includes('{photo}');
     get('status').textContent = state.status;
-    get('progress').textContent = '公開済み ' + state.count + '件' +
-      (state.plannedCount ? ' / 全' + state.plannedCount + '件' : '') +
-      (state.limit ? '　運用期間 ' + state.limit + '日間' : '');
+    const continuous = state.limit === -1;
+    get('progress').textContent = continuous
+      ? '本日の公開済み ' + state.count + '件　運用期限なし'
+      : '公開済み ' + state.count + '件' +
+        (state.plannedCount ? ' / 全' + state.plannedCount + '件' : '') +
+        (state.limit ? '　運用期間 ' + state.limit + '日間' : '');
     const schedule = get('schedule');
-    schedule.hidden = !state.enabled || !state.plannedCount;
+    schedule.hidden = !state.enabled || (!continuous && !state.plannedCount);
     schedule.textContent = schedule.hidden ? '' : (state.firstDayHours === '9-17'
-      ? '初日 9:00〜17:00に毎時（9回）' + (state.limit > 1 ? '、2日目以降は正午' : '')
+      ? '初日 9:00〜17:00に毎時（9回）' + (continuous || state.limit > 1 ? '、2日目以降は正午' : '')
       : '毎日 正午') + '（日本時間）';
     get('next').textContent = state.nextAt ? '次回投稿　' + when(state.nextAt) : '';
     get('photo').textContent = live ? photoGuide(state) : '設定済みの画像を使います。';

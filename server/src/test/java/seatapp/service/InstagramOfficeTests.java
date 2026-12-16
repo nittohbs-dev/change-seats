@@ -1,0 +1,218 @@
+package seatapp.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static seatapp.service.InstagramOffice.EVENT;
+import static seatapp.service.InstagramOffice.WORKERS;
+
+import java.nio.charset.StandardCharsets;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.Signature;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.Base64;
+import java.util.List;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.mock.http.client.MockClientHttpRequest;
+import org.springframework.mock.http.client.MockClientHttpResponse;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.client.MockRestServiceServer;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.web.client.RestClient;
+import seatapp.config.AppPaths;
+import seatapp.config.SecurityConfig;
+import seatapp.controller.InstagramOfficeController;
+import seatapp.repository.SeatingRepository;
+import seatapp.service.InstagramOfficeClient.Worker;
+
+@WebMvcTest(InstagramOfficeController.class)
+@Import({AppPaths.class, SecurityConfig.class, InstagramOffice.class})
+class InstagramOfficeTests {
+    private static final String HOST = "https://seats.nittohbs.com";
+    private static final KeyPair KEYS = keys();
+    private static final String PRIVATE = Base64.getEncoder().encodeToString(KEYS.getPrivate().getEncoded());
+    private static final String PUBLIC = Base64.getEncoder().encodeToString(KEYS.getPublic().getEncoded());
+
+    @Autowired MockMvc mvc;
+    @MockitoBean SeatingRepository seating;
+    @MockitoBean EventBus events;
+    private final RestClient.Builder builder = RestClient.builder();
+    private final MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+    private final InstagramOfficeClient client = new InstagramOfficeClient(PRIVATE, Clock.systemUTC(), builder.build());
+
+    @DynamicPropertySource
+    static void officeKey(DynamicPropertyRegistry registry) {
+        registry.add("SEAT_IG_OFFICE_PUBLIC_KEY", () -> PUBLIC);
+        registry.add("SEAT_IG_RELAY_PUBLIC_KEY", () -> InstagramRelayTests.PUBLIC_KEY);
+    }
+
+    private static KeyPair keys() {
+        try {
+            return KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+        } catch (Exception e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private static SeatingRepository.Worker worker(long id, String avatar, String costume) {
+        var worker = mock(SeatingRepository.Worker.class);
+        when(worker.getSeatId()).thenReturn(id);
+        when(worker.getAvatar()).thenReturn(avatar);
+        when(worker.getCostume()).thenReturn(costume);
+        return worker;
+    }
+
+    // 実クライアントの署名済みリクエストをMockMvcへ直送し、AWSと外部通信せず双方の仕様を検証。
+    private void bridge(String path) {
+        server.expect(requestTo(HOST + path)).andExpect(method(HttpMethod.POST)).andRespond(request -> {
+            assertThat(request.getHeaders()).doesNotContainKeys(HttpHeaders.COOKIE, HttpHeaders.AUTHORIZATION, "X-XSRF-TOKEN");
+            var signed = post(path).headers(request.getHeaders())
+                    .content(((MockClientHttpRequest) request).getBodyAsBytes());
+            try {
+                var result = mvc.perform(signed).andExpect(status().is2xxSuccessful())
+                        .andExpect(header().doesNotExist("Set-Cookie"))
+                        .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store")).andReturn();
+                assertThat(result.getRequest().getSession(false)).isNull();
+                mvc.perform(signed).andExpect(status().isForbidden());
+                var received = result.getResponse();
+                var response = new MockClientHttpResponse(received.getContentAsByteArray(), HttpStatus.valueOf(received.getStatus()));
+                received.getHeaderNames().forEach(name -> response.getHeaders().addAll(name, received.getHeaders(name)));
+                return response;
+            } catch (Exception e) {
+                throw new AssertionError(e);
+            }
+        });
+    }
+
+    @Test
+    void 分身の三項目だけを取得し同種キャラのペアも席で区別して通知する() {
+        var workers = List.of(worker(1, "ren", "suit"), worker(24, "ren", "chef"),
+                worker(3, "unexpected", "unexpected"));
+        when(seating.workers()).thenReturn(workers);
+        bridge(WORKERS);
+        bridge(EVENT);
+        bridge(EVENT);
+        assertThat(client.workers()).containsExactly(new Worker(1L, "ren", "suit"),
+                new Worker(24L, "ren", "chef"), new Worker(3L, "nukumo", "none"));
+        client.send("ren", 1L, "PHOTO", null, null, null, null);
+        long time = System.currentTimeMillis();
+        client.send("ren", 24L, "LIKES", 2L, 1L, "ren", time);
+        verify(events).social("ren", "PHOTO", null, 1L);
+        verify(events).analysis(new EventBus.Analysis("ren", 24L, "ren", 1L, time), "LIKES", 2L);
+        server.verify();
+    }
+
+    private static MockHttpServletRequestBuilder signed(String path, String payload, long offset, KeyPair keys)
+            throws Exception {
+        String time = Long.toString(Instant.now().getEpochSecond() + offset);
+        String nonce = UUID.randomUUID().toString();
+        var signer = Signature.getInstance("Ed25519");
+        signer.initSign(keys.getPrivate());
+        signer.update(("office-scene-v1\nPOST\n" + path + "\n" + time + "\n" + nonce + "\n" + payload)
+                .getBytes(StandardCharsets.UTF_8));
+        return post(path).contentType(MediaType.APPLICATION_JSON).content(payload)
+                .header("X-Office-Time", time).header("X-Office-Nonce", nonce)
+                .header("X-Office-Signature", Base64.getEncoder().encodeToString(signer.sign()));
+    }
+
+    @Test
+    void 写真用の鍵も管理者ログインも使えず時刻と経路と本文に署名が必要() throws Exception {
+        mvc.perform(get(WORKERS)).andExpect(status().isUnauthorized());
+        mvc.perform(post(WORKERS).contentType(MediaType.APPLICATION_JSON).with(user("admin").roles("ADMIN")).with(csrf()))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/instagram/office/other")).andExpect(status().isForbidden());
+        mvc.perform(signed(WORKERS, "{}", 0, InstagramRelayTests.KEYS)).andExpect(status().isForbidden());
+        mvc.perform(signed(WORKERS, "{}", -100, KEYS)).andExpect(status().isForbidden());
+        mvc.perform(signed(WORKERS, "{}", 110, KEYS)).andExpect(status().isForbidden());
+        mvc.perform(signed(WORKERS, "{}", 0, KEYS).header("X-Office-Time", "0")).andExpect(status().isForbidden());
+        mvc.perform(signed(WORKERS, "other", 0, KEYS).content("{}")).andExpect(status().isForbidden());
+        mvc.perform(signed(WORKERS, "{}", 0, KEYS).with(r -> { r.setRequestURI(EVENT); return r; }))
+                .andExpect(status().isForbidden());
+        mvc.perform(signed(WORKERS, "{}", 0, KEYS).contentType(MediaType.TEXT_PLAIN))
+                .andExpect(status().isUnsupportedMediaType());
+        verifyNoInteractions(seating, events);
+    }
+
+    @Test
+    void 着席状況に合わない通知や任意の文と数値を受け付けない() throws Exception {
+        var seated = worker(1, "nukumo", "none");
+        when(seating.workers()).thenReturn(List.of(seated));
+        String actor = "{\"avatar\":\"nukumo\",\"seatId\":1,";
+        String team = actor + "\"analysisStartedAt\":" + System.currentTimeMillis() + ",";
+        for (String invalid : List.of("x".repeat(513), actor + "\"kind\":\"free text\"}",
+                actor + "\"kind\":\"PHOTO\",\"name\":\"secret\"}", actor + "\"kind\":\"PHOTO\",\"kind\":\"PHOTO\"}",
+                actor + "\"kind\":\"PHOTO\",\"delta\":4}", team + "\"kind\":\"LIKES\",\"delta\":-2}",
+                team + "\"kind\":\"ANALYZING\",\"partnerSeatId\":1,\"partnerAvatar\":\"nukumo\"}")) {
+            mvc.perform(signed(EVENT, invalid, 0, KEYS)).andExpect(status().isForbidden());
+        }
+        mvc.perform(signed(EVENT, actor.replace("nukumo", "ren") + "\"kind\":\"WRITING\"}", 0, KEYS))
+                .andExpect(status().isConflict());
+        mvc.perform(signed(EVENT, team + "\"kind\":\"ANALYZING\",\"partnerSeatId\":2,\"partnerAvatar\":\"ren\"}", 0, KEYS))
+                .andExpect(status().isConflict());
+        verifyNoInteractions(events);
+    }
+
+    @Test
+    void 別用途の鍵や不正な設定では通信しない() {
+        assertThat(new InstagramOfficeClient(PRIVATE, PRIVATE, "").enabled()).isFalse();
+        assertThat(new InstagramOfficeClient(PRIVATE, "", PUBLIC).enabled()).isFalse();
+        var invalid = new InstagramOfficeClient("bad", Clock.systemUTC(), builder.build());
+        assertThatThrownBy(invalid::workers).isInstanceOf(IllegalStateException.class).hasMessage("IG-OFFICE");
+        client.send("nukumo", null, "ANALYZING", null, null, null, System.currentTimeMillis());
+        assertThatThrownBy(() -> client.send("nukumo", 1L, "INVALID", null, null, null, null))
+                .isInstanceOf(IllegalStateException.class);
+        server.verify();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"redirect", "nonce", "cached", "extra", "duplicate", "oversized", "unknown"})
+    void 古い応答や不正な応答では撮影しない(String test) {
+        String a = "{\"seatId\":1,\"avatar\":\"nukumo\",\"costume\":\"none\"}";
+        server.expect(requestTo(HOST + WORKERS)).andRespond(request -> {
+            String body = switch (test) {
+                case "extra" -> "[" + a.replace("}", ",\"name\":\"secret\"}") + "]";
+                case "duplicate" -> "[" + a + "," + a + "]";
+                case "oversized" -> " ".repeat(4096) + "[]";
+                case "unknown" -> "[" + a.replace("nukumo", "unknown") + "]";
+                default -> "[]";
+            };
+            String nonce = request.getHeaders().getFirst("X-Office-Nonce");
+            var response = test.equals("redirect") ? withStatus(HttpStatus.TEMPORARY_REDIRECT)
+                    .header(HttpHeaders.LOCATION, "https://example.org/") : withSuccess(body, MediaType.APPLICATION_JSON);
+            return response.header("X-Office-Nonce", test.equals("nonce") ? "old" : nonce)
+                    .header(HttpHeaders.CACHE_CONTROL, test.equals("cached") ? "public" : "no-store")
+                    .createResponse(request);
+        });
+        assertThatThrownBy(client::workers).isInstanceOf(IllegalStateException.class)
+                .hasMessage("IG-OFFICE").hasNoCause();
+        server.verify();
+    }
+}

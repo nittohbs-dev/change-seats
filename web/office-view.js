@@ -46,6 +46,7 @@ const ROOMS = [
 /**
  * container に3Dの座席配置図を作る。
  * opts.fetchPerson(seatId) … 名前を押した時にプロフィールを取得する関数（{name, issue, effort} を返す）
+ * opts.deskPhoto … バックグラウンド撮影専用。座席のスナップショットを受け取り、JPEGのBlobを返す。
  * 戻り値の update(seatMap) に /api/seat-map の結果を渡すと、着席者の模型を更新する。
  */
 export async function createOfficeView(container, opts = {}) {
@@ -583,7 +584,7 @@ export async function createOfficeView(container, opts = {}) {
         makeRen = () => model.makeRen(THREE, k, template);
       }
       // 読み込み中に退席や着替えがあっても、今の分身だけを差し替える。
-      const poses = nav.poses(Date.now() + clockOffset, seatedList, kaijuAt);
+      const poses = opts.deskPhoto ? nav.sitting(seatedList) : nav.poses(Date.now() + clockOffset, seatedList, kaijuAt);
       for (const [id, f] of figures) {
         if (f.character !== 'ren' || f.sync) continue;
         const avatar = makeRen();
@@ -842,8 +843,8 @@ export async function createOfficeView(container, opts = {}) {
         tag.setAttribute('aria-label', (s.name || '着席者') + 'のプロフィールを表示');
       }
     }
-    if (needsRen) dressRen();
     instagram.refreshRoster();
+    if (needsRen) return dressRen();
   }
 
   // ---- 大きさの追従と描画 ----
@@ -886,6 +887,17 @@ export async function createOfficeView(container, opts = {}) {
     placed = true;
   }
   fitRoom(office);
+  if (opts.deskPhoto) {
+    // 画面を開かず、AWSの座席とキャラを机に配置した1フレームだけを描く。
+    // レンの読込失敗時は代役で公開しない。氏名・プロフィール・操作UIは撮影に使わない。
+    const { seatId, avatar, seats: roster } = opts.deskPhoto;
+    await update({ seats: roster });
+    const member = figures.get(seatId);
+    if (!member || member.character !== avatar || figures.size !== roster.length ||
+        [...figures.values()].some(f => f.character === 'ren' && !f.sync)) throw new Error('撮影対象を確認できません。');
+    running = true;
+    return capture(member);
+  }
   jumpTo({ target: office.center.clone(), position: office.center.clone().add(new THREE.Vector3(0, office.span, -office.span)) });
   new ResizeObserver(resize).observe(container);
   new IntersectionObserver((entries) => {

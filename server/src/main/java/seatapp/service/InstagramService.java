@@ -70,6 +70,13 @@ public class InstagramService {
     private final InstagramObservationRepository observations;
     private final EventBus events;
     private final SeatingRepository seating;
+    private InstagramOfficeClient office;
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(InstagramService.class);
+
+    @Autowired
+    void connectOffice(InstagramOfficeClient office) {
+        if (office.enabled()) this.office = office;
+    }
 
     @Autowired
     public InstagramService(@Value("${SEAT_IG_TEST_ENABLED:false}") String enabled,
@@ -148,7 +155,19 @@ public class InstagramService {
 
     boolean active(String avatar, Long seatId) {
         return avatar != null && AccountService.AVATARS.contains(avatar) && seatId != null
-                && seating.workers().stream().anyMatch(w -> seatId.equals(w.getSeatId()) && avatar.equals(w.getAvatar()));
+                && workers().stream().anyMatch(w -> seatId.equals(w.seatId()) && avatar.equals(w.avatar()));
+    }
+
+    // AWS連携時にPC内の座席へ切り替えない。取得できない場合も集計のみ継続する。
+    private record Actor(Long seatId, String avatar) {}
+    private List<Actor> workers() {
+        if (office == null)
+            return seating.workers().stream().map(w -> new Actor(w.getSeatId(), w.getAvatar())).toList();
+        try {
+            return office.workers().stream().map(w -> new Actor(w.seatId(), w.avatar())).toList();
+        } catch (RuntimeException unavailable) {
+            return List.of();
+        }
     }
 
     void announce(String avatar, Long seatId, String kind) {
@@ -166,7 +185,7 @@ public class InstagramService {
     }
 
     private EventBus.Analysis analysts(InstagramPost latest, RandomGenerator random, long startedAt) {
-        var workers = seating.workers();
+        var workers = workers();
         if (workers.isEmpty()) {
             String avatar = latest == null || latest.avatar == null ? "nukumo" : latest.avatar;
             return new EventBus.Analysis(avatar, null, null, null, startedAt);
@@ -174,13 +193,13 @@ public class InstagramService {
         var lead = workers.get(random.nextInt(workers.size()));
         if (workers.size() > 1 && random.nextBoolean()) {
             // 同じキャラクターを使う人同士でも座席番号は別。相棒は開始時に一度だけ選ぶ。
-            var others = workers.stream().filter(w -> !lead.getSeatId().equals(w.getSeatId())).toList();
+            var others = workers.stream().filter(w -> !lead.seatId().equals(w.seatId())).toList();
             if (!others.isEmpty()) {
                 var partner = others.get(random.nextInt(others.size()));
-                return new EventBus.Analysis(lead.getAvatar(), lead.getSeatId(), partner.getAvatar(), partner.getSeatId(), startedAt);
+                return new EventBus.Analysis(lead.avatar(), lead.seatId(), partner.avatar(), partner.seatId(), startedAt);
             }
         }
-        return new EventBus.Analysis(lead.getAvatar(), lead.getSeatId(), null, null, startedAt);
+        return new EventBus.Analysis(lead.avatar(), lead.seatId(), null, null, startedAt);
     }
 
     /** 管理者の接続確認と自動投稿前の照合で、対象アカウントの情報だけを読み取る。 */
@@ -288,6 +307,7 @@ public class InstagramService {
     @Scheduled(cron = "0 0 9,12 * * *", zone = "Asia/Tokyo")
     @Scheduled(cron = "0 50 17 * * *", zone = "Asia/Tokyo")
     public void refreshDue() {
+        if (office != null && java.nio.file.Files.exists(java.nio.file.Path.of("STOP"))) return;
         refreshDue(Instant.now());
     }
 
@@ -317,6 +337,7 @@ public class InstagramService {
         try {
             followers = verifyProfile(true);
         } catch (ApiException unavailable) {
+            log.warn("Instagram定時計測を見送りました。接続と認証を確認してください");
             return;
         }
         Long likes = latest == null ? null : readLikes(latest.mediaId);
@@ -352,6 +373,7 @@ public class InstagramService {
             }
         }
         if (measured) announce(team, "MEASURED", null);
+        if (office != null) log.info("Instagram定時計測 {}", measured ? "完了" : "未取得");
         if (newLikes > 0) announce(team, "LIKES", newLikes);
         if (newFollowers > 0) announce(team, "FOLLOWERS", newFollowers);
     }

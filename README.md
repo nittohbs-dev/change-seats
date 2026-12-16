@@ -101,7 +101,7 @@ Docker ComposeではGit管理外の `.env` を使う。トークンとAPIキー�
 | `SEAT_IG_TEST_TOKEN` | Unified LoginのSUATまたは既存のInstagram Loginのユーザーアクセストークン |
 | `SEAT_IG_TEST_IMAGE_URL` | 当日撮影用のURLか、あらかじめ用意したJPEGのURL。指定方法は下記 |
 | `SEAT_IG_AUTO_START` | 開始日を日本時間の `YYYY-MM-DD` 形式で指定 |
-| `SEAT_IG_AUTO_LIMIT` | 開始日を含む連続 `1` 日または `7` 日。初期値の `0` で自動投稿を停止 |
+| `SEAT_IG_AUTO_LIMIT` | `continuous` で開始日から停止まで継続。`1` または `7` は期間限定テスト。初期値の `0` で自動投稿を停止 |
 | `SEAT_IG_FIRST_DAY_HOURS` | 空欄なら毎日正午。`9-17` なら初日だけ9時から17時まで毎時投稿。その他の値では自動投稿を停止 |
 | `SEAT_IG_AI_KEY`、`SEAT_IG_AI_MODEL` | OpenAI APIを直接使う場合だけ、APIキーとモデル名の両方を設定 |
 | `SEAT_IG_CODEX_CLI` | 管理PCのログイン済みCodex CLIを使う場合は `true`。初期値は `false` |
@@ -127,7 +127,27 @@ CLIは原稿作成時にだけ [`codex exec` の非対話モード](https://deve
 
 キーとモデル名の片方だけを設定した場合、CLIとAPIを併用する設定、CLIの設定値が空欄・`false`・`true` 以外の場合は自動投稿を停止する。CLIの起動・認証に失敗した場合、処理が60秒を超えた場合、イベント出力が64 KiBを超えた場合、AIの応答が候補と一致しない場合は、その回の投稿を見送る。失敗時に別の方式で公開することはない。
 
-#### Windowsで投稿し、AWSで写真を一時配信する場合
+#### Windowsへのサインインでバックグラウンド運用を始める場合
+
+常駐版は画面を開く必要がない。AWSの座席アプリに出勤中のキャラがいると、毎日正午にその中の1人を選ぶ。個別の一時プロファイルでヘッドレスEdgeを起動し、全員を自席に配置して担当者の視点で撮影する。席番号、キャラ、衣装はAWSのデータを使う。ブラウザーごとの移動途中の姿勢や会話は再現しない。
+
+* AWSに登録するのは写真と座席同期の異なる公開鍵のみ。座席同期は `SEAT_IG_OFFICE_PUBLIC_KEY` を設定する。どちらも未指定なら本番Composeの登録済み公開鍵を使い、空文字でその機能を無効化できる。署名付きの `POST /api/instagram/office/workers` は席番号・キャラ・衣装だけを返す。`POST /api/instagram/office/event` は在席中のキャラの定型通知だけを画面へ中継する。管理者ログインやプロフィール取得、座席変更には使えない。
+* PCではPowerShell 7、Java 21、Node.js 22.7以上、Edge、ログイン済みのCodex CLI、Three.js 0.170.0を使う。ビルドした `server/target/seat-app-0.1.0.jar` と `tools/instagram-worker.ps1`、`tools/instagram-capture.mjs`、`web` を相対位置を保って専用フォルダに配置する。鍵・設定・DBはGit管理外に置く。
+* 専用のデータフォルダにUTF-8のJSON設定ファイルを用意する。`java`、`node` は実行ファイル、`three` はThree.jsパッケージのルート、`officeKey` はWindowsの本人用に暗号化した座席同期用秘密鍵の絶対パス。最初に `"mode":"preview"` で試すと9〜17時台に出勤者がいる場合だけ試写を `preview.jpg` に保存する。試写ではInstagramに接続しない。
+* 自動公開は `"mode":"publish"`。さらに `username`（@なし）、`accountId`（文字列）、`start`（日本時間の開始日 YYYY-MM-DD）、`codex`（実行ファイル）、`token` と `photoKey`（暗号化したトークンと写真署名鍵）の絶対パスを指定する。両秘密鍵はEd25519 PKCS#8のBase64をDPAPIで別々に保存する。設定には秘密の値を書かない。
+
+```powershell
+$config = 'C:\OfficeData\worker.json'
+./tools/instagram-worker.ps1 -Config $config -Action Install
+./tools/instagram-worker.ps1 -Config $config -Action Start
+./tools/instagram-worker.ps1 -Config $config -Action Status
+```
+
+`Install` は現在のWindowsユーザーのスタートアップに登録する。`Start` は今すぐ開始または再開する。停止は `-Action Stop`、自動起動の解除と停止は `-Action Uninstall`。停止マーカーは再起動しても維持される。送信済みのリクエストは取り消せない。ログは設定と同じフォルダの `worker.log`、起動エラーは `startup.log`。履歴と重複防止は `history.mv.db` を使う。同じアカウント用に別DBの常駐版を並行起動しない。
+
+画面のロック中でもPCが稼働し、本人のWindowsセッションとネットワークが有効なら処理する。電源オフ・スリープ・サインアウト中に過ぎた枠の追いかけ投稿はしない。正午から12時14分までに撮影できない場合は見送り、公開リクエストは12時15分まで。撮影後の席・キャラ・衣装の変更や、AWSの照合失敗時はその写真を公開しない。定時計測は9時、12時、17時50分。認証が期限切れなら再連携が必要。常駐版の期間は無期限で、7日後のインサイト取得は引き続き行う。
+
+#### Windowsで管理画面を使って投稿し、AWSで写真を一時配信する場合
 
 この構成では、3D画面、撮影、Codex CLI、Instagram API、履歴と定時計測は管理PC側で動く。AWSの座席アプリは、署名を検証した写真をMetaが受け取るために使う。PC側の座席や活動履歴はAWSのDBとは別に管理される。AWSにプッシュしても投稿は始まらない。
 

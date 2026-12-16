@@ -50,11 +50,11 @@ public class SecurityConfig {
                 new RequestAttributeSecurityContextRepository(), new HttpSessionSecurityContextRepository());
     }
 
-    // このPOSTだけはセッションを使わず、InstagramRelayで受信した本体の署名と時刻・nonceを照合する。
+    // PC用の3経路だけはセッションを使わず、各サービスで本体の署名・時刻・nonceを照合する。
     @Bean
     @Order(1)
     SecurityFilterChain relayUpload(HttpSecurity http) throws Exception {
-        return http.securityMatcher(new RegexRequestMatcher("/api/instagram/relay", "POST"))
+        return http.securityMatcher(new RegexRequestMatcher("/api/instagram/(?:relay|office/(?:workers|event))", "POST"))
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .csrf(AbstractHttpConfigurer::disable)
                 .requestCache(AbstractHttpConfigurer::disable)

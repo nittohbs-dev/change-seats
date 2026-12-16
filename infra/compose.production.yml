@@ -27,6 +27,8 @@ services:
       # Ed25519 public key for short-lived photo uploads from the office PC only.
       # Set the host value to empty to disable uploads, or replace it to rotate the key.
       SEAT_IG_RELAY_PUBLIC_KEY: ${SEAT_IG_RELAY_PUBLIC_KEY-MCowBQYDK2VwAyEATyywjjy3ylqWP40eisP/d9f3xK9ldmhvQ3J1BefNhkk=}
+      # A different Ed25519 key authorizes avatar snapshots and activity notifications only.
+      SEAT_IG_OFFICE_PUBLIC_KEY: ${SEAT_IG_OFFICE_PUBLIC_KEY-MCowBQYDK2VwAyEAwUnbUeOPyqJv+bZvyJ/fPBtZ2baGRTHiIuR3PdOy6yg=}
     networks:
       default:
       public_proxy:

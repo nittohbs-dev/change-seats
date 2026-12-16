@@ -31,6 +31,7 @@ import java.io.IOException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
@@ -446,6 +447,81 @@ class InstagramServiceTests {
     }
 
     @Test
+    void 継続運用は開始日が必須で開始前は初回を待つ() {
+        for (String invalid : List.of("", "2026-02-30", "2026-1-1")) {
+            var job = job(invalid, "continuous", NOON);
+            assertThat(job.status().enabled()).isFalse();
+            job.runDue();
+        }
+        var before = job("2027-01-01", "continuous", NOON);
+        assertThat(before.status().nextAt()).isEqualTo(Instant.parse("2027-01-01T03:00:00Z").toEpochMilli());
+        before.runDue();
+        assertThat(history.count()).isZero();
+    }
+
+    @Test
+    void 継続運用は年をまたいでも初日だけ毎時で八日目以降も正午に一度だけ公開する() {
+        var clock = mock(Clock.class);
+        when(clock.withZone(ZoneId.of("Asia/Tokyo"))).thenReturn(clock);
+        String start = "2026-12-31";
+        var job = new InstagramAutomation(service, history, photos, writer, start, "continuous", "9-17", clock);
+        var firstNoon = Instant.parse("2026-12-31T03:00:00Z");
+        when(clock.millis()).thenReturn(firstNoon.minus(Duration.ofHours(3)).toEpochMilli());
+        assertThat(job.status().nextAt()).isEqualTo(clock.millis());
+        assertThat(job.status().limit()).isEqualTo(-1);
+        assertThat(job.status().plannedCount()).isZero();
+        when(clock.millis()).thenReturn(firstNoon.toEpochMilli());
+        expectPublished(IMAGE, "テスト & +", 1000);
+        job.runDue();
+        assertThat(job.status().count()).isEqualTo(1);
+        assertThat(job.status().nextAt()).isEqualTo(firstNoon.plus(Duration.ofHours(1)).toEpochMilli());
+        graph.verify();
+        graph.reset();
+        // 同日正午を再起動・期間変更後に重複公開しない。
+        job(start, "7", firstNoon).runDue();
+        job(start, "continuous", firstNoon).runDue();
+        var nextNoon = firstNoon.plus(Duration.ofDays(1));
+        when(clock.millis()).thenReturn(nextNoon.minus(Duration.ofHours(12)).toEpochMilli());
+        assertThat(job.status().count()).isZero();
+        assertThat(job.status().nextAt()).isEqualTo(nextNoon.toEpochMilli());
+        for (Instant noon : List.of(firstNoon.plus(Duration.ofDays(7)), Instant.parse("2028-02-29T03:00:00Z"))) {
+            int day = 1 + (int) Duration.between(firstNoon, noon).toDays();
+            when(clock.millis()).thenReturn(noon.minus(Duration.ofHours(3)).toEpochMilli());
+            job.runDue();
+            assertThat(job.status().nextAt()).isEqualTo(noon.toEpochMilli());
+            when(clock.millis()).thenReturn(noon.toEpochMilli());
+            when(writer.write(anyString(), eq(day), anyList(), Mockito.isNull())).thenReturn("原稿" + day);
+            expectPublished(IMAGE, "原稿" + day, 1000 + day);
+            job.runDue();
+            assertThat(job.status().count()).isEqualTo(1);
+            assertThat(job.status().nextAt()).isEqualTo(noon.plus(Duration.ofDays(1)).toEpochMilli());
+            job(start, "continuous", noon).runDue();
+            graph.verify();
+            graph.reset();
+        }
+        assertThat(history.count()).isEqualTo(3);
+    }
+
+    @Test
+    void 継続運用は八日目も撮影を受け付け再起動後に同じ写真を使って公開する() throws Exception {
+        service = new InstagramService(true, "instagram", "123", "demo", DYNAMIC, "mock-token", history, observations, events, seating, () -> builder);
+        seat(5L, "shizuku");
+        var noon = NOON.plus(Duration.ofDays(7));
+        var open = noon.minusSeconds(300);
+        var capture = job(START, "continuous", open);
+        assertThat(capture.status().awaitingPhoto()).isTrue();
+        capture.receive("demo", "shizuku", 5L, open.toEpochMilli(), jpeg(320, 320));
+        var photo = photos.findAll().getFirst();
+        expectPublished(DYNAMIC.replace("{photo}", photo.photoId.toString()), "テスト & +", 1000);
+        var restarted = job(START, "continuous", noon);
+        assertThat(restarted.status().awaitingPhoto()).isFalse();
+        restarted.runDue();
+        restarted.runDue();
+        assertThat(restarted.status().nextAt()).isEqualTo(noon.plus(Duration.ofDays(1)).toEpochMilli());
+        assertThat(history.count()).isEqualTo(1);
+    }
+
+    @Test
     void 初日の毎時運用は明示した場合だけ有効で未設定や範囲外では送信しない() {
         for (String hours : List.of("0-23", "8-17", "9-18", "17-9", "invalid")) {
             var invalid = new InstagramAutomation(service, history, photos, writer, START, "7", hours, Clock.fixed(NOON, ZoneOffset.UTC));
@@ -708,6 +784,40 @@ class InstagramServiceTests {
         due.runDue();
         assertThat(received.get()).isEqualTo(photo.jpeg);
         assertThat(service.posts().getFirst().caption()).isEqualTo(text);
+    }
+
+    @Test
+    void 常駐版はPCに着席者がいなくても8日目にAWSの分身だけを撮影し公開前に再照合する(
+            @org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws IOException {
+        var clock = Clock.fixed(NOON.plus(Duration.ofDays(7)), ZoneOffset.UTC);
+        var office = Mockito.mock(InstagramOfficeClient.class);
+        var camera = Mockito.mock(InstagramCamera.class);
+        var worker = new InstagramOfficeClient.Worker(6L, "shizuku", "chef");
+        when(office.enabled()).thenReturn(true);
+        when(office.workers()).thenReturn(List.of(worker));
+        when(camera.capture(worker, List.of(worker))).thenReturn(jpeg(640, 640).readAllBytes());
+        when(writer.usesCodex()).thenReturn(true);
+        when(writer.writeFromPhoto(eq("shizuku"), eq(8), anyList(), eq(6L), Mockito.any(byte[].class)))
+                .thenReturn("テスト & +");
+        UUID publicId = UUID.randomUUID();
+        service = new InstagramService(true, "instagram", "123", "demo", InstagramService.RELAY, "mock-token",
+                history, observations, events, seating, () -> builder, bytes -> publicId);
+        service.connectOffice(office);
+        var due = new InstagramAutomation(service, history, photos, writer, START, "continuous", "", "demo", clock);
+        due.background = "publish";
+        var workerJob = new InstagramBackground(office, camera, due, service, "publish", clock, dir);
+        expectAccount();
+        expectImage(InstagramService.RELAY.replace("{photo}", publicId.toString()));
+        expect(HttpMethod.GET, STATUS).andRespond(withSuccess("{\"status_code\":\"FINISHED\"}", MediaType.APPLICATION_JSON));
+        expectAccount();
+        expect(HttpMethod.POST, "/123/media_publish").andRespond(withSuccess("{\"id\":\"982\"}", MediaType.APPLICATION_JSON));
+        workerJob.tick();
+        workerJob.tick();
+        due.runDue();
+        Mockito.verify(camera).capture(worker, List.of(worker));
+        assertThat(service.posts()).hasSize(1);
+        assertThat(service.posts().getFirst().mediaId()).isEqualTo("982");
+        assertThat(service.posts().getFirst().avatar()).isEqualTo("shizuku");
     }
 
     @Test
@@ -1128,7 +1238,7 @@ class InstagramServiceTests {
 }
 
 @WebMvcTest(controllers = {InstagramController.class, InstagramPhotoController.class, EventsController.class}, properties = "SEAT_IG_TEST_ENABLED=false")
-@Import({AppPaths.class, SecurityConfig.class, EventBus.class, InstagramService.class, InstagramAutomation.class})
+@Import({AppPaths.class, SecurityConfig.class, EventBus.class, InstagramService.class, InstagramAutomation.class, InstagramOfficeClient.class})
 class InstagramAccessTests {
     private static final String URL = "/api/admin/instagram";
     @Autowired MockMvc mvc;

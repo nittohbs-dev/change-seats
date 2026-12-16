@@ -12,6 +12,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
@@ -28,6 +29,12 @@ public class EventBus {
     private static final Logger log = LoggerFactory.getLogger(EventBus.class);
     private final Map<SseEmitter, HttpSession> clients = new ConcurrentHashMap<>();
     private final AtomicLong version = new AtomicLong(System.currentTimeMillis());
+    private InstagramOfficeClient office;
+
+    @Autowired
+    void connectOffice(InstagramOfficeClient office) {
+        if (office.enabled()) this.office = office;
+    }
     private static final Set<String> SOCIAL = Set.of("PHOTO", "CHECKING", "WRITING", "PREPARING", "PUBLISHING",
             "PUBLISHED", "FAILED", "UNKNOWN", "ANALYZING", "MEASURED", "LIKES", "FOLLOWERS", "CODEX_ANALYZING");
     record Analysis(String avatar, Long seatId, String partnerAvatar, Long partnerSeatId, long startedAt) {}
@@ -85,14 +92,23 @@ public class EventBus {
     }
 
     private void send(String avatar, String kind, Long delta, Long seatId, Analysis team) {
-        if (clients.isEmpty() || avatar == null || !AccountService.AVATARS.contains(avatar)
+        if ((clients.isEmpty() && office == null) || avatar == null || !AccountService.AVATARS.contains(avatar)
                 || kind == null || !SOCIAL.contains(kind)) return;
         boolean increase = "LIKES".equals(kind) || "FOLLOWERS".equals(kind);
         if (increase ? delta == null || delta <= 0 : delta != null) return;
         var data = new Social(UUID.randomUUID().toString(), avatar, kind, delta, System.currentTimeMillis(), seatId,
                 team == null ? null : team.partnerAvatar(), team == null ? null : team.partnerSeatId(),
                 team == null ? null : team.startedAt());
-        notifications.execute(() -> broadcast(SseEmitter.event().name("office-social").data(data, MediaType.APPLICATION_JSON)));
+        notifications.execute(() -> {
+            broadcast(SseEmitter.event().name("office-social").data(data, MediaType.APPLICATION_JSON));
+            if (office != null && seatId != null) {
+                try {
+                    office.send(avatar, seatId, kind, delta, data.partnerSeatId(), data.partnerAvatar(), data.analysisStartedAt());
+                } catch (RuntimeException ignored) {
+                    log.warn("オフィスへの進捗通知を見送りました");
+                }
+            }
+        });
     }
 
     /** 15秒ごとの空信号（途中の機器に接続を切られないように）。接続が切れた画面はここで取り除く。 */
