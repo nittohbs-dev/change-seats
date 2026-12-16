@@ -365,8 +365,11 @@ export async function createOfficeView(container, opts = {}) {
     if (room !== office) speechWrap.style.display = 'none';
 
     // 喧嘩の演出：頭の横の怒りマークと、2人の間の土煙（土煙は勝った方の前に1つだけ出す）
-    const anger = new CSS2DObject(el('div', 'anger-mark', '💢'));
-    anger.position.set(0.16 * k, 0.86 * k, 0);
+    const anger = new CSS2DObject(el('div', 'anger-mark'));
+    anger.element.append(el('span', null, '💢'));
+    // 向きを変えても画面上の同じ側に出す。頭の中央を基準にして、横のずれは CSS で付ける。
+    anger.position.set(0, 0.72 * k, 0);
+    anger.renderOrder = 1;
     anger.visible = false;
     pelvis.add(anger);
     const dustEl = el('div', 'fight-dust');
