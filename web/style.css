@@ -116,6 +116,20 @@ a:has(> .btn-block) { display: block; }
 }
 .office-view:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
 .office-view canvas { display: block; touch-action: none; }
+/* 全画面では背後のページをスクロールや Tab キーの操作対象から外す */
+html:has(.office-view.is-fullscreen) { overflow: hidden; }
+.card:has(.office-view.is-fullscreen) { visibility: hidden; }
+.office-view.is-fullscreen {
+  visibility: visible;
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+}
 /* 名前ラベルは描画ライブラリが重なり順を細かく付けるので、まとめて1つの層に閉じ込め、ボタンより下にする */
 .office-labels { position: absolute; inset: 0; pointer-events: none; z-index: 1; isolation: isolate; }
 .office-loading { display: flex; align-items: center; justify-content: center; height: 100%; color: var(--muted); font-size: 14px; padding: 16px; text-align: center; }
@@ -139,7 +153,7 @@ a:has(> .btn-block) { display: block; }
 .person-label.selected { outline: 3px solid var(--accent); outline-offset: 1px; }
 
 .office-toolbar, .office-pad { position: absolute; right: 10px; display: grid; gap: 6px; z-index: 2; }
-.office-toolbar { top: 10px; }
+.office-toolbar { top: 50px; }
 .office-pad {
   bottom: 34px;
   grid-template-areas: ". up ." "left . right" ". down .";
@@ -154,6 +168,27 @@ a:has(> .btn-block) { display: block; }
   background: rgba(255, 255, 255, 0.92);
   border-radius: 8px;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.1);
+}
+.office-fullscreen {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: auto;
+  padding: 0 10px;
+  font-size: 13px;
+}
+.office-fullscreen svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 /* 左下：別の部屋へ移るボタン。右下の矢印ボタン（幅114px＋余白）にかからない幅に収める */
 .office-rooms {
@@ -207,6 +242,8 @@ a:has(> .btn-block) { display: block; }
   left: 10px;
   z-index: 3;
   width: min(280px, calc(100% - 70px));
+  max-height: calc(100% - 20px);
+  overflow: auto;
   padding: 12px 14px;
   background: var(--surface);
   border: 1px solid var(--line);
@@ -219,7 +256,18 @@ a:has(> .btn-block) { display: block; }
 .office-profile .close { position: absolute; top: 6px; right: 6px; border: none; background: none; font-size: 16px; padding: 2px 6px; }
 .office-profile dt { font-size: 12px; color: var(--muted); }
 .office-profile dd { margin: 0 0 6px; }
-@media (max-width: 480px) { .office-hint { display: none; } .office-pad, .office-rooms { bottom: 10px; } }
+@media (max-width: 480px), (max-height: 360px) {
+  .office-hint { display: none; }
+  .office-pad, .office-rooms { bottom: 10px; }
+}
+@media (max-width: 480px) {
+  .office-profile { top: 50px; max-height: calc(100% - 60px); }
+}
+/* 横向きのスマホでは、視点操作と移動のボタンが重ならないようにする */
+@media (max-height: 360px) {
+  .office-view.is-fullscreen .office-toolbar { grid-template-columns: repeat(2, 34px); }
+  .office-view.is-fullscreen .office-profile { width: min(280px, calc(100% - 104px)); }
+}
 
 .midnight-note {
   font-size: 12px;

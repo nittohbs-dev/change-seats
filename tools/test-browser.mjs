@@ -33,7 +33,7 @@ async function launch(name, port) {
     if (d.method === 'Page.javascriptDialogOpening') { b.dialogs.push(d.params.message); send('Page.handleJavaScriptDialog', { accept: true }); }
   };
   const send = (method, params = {}) => new Promise((r) => { const i = ++id; pend[i] = r; sock.send(JSON.stringify({ id: i, method, params })); });
-  const ev = async (e) => (await send('Runtime.evaluate', { expression: e, awaitPromise: true, returnByValue: true })).result?.value;
+  const ev = async (e, userGesture = false) => (await send('Runtime.evaluate', { expression: e, userGesture, awaitPromise: true, returnByValue: true })).result?.value;
   await send('Page.enable'); await send('Runtime.enable');
   await send('Emulation.setDeviceMetricsOverride', { width: 1000, height: 900, deviceScaleFactor: 1, mobile: false });
   Object.assign(b, {
@@ -102,6 +102,20 @@ await B.waitFor("location.pathname === '/office'");
 await B.waitFor("document.querySelectorAll('.person-label').length >= 2", 20000);
 const names = (br) => br.ev("[...document.querySelectorAll('.person-label')].map(e=>e.textContent).sort().join(',')");
 check((await names(A)) === '乙さん,自分：甲さん' && (await names(B)) === '甲さん,自分：乙さん', '3Dのバーチャルオフィスに、2人の名前が出る（自分は「自分：」つき）');
+
+// 全画面には利用者の操作が必要。3Dと名前の表示領域が一緒に広がり、終了後に戻ることを確かめる。
+const toggleFullscreen = () => A.ev("document.querySelector('.office-fullscreen')?.click()", true);
+const fitsOffice = `['canvas', '.office-labels'].every(selector => {
+  const view = document.querySelector('.office-view'), layer = view?.querySelector(selector);
+  return layer && layer.clientWidth === view.clientWidth && layer.clientHeight === view.clientHeight;
+})`;
+await toggleFullscreen();
+check(await A.waitFor(`document.fullscreenElement?.matches('.office-view') &&
+  document.fullscreenElement.clientWidth === innerWidth && document.fullscreenElement.clientHeight === innerHeight &&
+  ${fitsOffice}`), 'オフィスの3Dと名前ラベルが全画面に広がる');
+await toggleFullscreen();
+check(await A.waitFor(`!document.fullscreenElement && document.querySelector('.office-view')?.clientHeight < innerHeight &&
+  ${fitsOffice}`), '全画面を終了すると、3Dと名前ラベルが元の枠に戻る');
 
 // Cが後から着席すると、AとBの3Dにも再読み込みなしで現れる
 const C = new Client(BASE);

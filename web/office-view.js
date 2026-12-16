@@ -185,7 +185,7 @@ export async function createOfficeView(container, opts = {}) {
     }
     kaijuBtn.disabled = false;
   });
-  container.append(toolbar, pad, roomName, roomBar, kaijuBtn, hint);
+  container.append(createFullscreenButton(container), toolbar, pad, roomName, roomBar, kaijuBtn, hint);
 
   function renderRoomButtons() {
     roomBar.replaceChildren(...ROOMS.filter((r) => r.id !== room.id).map((r) =>
@@ -625,6 +625,63 @@ export async function createOfficeView(container, opts = {}) {
   controls.addEventListener('start', () => { flight = null; });
 
   return { update, openProfile, closeProfile, switchRoom, seatCount: seats.size, nav };
+}
+
+// キャンバスと一緒に、名前・プロフィール・操作ボタンも全画面にする。
+function createFullscreenButton(container) {
+  const button = el('button', 'office-btn office-fullscreen');
+  button.type = 'button';
+  const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  icon.setAttribute('viewBox', '0 0 20 20');
+  icon.setAttribute('aria-hidden', 'true');
+  const corners = document.createElementNS(icon.namespaceURI, 'path');
+  icon.append(corners);
+  const label = el('span');
+  button.append(icon, label);
+
+  function exit() {
+    if (document.fullscreenElement === container) {
+      document.exitFullscreen().catch(sync);
+    } else {
+      setExpanded(false);
+    }
+  }
+
+  // 部屋の切り替えでフォーカス中のボタンが消えても Esc で戻れるようにする。
+  function exitOnEscape(e) {
+    if (e.key !== 'Escape') return;
+    exit();
+    button.focus({ preventScroll: true });
+  }
+
+  function setExpanded(active) {
+    if (active) document.addEventListener('keydown', exitOnEscape);
+    else document.removeEventListener('keydown', exitOnEscape);
+    container.classList.toggle('is-fullscreen', active);
+    label.textContent = active ? '全画面を終了' : '全画面';
+    button.title = active ? '全画面を終了（Esc）' : '全画面で表示';
+    corners.setAttribute('d', active
+      ? 'M2 7h5V2 M13 2v5h5 M18 13h-5v5 M7 18v-5H2'
+      : 'M7 2H2v5 M18 7V2h-5 M13 18h5v-5 M2 13v5h5');
+  }
+  setExpanded(false);
+
+  // ブラウザ側の Esc や全画面終了操作にも追従する。
+  const sync = () => setExpanded(document.fullscreenElement === container);
+  container.addEventListener('fullscreenchange', sync);
+  button.addEventListener('click', async () => {
+    if (container.classList.contains('is-fullscreen')) return exit();
+    if (document.fullscreenEnabled) {
+      try {
+        await container.requestFullscreen();
+        return;
+      } catch { /* 全画面が許可されていない環境では下の表示に切り替える */ }
+    }
+    // Fullscreen API が使えない端末でもブラウザの表示領域いっぱいに広げる。
+    setExpanded(true);
+    button.focus({ preventScroll: true });
+  });
+  return button;
 }
 
 // ---- 部屋ごとの読み込み ----
