@@ -98,3 +98,8 @@ cd server && ..\tools\maven\bin\mvn.cmd test   # 業務ロジックの単体試�
 
 - 管理画面の「0時の処理を今すぐ実行」は、テスト用。全員が帰社になる。
 - 本番にする前に：HTTPS／WSS、DB のバックアップ、`ddl-auto` を使わずスキーマを管理する（Flyway など）、ログイン情報の運用を決める。
+
+## AWS への自動デプロイ
+
+PR を `main` にマージすると、テスト成功後に https://seats.nittohbs.com/ へ自動デプロイします。
+再実行・バックアップ・復旧は [CI/CD 手順](docs/ci-cd.md) を参照してください。
