@@ -5,8 +5,44 @@ import { clashPoint } from '/static/office-kaiju.js';
 
 const smooth = (t) => THREE.MathUtils.smoothstep(t, 0, 1);
 
-/** 立ち姿を基準に、杖を構える → 魔法を合わせる → 歓喜／吹き飛ぶ → 立ち直る。 */
-export function battlePose(f, pose, k) {
+// 画面の上・左右に散らばる。画角や端末の縦横比に合わせ、手足まで画面の外に出す。
+const center = new THREE.Vector3(), inverse = new THREE.Quaternion();
+function launch(f, pose, k, camera, after, seed) {
+  const spin = (seed * 65536) % 1;
+  const delay = 0.14 * seed;
+  const duration = K.LAUNCH_S - delay - 0.24 * spin;
+  const u = THREE.MathUtils.clamp((after - delay) / duration, 0, 1);
+  if (!u) return;
+
+  // 腰を中心に、カメラに近づきながら放物線を描く。途中から見ても同じ位置になる。
+  center.copy(f.root.position).add(f.pelvis.position).sub(camera.position)
+    .applyQuaternion(inverse.copy(camera.quaternion).conjugate());
+  const depth = -center.z * (0.24 + 0.12 * spin);
+  const tanX = 1 / camera.projectionMatrix.elements[0], tanY = 1 / camera.projectionMatrix.elements[5];
+  const angle = THREE.MathUtils.clamp((pose.x + 6) / 32 + 0.78 * (seed - 0.5), -1, 1) * Math.PI / 2;
+  // 斜めに飛ぶ場合にも、少なくとも一方の画面端を分身の半径分だけ越える距離。
+  const radius = 1.4 * k;
+  const x = Math.SQRT2 * Math.sin(angle) * (depth * tanX + radius * Math.sqrt(1 + tanX * tanX));
+  const y = Math.SQRT2 * Math.cos(angle) * (depth * tanY + radius * Math.sqrt(1 + tanY * tanY));
+  center.x += (x - center.x) * u;
+  center.y += (y - center.y) * u + 4.9 * k * duration * duration * u * (1 - u);
+  center.z += (-depth - center.z) * u;
+  f.root.position.copy(center).applyQuaternion(camera.quaternion).add(camera.position).sub(f.pelvis.position);
+
+  const spread = smooth(u * 7);
+  f.root.rotation.y += Math.PI * (1 + spin) * u;
+  f.pelvis.rotation.x -= 2 * Math.PI * (1.25 + spin) * u;
+  f.pelvis.rotation.z = -angle * 2.5 * u;
+  f.armL.rotation.z -= spread * 0.9;
+  f.armR.rotation.z += spread * 0.9;
+  f.L.thigh.rotation.x -= spread * 0.8;
+  f.R.thigh.rotation.x += spread * 0.42;
+  f.L.knee.rotation.x += spread * 0.7;
+  f.R.knee.rotation.x += spread * 0.34;
+}
+
+/** 立ち姿を基準に、杖を構える → 魔法を合わせる → 勝てば万歳、負ければ画面外へ。 */
+export function battlePose(f, pose, k, camera, reducedMotion) {
   const { t, seatId, won } = pose;
   const seed = hash32(seatId, 45) / 4294967296;
   const rhythm = t * 5 + seed * 12;
@@ -34,31 +70,17 @@ export function battlePose(f, pose, k) {
     // 振り返ってみんなで万歳。
     f.root.rotation.y += Math.PI * smooth(after / 0.85) * (1 - recover);
   } else if (after >= 0) {
-    // 衝撃波で放射状に宙返り。通路の上に落ちて尻もちをつき、席へ戻る前に起き上がる。
-    const flight = THREE.MathUtils.clamp((after - 0.25 * seed) / (2.05 + 0.5 * seed), 0, 1);
-    const arc = 4 * flight * (1 - flight);
-    const fall = smooth(flight * 6);
-    const down = smooth((flight - 0.82) / 0.18) * (1 - recover);
-    const fan = (pose.x + 5) / 36 + (seed - 0.5) * 0.9;
-    f.root.position.x += k * arc * fan * 3;
-    f.root.position.z += k * arc * (2.6 + 1.7 * seed);
-    f.root.rotation.y += Math.PI * smooth(flight) * (1 - recover);
-    f.pelvis.position.y += k * (arc * (4.1 + 2.3 * seed) - 0.69 * down);
-    f.pelvis.rotation.set(-2 * Math.PI * flight - 0.3 * down, 0, arc * fan * 1.4);
-    f.armL.rotation.set(-2.55 * fall + 2.2 * down, 0, -0.78);
-    f.armR.rotation.set(-2.35 * fall + 2.0 * down, 0, 0.74);
-    f.L.thigh.rotation.x = -1.2 * arc - 1.28 * down;
-    f.R.thigh.rotation.x = 0.52 * arc - 1.28 * down;
-    f.L.knee.rotation.x = f.R.knee.rotation.x = arc * 0.85;
-    f.lids.visible = down > 0.4;
-    f.eyes.visible = !f.lids.visible;
+    f.label.visible = false;
+    if (reducedMotion || after >= K.LAUNCH_S) f.root.visible = false;
+    else launch(f, pose, k, camera, after, seed);
+    return;
   }
   f.armL.rotation.x *= 1 - recover;
   f.armR.rotation.x *= 1 - recover;
   f.armL.rotation.z *= 1 - recover;
   f.armR.rotation.z *= 1 - recover;
   f.label.position.y = -f.pelvis.position.y + 0.1 * k;
-  f.label.visible = won || after < 0 || after > 2.8;
+  f.label.visible = true;
 }
 
 function starShape() {

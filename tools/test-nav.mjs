@@ -261,16 +261,32 @@ check(sdiff === 0, '同じ時刻なら、同じ人が同じセリフを話す（
     const start = times.find((t) => teamWins(t) === won);
     const phase = (sec, people = full) => nav.poses(start + sec * 1000, people, start);
     const label = won ? '勝利' : '敗北';
-    check([KAIJU.CHARGE_S, KAIJU.CLASH_S, KAIJU.IMPACT_S, KAIJU.HIDE_S].every((sec) =>
-      [...phase(sec)].every(([id, p]) => p.state === 'battle' && p.seatId === id && p.kaiju && p.t === sec &&
+    const launched = KAIJU.IMPACT_S + KAIJU.LAUNCH_S;
+    const end = won ? KAIJU.END_S : KAIJU.IMPACT_S + 60;
+    check([KAIJU.CHARGE_S, KAIJU.CLASH_S, KAIJU.IMPACT_S, won ? KAIJU.HIDE_S : launched - 0.001].every((sec) =>
+      [...phase(sec)].every(([id, p]) => p.state === 'battle' && !p.hidden && p.seatId === id && p.kaiju && Math.abs(p.t - sec) < 1e-6 &&
         p.won === won && p.yaw === Math.atan2(KAIJU.X - p.x, p.y - KAIJU.Y))),
       `${label}時、全員が怪獣の方を向き同じ勝敗で演出が終わるまで参加する`);
-    const changed = phase(KAIJU.IMPACT_S, [...full.slice(2), { id: ids[1], since: start + 1 }]);
-    check(!changed.has(ids[0]) && changed.get(ids[1]).state === 'sit' &&
+    const late = [...full.slice(2), { id: ids[1], since: start + 1 }];
+    const changed = phase(KAIJU.IMPACT_S, late);
+    check(!changed.has(ids[0]) && changed.get(ids[1]).state === 'sit' && !!changed.get(ids[1]).hidden === !won &&
+      !phase(KAIJU.IMPACT_S - 0.001, late).get(ids[1]).hidden &&
       full.slice(2).every(({ id }) => changed.get(id)?.won === won), `${label}時、途中退席した人は消え、後から来た人は不参加で勝敗は変わらない`);
-    check([...phase(KAIJU.END_S - 0.01).values()].every((p) => p.state === 'sit' && !p.kaiju),
-      `${label}後、全員が${KAIJU.END_S}秒以内に席に戻る`);
-    const nextTurn = Math.ceil((start + KAIJU.END_S * 1000) / TURN_MS) * TURN_MS;
+    if (won) {
+      check(isDeepStrictEqual(phase(KAIJU.END_S - 0.01), nav.sitting(full)),
+        `勝利後、全員が${KAIJU.END_S}秒以内に席に戻る`);
+    } else {
+      const hidden = (poses) => poses.size === full.length &&
+        [...poses.values()].every((p) => p.hidden && p.kaiju && p.state === 'sit');
+      check([launched, KAIJU.HIDE_S, KAIJU.RETURN_S, KAIJU.END_S, end - 0.001].every((sec) => hidden(phase(sec))),
+        '敗北後、吹き飛びが終わった瞬間から復旧の1ミリ秒前まで全員が画面外にいる');
+      const rejoined = [...late, { id: ids[0], since: start + 40000 }];
+      check(hidden(phase(45, rejoined)) && hidden(nav2.poses(start + 45000, rejoined, start)) && !phase(45, []).size &&
+        isDeepStrictEqual(phase(end, rejoined), nav.sitting(rejoined)), '復旧待ちに再入室・再読み込み・全員退席しても表示が崩れない');
+    }
+    check(nav.kaijuPlan(start, full).end === start + end * 1000 && isDeepStrictEqual(phase(end), nav.sitting(full)),
+      `${label}後、開始から${end}秒で全員の自席が通常どおり表示される`);
+    const nextTurn = Math.ceil((start + end * 1000) / TURN_MS) * TURN_MS;
     check(isDeepStrictEqual(nav.poses(nextTurn + 18000, full, start), nav.turnPoses(nextTurn + 18000, full)),
       `${label}後、次のターンからふだんの動きに戻る`);
   }

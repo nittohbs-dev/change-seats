@@ -27,7 +27,9 @@ const SKIP_RATE = 0.3;       // ルートごとに、そのターンは誰も歩
 export const KAIJU = {
   X: -4, Y: 73, RISE_S: 3, CHARGE_S: 9, CLASH_S: 13, DECIDE_S: 21, IMPACT_S: 22,
   HIDE_S: 28, RETURN_S: 30, END_S: 50, COOLDOWN_S: 240,
+  LAUNCH_S: 1.6, RESTORE_S: 60,   // 敗北した瞬間（IMPACT_S）から、吹き飛び終わるまで・復旧までの秒数
 };
+const kaijuEndMs = (start, won) => start + (won ? KAIJU.END_S : KAIJU.IMPACT_S + KAIJU.RESTORE_S) * 1000;
 const RUN_MPS = 3.2;         // 集合する時の速さ（メートル/秒）
 
 export const FIGHT_S = 7;
@@ -592,11 +594,19 @@ export class OfficeNav {
    */
   poses(nowMs, seated, kaijuAt = null) {
     if (kaijuAt != null && nowMs >= kaijuAt) {
-      const end = kaijuAt + KAIJU.END_S * 1000;
+      const won = teamWins(kaijuAt), end = kaijuEndMs(kaijuAt, won);
       if (nowMs < end) {
-        const plan = this.kaijuPlan(kaijuAt, seated);
-        const out = this.sitting(seated);
         const sec = (nowMs - kaijuAt) / 1000;
+        const out = this.sitting(seated);
+        if (!won && sec >= KAIJU.IMPACT_S) {
+          // 途中参加者も含めて全員を隠す。吹き飛ぶ間だけ、対戦に参加した人の姿を下で上書きする。
+          for (const pose of out.values()) {
+            pose.hidden = true;
+            pose.kaiju = true;
+          }
+          if (sec >= KAIJU.IMPACT_S + KAIJU.LAUNCH_S) return out;
+        }
+        const plan = this.kaijuPlan(kaijuAt, seated);
         for (const p of plan.items) out.set(p.seatId, this.kaijuMotion(p, sec));
         return out;
       }
@@ -695,12 +705,12 @@ export class OfficeNav {
       const sitFrom = Math.min(KAIJU.END_S - STAND_UP_S, backFrom + ret.len / this.speed);
       items.push({ seatId: id, from, moving, initial, t0, runFrom, arrive, run, ret, backFrom, sitFrom, spot, won });
     }
-    const value = { items, end: kaijuAt + KAIJU.END_S * 1000, won };
+    const value = { items, end: kaijuEndMs(kaijuAt, won), won };
     this.kaijuCache = { key, value };
     return value;
   }
 
-  /** 集合 → 全員で怪獣の方を向いて戦う → 勝敗の演出が終わったら自席へ戻る。 */
+  /** 集合 → 全員で怪獣の方を向いて戦う → 勝利時は歩いて自席へ。敗北後の非表示と復旧は poses で全席を一括処理。 */
   kaijuMotion(p, sec) {
     const seat = this.seats.get(p.seatId);
     const sit = { x: seat.x, y: seat.y, yaw: seat.rot, state: 'sit', t: 0, phase: 0 };

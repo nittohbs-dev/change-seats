@@ -201,7 +201,7 @@ html:has(.office-view.is-fullscreen) { overflow: hidden; }
   gap: 6px;
   max-width: calc(100% - 154px);
 }
-.office-room-btn {
+.office-room-btn, .office-window-btn {
   padding: 8px 14px;
   font-size: 13px;
   font-weight: 700;
@@ -211,7 +211,19 @@ html:has(.office-view.is-fullscreen) { overflow: hidden; }
   border-radius: 999px;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
 }
-.office-room-btn:disabled { color: #fff; background: var(--muted); border-color: var(--muted); }
+.office-window-btn { background: #12647b; border-color: #12647b; }
+.office-window-btn::before {
+  content: ""; display: inline-block; width: 13px; height: 11px; vertical-align: -2px;
+  margin-right: 6px; border: 1.5px solid currentColor; border-radius: 2px;
+  background: linear-gradient(currentColor, currentColor) center / 1.5px 100% no-repeat;
+}
+.office-room-btn:disabled, .office-window-btn:disabled { color: #fff; background: var(--muted); border-color: var(--muted); }
+.office-view:has(.office-battle:not([hidden])) .office-window-btn { display: none; }
+.office-view.at-window:has(.office-battle:not([hidden])) .office-room-name { display: none; }
+.office-view.at-window .office-kaiju-btn { display: none; }
+@media (max-width: 380px) {
+  .office-view.at-window .office-room-name { font-size: 11px; padding-inline: 6px; }
+}
 /* 左上：今いる部屋の名前 */
 .office-room-name {
   position: absolute;

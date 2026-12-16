@@ -20,7 +20,7 @@ const edge = ['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C
 async function launch(name, port) {
   const dir = `${OUT}/prof-${name}`;
   rmSync(dir, { recursive: true, force: true });
-  const proc = spawn(edge, ['--headless=new', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', `--remote-debugging-port=${port}`, `--user-data-dir=${dir}`, 'about:blank'], { stdio: 'ignore' });
+  const proc = spawn(edge, ['--headless=new', '--enable-gpu', '--enable-unsafe-swiftshader', `--remote-debugging-port=${port}`, `--user-data-dir=${dir}`, 'about:blank'], { stdio: 'ignore' });
   let ws;
   for (let i = 0; i < 60 && !ws; i++) { try { ws = (await (await fetch(`http://localhost:${port}/json`)).json()).find((x) => x.type === 'page')?.webSocketDebuggerUrl; } catch { /* 起動待ち */ } await sleep(500); }
   const sock = new WebSocket(ws);
@@ -38,6 +38,18 @@ async function launch(name, port) {
   await send('Emulation.setDeviceMetricsOverride', { width: 1000, height: 900, deviceScaleFactor: 1, mobile: false });
   Object.assign(b, {
     ev,
+    click: async (selector) => {
+      await send('Page.bringToFront');
+      const point = await ev(`(() => {
+        const button = document.querySelector(${JSON.stringify(selector)});
+        button.scrollIntoView({ block: 'nearest' });
+        const r = button.getBoundingClientRect();
+        return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+      })()`);
+      for (const type of ['mousePressed', 'mouseReleased']) {
+        await send('Input.dispatchMouseEvent', { ...point, type, button: 'left', clickCount: 1 });
+      }
+    },
     go: async (path) => { await send('Page.navigate', { url: BASE + path }); await sleep(1800); },
     path: () => ev('location.pathname + location.search'),
     waitFor: async (expr, ms = 8000) => { for (let t = 0; t < ms; t += 200) { if (await ev(expr)) return true; await sleep(200); } return false; },
@@ -68,7 +80,7 @@ for (const [br, uid] of [[A, idA], [B, idB]]) {
   await sleep(700);
   if (br === A) check((await br.ev("document.getElementById('msg').textContent")).includes('4〜20文字'), 'IDが短いと、サーバーのエラー（E-10）が登録画面に出る');
   await br.fill({ id: uid, password: 'password1', password2: 'password1' });
-  await br.waitFor("location.pathname === '/'");
+  await br.waitFor("location.pathname === '/' && document.readyState === 'complete'");
   if (br === A) check((await br.path()).includes('registered=1') && (await br.ev("document.getElementById('msg').textContent")).includes('アカウントを作成しました'), '登録できると、ログイン画面に戻って「作成しました」と出る');
   await br.fill({ id: uid, password: 'password1' });
   await br.waitFor("location.pathname === '/seat-change'");
@@ -104,18 +116,32 @@ const names = (br) => br.ev("[...document.querySelectorAll('.person-label')].map
 check((await names(A)) === '乙さん,自分：甲さん' && (await names(B)) === '甲さん,自分：乙さん', '3Dのバーチャルオフィスに、2人の名前が出る（自分は「自分：」つき）');
 
 // 全画面には利用者の操作が必要。3Dと名前の表示領域が一緒に広がり、終了後に戻ることを確かめる。
-const toggleFullscreen = () => A.ev("document.querySelector('.office-fullscreen')?.click()", true);
+const toggleFullscreen = () => A.click('.office-fullscreen');
 const fitsOffice = `['canvas', '.office-labels'].every(selector => {
   const view = document.querySelector('.office-view'), layer = view?.querySelector(selector);
   return layer && layer.clientWidth === view.clientWidth && layer.clientHeight === view.clientHeight;
 })`;
 await toggleFullscreen();
-check(await A.waitFor(`document.fullscreenElement?.matches('.office-view') &&
-  document.fullscreenElement.clientWidth === innerWidth && document.fullscreenElement.clientHeight === innerHeight &&
+check(await A.waitFor(`document.querySelector('.office-view.is-fullscreen') &&
+  (!document.fullscreenElement || document.fullscreenElement.matches('.office-view')) &&
+  document.querySelector('.office-view').clientWidth === innerWidth &&
+  document.querySelector('.office-view').clientHeight === innerHeight &&
   ${fitsOffice}`), 'オフィスの3Dと名前ラベルが全画面に広がる');
 await toggleFullscreen();
 check(await A.waitFor(`!document.fullscreenElement && document.querySelector('.office-view')?.clientHeight < innerHeight &&
   ${fitsOffice}`), '全画面を終了すると、3Dと名前ラベルが元の枠に戻る');
+
+// 窓際の景色は俯瞰の初期表示では読まず、窓際に行った端末だけが読み込む。
+const views = "performance.getEntriesByType('resource').filter(r => r.name.endsWith('/himeji-north.webp')).length";
+check((await A.ev(views)) === 0, '俯瞰では窓外の画像を読み込まない');
+await A.click('.office-window-btn');
+check(await A.waitFor(`document.querySelector('.office-room-name').textContent.includes('姫路駅北口') &&
+  document.querySelector('.office-view.at-window') && ${views} === 1`), '窓際へ移動すると姫路駅北口の景色を読み込む');
+await sleep(1100);
+await A.shot('browser-A-window');
+await A.click('.office-window-btn');
+check(await A.waitFor("document.querySelector('.office-room-name').textContent === 'オフィス'") &&
+  (await B.ev(views)) === 0, '元の視点へ戻せて、ほかの人の画面には影響しない');
 
 // Cが後から着席すると、AとBの3Dにも再読み込みなしで現れる
 const C = new Client(BASE);

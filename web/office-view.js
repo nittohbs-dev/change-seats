@@ -15,9 +15,11 @@ import { OfficeNav, speechAt, hash32, FIGHT_S, FIGHT_PHASES, KAIJU, teamWins } f
 import { LINES, FIGHT_LINES, ANGRY_LINES, KAIJU_LINES, RELIEF_LINES } from '/static/office-lines.js';
 import { createKaiju } from '/static/office-kaiju.js';
 import { battlePose, createStarMagic } from '/static/office-battle.js';
+import { createCollapse } from '/static/office-collapse.js';
 import { createAvatarPool, costumeOf, avatarOf } from '/static/office-avatar.js';
 import { visitPose, visitLine } from '/static/office-visits.js';
 import { createLaptops } from '/static/office-laptop.js';
+import { createWindowView, windowView } from '/static/office-himeji.js';
 
 // 家具の色（モデルにマテリアルがないので、名前の種類で塗り分ける）
 const COLORS = {
@@ -159,8 +161,8 @@ export async function createOfficeView(container, opts = {}) {
   toolbar.append(
     button('＋', 'ズームイン', () => zoom(0.7)),
     button('－', 'ズームアウト', () => zoom(1.4)),
-    button('上', '真上から見る', () => flyTo(topView())),
-    button('⟲', '最初の視点に戻す', () => flyTo(homeView())),
+    button('上', '真上から見る', () => { leaveWindow(); flyTo(topView()); }),
+    button('⟲', '最初の視点に戻す', () => { leaveWindow(); flyTo(homeView()); }),
   );
   const pad = el('div', 'office-pad');
   for (const [label, title, dx, dz, area] of [
@@ -174,6 +176,39 @@ export async function createOfficeView(container, opts = {}) {
   // 左上：今いる部屋の名前、左下：別の部屋へ移るボタン
   const roomName = el('div', 'office-room-name', office.label);
   const roomBar = el('div', 'office-rooms');
+  // 通常のカメラ操作でも外窓の景色は見える。窓際ボタンは城が正面に来る位置への近道。
+  let beforeWindow = null;
+  const windowTitle = '6階の窓から姫路城を見る（イメージ）';
+  const windowBtn = button('窓際へ', windowTitle, toggleWindow, 'office-window-btn');
+  function leaveWindow() {
+    if (!beforeWindow) return;
+    beforeWindow = null;
+    container.classList.remove('at-window');
+    roomName.classList.remove('load-error');
+    roomName.textContent = room.label;
+    windowBtn.textContent = '窓際へ';
+    windowBtn.title = windowTitle;
+    windowBtn.setAttribute('aria-label', windowTitle);
+  }
+  function toggleWindow() {
+    closeProfile();
+    const destination = beforeWindow ?? windowView(k);
+    if (beforeWindow) leaveWindow();
+    else {
+      windows.load();
+      beforeWindow = { target: controls.target.clone(), position: camera.position.clone() };
+      container.classList.add('at-window');
+      roomName.textContent = '姫路駅北口・6階（イメージ）';
+      windowBtn.textContent = '元の視点へ';
+      windowBtn.title = '窓際に来る前の視点に戻す';
+      windowBtn.setAttribute('aria-label', windowBtn.title);
+    }
+    if (reducedMotion.matches) {
+      priorView = null;
+      jumpTo(destination);
+      invalidate();
+    } else flyTo(destination, 850);
+  }
   const hint = el('div', 'office-hint', 'ドラッグ：回転　右ドラッグ／2本指：移動　ホイール／ピンチ：拡大縮小　ダブルクリック：その場所へ移動');
   // 対戦の案内と結果は全員に、怪獣ボタンは権限がある人にだけ見せる。
   const result = el('div', 'office-battle');
@@ -184,7 +219,7 @@ export async function createOfficeView(container, opts = {}) {
   kaijuBtn.type = 'button';
   kaijuBtn.hidden = true;
   kaijuBtn.addEventListener('click', async () => {
-    if (summoning || !opts.startKaiju || !confirm('モリザウルスを呼びますか？\n出勤中の全員が星の杖で戦います。負けると全員が吹き飛びます！\n次に呼べるのは4分後です。')) return;
+    if (summoning || !opts.startKaiju || !confirm('モリザウルスを呼びますか？\n出勤中の全員が星の杖で戦います。負けるとオフィスが砕け、全員が画面外に吹き飛びます！\nオフィスと分身は敗北から1分後に元に戻ります。次に呼べるのは対戦開始から4分後です。')) return;
     summoning = true;
     kaijuBtn.disabled = true;
     try {
@@ -201,6 +236,10 @@ export async function createOfficeView(container, opts = {}) {
   function renderRoomButtons() {
     roomBar.replaceChildren(...ROOMS.filter((r) => r.id !== room.id).map((r) =>
       button(r.button, r.label + 'へ移動', () => switchRoom(r.id), 'office-room-btn')));
+    if (room === office) {
+      windowBtn.disabled = false;
+      roomBar.append(windowBtn);
+    }
   }
 
   let switching = false;
@@ -215,6 +254,7 @@ export async function createOfficeView(container, opts = {}) {
         rooms.set(id, buildRoom(def, await def.load()));
       }
       closeProfile();
+      leaveWindow();
       // 名前ラベルは表示中の部屋の分しか更新されないので、離れる部屋のラベルは隠しておく
       room.scene.traverse((o) => { if (o.isCSS2DObject) o.element.style.display = 'none'; });
       room = rooms.get(id);
@@ -266,6 +306,7 @@ export async function createOfficeView(container, opts = {}) {
     for (const f of figures.values()) f.label.element.classList.remove('selected');
   }
   async function openProfile(seatId) {
+    leaveWindow();
     closeProfile();
     panelSeat = seatId;
     figures.get(seatId)?.label.element.classList.add('selected');
@@ -297,8 +338,12 @@ export async function createOfficeView(container, opts = {}) {
   // 大きさは事務椅子に合わせる（座面＝床から約0.45m）
   const officeSeat = [...seats.values()].find((s) => s.type === 'chair') ?? [...seats.values()][0];
   const k = officeSeat.pos.y / 0.45;   // 1m あたりの大きさ
+  const windows = createWindowView(office.scene, officeModel, k, invalidate);
   const nav = new OfficeNav(layoutData, seatData, { unitsPerMeter: k });
   const laptops = createLaptops(officeModel, seats, k);
+  const laptopGroup = new THREE.Group();
+  office.scene.add(laptopGroup);
+  let collapse = null;
   const kaiju = createKaiju({ scene: office.scene, k });
   const figures = new Map();           // 席ID → 分身
   const people = new THREE.Group();    // 名前を描く時は、家具を含む部屋全体をたどらず分身だけをたどる
@@ -500,7 +545,7 @@ export async function createOfficeView(container, opts = {}) {
     }
     if (pose.angry && walking) f.pelvis.rotation.x = 0.1;
     if (f.typing && f.laptop?.visible && e < 1) typePose(f, 1 - e);
-    if (f.battling) battlePose(f, pose, k);
+    if (f.battling) battlePose(f, pose, k, camera, reducedMotion.matches);
   }
 
   /**
@@ -574,7 +619,7 @@ export async function createOfficeView(container, opts = {}) {
     const f = figures.get(id);
     if (!f) return;
     people.remove(f.root);
-    if (f.laptop) office.scene.remove(f.laptop);   // 形と色は全員で共有しているので、捨てない
+    f.laptop?.removeFromParent();   // 形と色は全員で共有しているので、捨てない
     f.label.element.remove();
     f.bubble.element.remove();
     f.anger.element.remove();
@@ -611,7 +656,7 @@ export async function createOfficeView(container, opts = {}) {
         f.label.element.addEventListener('pointerdown', (e) => e.stopPropagation());
         // 席が決まったら、その席の机にノートパソコンを置く（立って歩いている間も、机に置いたまま）
         f.laptop = laptops.make(id);
-        if (f.laptop) office.scene.add(f.laptop);
+        if (f.laptop) laptopGroup.add(f.laptop);
         f.typing = laptops.arms(id, f.sit.hip);
         f.typeShift = (hash32(id, 11) % 900) / 100;
         figures.set(id, f);
@@ -698,6 +743,10 @@ export async function createOfficeView(container, opts = {}) {
     room.mixers?.forEach((m) => m.update(dt));   // 部屋のアニメーション（yogibo部屋の走る人・踊る人）
     const nowMs = Date.now() + clockOffset;
     const shake = room === office ? updateOffice(dt, nowMs) : 0;
+    // 瓦礫が静止してから復旧までは残り秒数が変わる時だけ描く。視点操作と席の更新には即座に応答する。
+    if (!moving && room === office && collapse?.debris.parent && nowMs - kaijuAt >= KAIJU.RETURN_S * 1000) {
+      nextFrame = now + 1000 - (nowMs - kaijuAt) % 1000;
+    }
     cameraMoving = false;   // 慣性で動き続ける時は update 中に再度 change が届く
     controls.update();
     // 光源は固定。影は視点を動かしても変わらないので、本体とは別の頻度で更新する。
@@ -709,6 +758,13 @@ export async function createOfficeView(container, opts = {}) {
     // 登場・決着の瞬間だけ画面を揺らす（描く時だけずらして、すぐ戻す）
     const jolt = shake > 0 ? new THREE.Vector3(Math.sin(nowMs * 0.09), Math.sin(nowMs * 0.13), Math.cos(nowMs * 0.07)).multiplyScalar(shake * 0.25 * k) : null;
     if (jolt) camera.position.add(jolt);
+    if (room === office) {
+      windows.update(camera);
+      if (beforeWindow && windows.failed && !switching && !roomName.classList.contains('load-error')) {
+        roomName.textContent = '窓の景色を読み込めませんでした';
+        roomName.classList.add('load-error');
+      }
+    }
     renderer.render(room.scene, camera);
     if (room === office && (figures.size || shout.visible)) labels.render(people, camera);
     if (jolt) camera.position.sub(jolt);
@@ -723,6 +779,18 @@ export async function createOfficeView(container, opts = {}) {
   }
 
   function showBattle(t) {
+    const elapsed = t == null || won ? -1 : t - KAIJU.IMPACT_S;
+    const wrecked = elapsed >= 0 && elapsed < KAIJU.RESTORE_S;
+    // オフィスの表示だけを切り替える。再読み込み・別室からの復帰時も開始時刻から再現する。
+    if (wrecked) {
+      collapse ??= createCollapse(officeModel, office.floor, k);
+      if (!collapse.debris.parent) office.scene.add(collapse.debris);
+      collapse.update(elapsed, reducedMotion.matches);
+    } else if (collapse?.debris.parent) {
+      collapse.restore();
+      invalidate();
+    }
+    laptopGroup.visible = !wrecked;
     const active = t != null && t >= 0 && t < KAIJU.RETURN_S;
     if (active && framedAt !== kaijuAt) {
       framedAt = kaijuAt;
@@ -734,7 +802,8 @@ export async function createOfficeView(container, opts = {}) {
       }
       magic ??= createStarMagic(office.scene, seats.size, k);
     }
-    if (!active && framedAt != null) {
+    // 窓際にいた場合は、窓のない瓦礫の中へ視点を戻さず、オフィスの復旧を待つ。
+    if (!active && framedAt != null && !(wrecked && beforeWindow)) {
       framedAt = null;
       if (priorView) {
         if (reducedMotion.matches) jumpTo(priorView);
@@ -745,13 +814,17 @@ export async function createOfficeView(container, opts = {}) {
     battleTime = active ? t : null;
     shout.visible = active && won && t >= KAIJU.IMPACT_S + 0.25 && t < KAIJU.HIDE_S - 1;
     if (!shout.visible && !figures.size && shout.element.isConnected) shout.element.remove();
-    if (result.hidden === active) result.hidden = !active;
-    if (!active) return;
+    const show = active || wrecked;
+    if (result.hidden === show) result.hidden = !show;
+    if (!show) return;
     const decided = t >= KAIJU.IMPACT_S;
-    const caption = decided ? (won ? 'みんなの勝利！' : 'モリザウルスの勝利！')
+    const caption = wrecked && elapsed >= KAIJU.LAUNCH_S
+      ? `オフィス復旧まで あと${Math.ceil(KAIJU.RESTORE_S - elapsed)}秒`
+      : decided ? (won ? 'みんなの勝利！' : 'モリザウルスの勝利！')
       : t < KAIJU.RISE_S ? 'モリザウルス出現！' : t < KAIJU.CHARGE_S ? '全員集合！'
       : t < KAIJU.CLASH_S ? '星の力をひとつに！' : 'みんなで押し返せ！';
     if (result.textContent !== caption) {
+      result.setAttribute('role', wrecked && elapsed >= KAIJU.LAUNCH_S ? 'timer' : 'status');
       result.textContent = caption;
       result.dataset.state = decided ? (won ? 'win' : 'lose') : 'battle';
     }
@@ -801,7 +874,7 @@ function createFullscreenButton(container) {
 
   function exit() {
     if (document.fullscreenElement === container) {
-      document.exitFullscreen().catch(sync);
+      document.exitFullscreen().catch(() => setExpanded(document.fullscreenElement === container));
     } else {
       setExpanded(false);
     }
@@ -827,19 +900,23 @@ function createFullscreenButton(container) {
   setExpanded(false);
 
   // ブラウザ側の Esc や全画面終了操作にも追従する。
-  const sync = () => setExpanded(document.fullscreenElement === container);
+  const sync = () => {
+    const active = document.fullscreenElement === container;
+    // ブラウザの応答を待つ間に利用者が全画面を終了した場合、遅れて届いた開始も取り消す。
+    if (active && !container.classList.contains('is-fullscreen')) return exit();
+    setExpanded(active);
+  };
   container.addEventListener('fullscreenchange', sync);
   button.addEventListener('click', async () => {
     if (container.classList.contains('is-fullscreen')) return exit();
+    // 許可の応答が保留される環境でも、すぐにブラウザ内で拡大・終了できるようにする。
+    setExpanded(true);
+    button.focus({ preventScroll: true });
     if (document.fullscreenEnabled) {
       try {
         await container.requestFullscreen();
-        return;
-      } catch { /* 全画面が許可されていない環境では下の表示に切り替える */ }
+      } catch { /* 全画面が許可されない環境ではブラウザ内の拡大を保つ */ }
     }
-    // Fullscreen API が使えない端末でもブラウザの表示領域いっぱいに広げる。
-    setExpanded(true);
-    button.focus({ preventScroll: true });
   });
   return button;
 }
