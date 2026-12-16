@@ -53,12 +53,13 @@ async function serverApi(url, { method = 'GET', data } = {}) {
   let res;
   try {
     const headers = {};
-    if (data) headers['Content-Type'] = 'application/x-www-form-urlencoded';
+    const binary = data instanceof Blob;
+    if (data) headers['Content-Type'] = binary ? data.type : 'application/x-www-form-urlencoded';
     if (method !== 'GET') headers['X-XSRF-TOKEN'] = csrfToken();
     res = await fetch('/api' + url, {
       method,
       headers,
-      body: data ? new URLSearchParams(data) : undefined,
+      body: binary ? data : data ? new URLSearchParams(data) : undefined,
     });
   } catch {
     throw { error: 'E-06', message: E06 };
@@ -76,7 +77,7 @@ async function serverApi(url, { method = 'GET', data } = {}) {
  * 全員の画面の同期：サーバーが「席の状況などが変わった」と知らせてきたら（SSE）、すぐ refresh を呼ぶ。
  * 通知が届かない場合に備えて、30秒ごとにも呼ぶ。サーバーのないデモ版では、同じブラウザの別タブの変更に反応する。
  */
-function watchSeatMap(refresh) {
+function watchSeatMap(refresh, viewReady) {
   let timer = null;
   const refreshVisible = () => { if (!document.hidden) refresh(); };
   const soon = () => { clearTimeout(timer); timer = setTimeout(refreshVisible, 150); };   // 続けて届いた通知はまとめる
@@ -86,6 +87,12 @@ function watchSeatMap(refresh) {
     if (mode === 'server') {
       const es = new EventSource('/api/events');   // 切れたらブラウザが自動で再接続し、再接続のたびに最新を取り直す
       es.addEventListener('changed', soon);
+      // 座席の再取得はせず、同じ接続で担当キャラに進捗だけを渡す。
+      if (viewReady) es.addEventListener('office-social', async (event) => {
+        let data;
+        try { data = JSON.parse(event.data); } catch { return; }
+        (await viewReady).socialActivity?.(data);
+      });
       es.onerror = () => { if (es.readyState === EventSource.CLOSED) es.close(); };   // ログインが切れていたら、あきらめる
     } else {
       window.addEventListener('storage', (e) => { if (e.key === 'seat-demo-v4') soon(); });
@@ -113,7 +120,7 @@ function watchMySeat(viewReady, msg) {
     } catch (err) { if (request === latest) fail(msg)(err); }
   }
   refresh();
-  watchSeatMap(refresh);
+  watchSeatMap(refresh, viewReady);
 }
 
 function showMsg(el, text, kind = 'error') {
@@ -130,11 +137,20 @@ function fail(el) {
  * 戻り値の update(seatMap) に /api/seat-map の結果を渡すと、着席者の模型と名前が更新される。
  * 名前を押すとプロフィール（/api/seats/{id}/person）を表示する。
  */
-async function createSeatMap(container) {
+async function createSeatMap(container, { admin = false } = {}) {
   container.replaceChildren(el('div', 'office-loading', '座席配置図を読み込み中…'));
   try {
     const { createOfficeView } = await import('/static/office-view.js');
     return await createOfficeView(container, {
+      // 管理画面だけが当日分の撮影と運用状況の確認を行う。公開はサーバーの定期処理に任せる。
+      instagram: admin && await backendReady === 'server' ? {
+        preview: () => api('/admin/instagram'),
+        automation: () => api('/admin/instagram/automation'),
+        photo: (info, jpeg) => api('/admin/instagram/photo?' + new URLSearchParams(info),
+          { method: 'POST', data: jpeg }),
+        verify: (data) => api('/admin/instagram/verify', { method: 'POST', data }),
+        posts: () => api('/admin/instagram/posts'),
+      } : null,
       fetchPerson: (id) => api(`/seats/${id}/person`),
       startKaiju: () => api('/kaiju', { method: 'POST' }),   // 怪獣ボタン（押せる人にだけ、ボタンが出る）
     });

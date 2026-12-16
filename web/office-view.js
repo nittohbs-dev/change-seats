@@ -16,10 +16,17 @@ import { LINES, FIGHT_LINES, ANGRY_LINES, KAIJU_LINES, RELIEF_LINES } from '/sta
 import { createKaiju } from '/static/office-kaiju.js';
 import { battlePose, createStarMagic } from '/static/office-battle.js';
 import { createCollapse } from '/static/office-collapse.js';
+import { createScatter } from '/static/office-scatter.js';
 import { createAvatarPool, costumeOf, avatarOf } from '/static/office-avatar.js';
 import { visitPose, visitLine } from '/static/office-visits.js';
 import { createLaptops } from '/static/office-laptop.js';
+import { createPaperwork } from '/static/office-paperwork.js';
+import { createPhotographer } from '/static/office-camera.js';
+import { clearPrint, photograph, updateShot } from '/static/office-shutter.js';
+import { createDiscussion } from '/static/office-discussion.js';
+import { createRoutine } from '/static/office-routine.js';
 import { createWindowView, windowView } from '/static/office-himeji.js';
+import { createInstagramTask } from '/static/office-instagram.js';
 
 // 家具の色（モデルにマテリアルがないので、名前の種類で塗り分ける）
 const COLORS = {
@@ -118,10 +125,11 @@ export async function createOfficeView(container, opts = {}) {
 
   // なめらかに視点を移す
   let flight = null;
-  let framedAt = null, priorView = null;
+  let framedAt = null, priorView = null, beforeTask = null;
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   let placed = false;   // 最初の視点を置いたか（画面の大きさが決まってから置く）
   function flyTo({ target, position }, ms = 600) {
+    beforeTask = null;
     priorView = null;    // 視点を手動で変えたら、対戦後もその視点を維持
     flight = {
       t0: performance.now(), ms,
@@ -196,7 +204,7 @@ export async function createOfficeView(container, opts = {}) {
     if (beforeWindow) leaveWindow();
     else {
       windows.load();
-      beforeWindow = { target: controls.target.clone(), position: camera.position.clone() };
+      beforeWindow = beforeTask ?? { target: controls.target.clone(), position: camera.position.clone() };
       container.classList.add('at-window');
       roomName.textContent = '姫路駅北口・6階（イメージ）';
       windowBtn.textContent = '元の視点へ';
@@ -204,7 +212,7 @@ export async function createOfficeView(container, opts = {}) {
       windowBtn.setAttribute('aria-label', windowBtn.title);
     }
     if (reducedMotion.matches) {
-      priorView = null;
+      beforeTask = priorView = null;
       jumpTo(destination);
       invalidate();
     } else flyTo(destination, 850);
@@ -219,7 +227,7 @@ export async function createOfficeView(container, opts = {}) {
   kaijuBtn.type = 'button';
   kaijuBtn.hidden = true;
   kaijuBtn.addEventListener('click', async () => {
-    if (summoning || !opts.startKaiju || !confirm('モリザウルスを呼びますか？\n出勤中の全員が星の杖で戦います。負けるとオフィスが砕け、全員が画面外に吹き飛びます！\nオフィスと分身は敗北から1分後に元に戻ります。次に呼べるのは対戦開始から4分後です。')) return;
+    if (summoning || !opts.startKaiju || !confirm('モリザウルスを呼びますか？\n出勤中の全員が星の杖で戦います。負けるとオフィスが砕け、ランダムに選ばれた分身はおもちゃのようにバラバラに、ほかの分身は画面外に吹き飛びます！\nオフィスと分身は敗北から1分後に元に戻ります。次に呼べるのは対戦開始から4分後です。')) return;
     summoning = true;
     kaijuBtn.disabled = true;
     try {
@@ -258,6 +266,8 @@ export async function createOfficeView(container, opts = {}) {
       // 名前ラベルは表示中の部屋の分しか更新されないので、離れる部屋のラベルは隠しておく
       room.scene.traverse((o) => { if (o.isCSS2DObject) o.element.style.display = 'none'; });
       room = rooms.get(id);
+      beforeTask = null;
+      instagram.update(room === office, true);
       framedAt = priorView = null;
       result.hidden = true;
       kaijuBtn.hidden = room !== office || !canKaiju;
@@ -278,6 +288,7 @@ export async function createOfficeView(container, opts = {}) {
   // 矢印キーでも移動（図にフォーカスがある時だけ。入力欄の操作を邪魔しない）
   container.tabIndex = 0;
   container.addEventListener('keydown', (e) => {
+    if (e.target.closest('.ig-job')) return;
     const k = { ArrowUp: [0, 1], ArrowDown: [0, -1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key];
     if (k) { e.preventDefault(); pan(...k); }
     if (e.key === '+' || e.key === ';') zoom(0.7);
@@ -306,6 +317,7 @@ export async function createOfficeView(container, opts = {}) {
     for (const f of figures.values()) f.label.element.classList.remove('selected');
   }
   async function openProfile(seatId) {
+    instagram.minimize();
     leaveWindow();
     closeProfile();
     panelSeat = seatId;
@@ -343,17 +355,147 @@ export async function createOfficeView(container, opts = {}) {
   const laptops = createLaptops(officeModel, seats, k);
   const laptopGroup = new THREE.Group();
   office.scene.add(laptopGroup);
-  let collapse = null;
+  const paperwork = createPaperwork(THREE, k, seats, laptopGroup);
+  const cameraProps = new THREE.Group();
+  office.scene.add(cameraProps);
+  const photographer = createPhotographer(THREE, k, cameraProps);
+  let collapse = null, scattered = null, closeUp = false;
   const kaiju = createKaiju({ scene: office.scene, k });
   const figures = new Map();           // 席ID → 分身
+  // 会議のカメラ移動は手元のデモに限定。実際の通知で閲覧者の視点を動かさない。
+  const discussion = createDiscussion({
+    THREE, k, scene: office.scene, nav, figures, posesAt: now => nav.poses(now, seatedList, kaijuAt),
+    camera(phase, center, place) {
+      if (phase === 'restore') return restoreTaskView();
+      if (room !== office || !result.hidden || beforeWindow || (phase !== 'out' && !beforeTask)) return;
+      const previous = beforeTask ?? { target: controls.target.clone(), position: camera.position.clone() };
+      const chat = phase === 'talk';
+      const target = new THREE.Vector3(center.x, k * 0.92, -center.y);
+      if (!chat) target.lerp(office.center, 0.45);
+      const off = chat ? new THREE.Vector3(-1, place ? 3.95 : 1.1, 0.12) : new THREE.Vector3(-0.45, 1.45, 0.72);
+      off.setLength(k * (chat ? (place ? 3.35 : 4.8) : 12.2) / Math.min(1, Math.max(0.4, camera.aspect)));
+      const view = { target, position: target.clone().add(off) };
+      if (reducedMotion.matches) jumpTo(view);
+      else flyTo(view, 1100);
+      beforeTask = previous;
+    },
+  });
+  function restoreTaskView() {
+    if (!beforeTask || beforeWindow || room !== office || !result.hidden) return;
+    const previous = beforeTask;
+    beforeTask = null;
+    if (reducedMotion.matches) jumpTo(previous);
+    else flyTo(previous);
+  }
+  const instagram = createInstagramTask(container, figures, opts.instagram, (member, endTour = false) => {
+    if (endTour) return restoreTaskView();
+    closeProfile();
+    if (!member || room !== office || !result.hidden || beforeWindow) return;
+    // 連続して依頼した場合も、直近の依頼のタイマーだけが視点を戻す。
+    const previous = beforeTask ? { ...beforeTask } : { target: controls.target.clone(), position: camera.position.clone() };
+    const wide = container.clientWidth > 700;
+    const panelOpen = !container.querySelector('.ig-card').hidden;
+    const distance = (wide ? 3.25 : panelOpen ? 5.45 : 4.5) * k;
+    // A列の端には背の高い棚がある。隣の通路が見える側から机を見下ろす。
+    const side = member.deskId === 4 ? -0.55 : wide ? 1.02 : 0.68;
+    // ラウンジは正面に壁と相席のPCがあるので、横から小さな天板を映す。
+    const lounge = seats.get(member.deskId)?.group === 'L';
+    const off = lounge ? new THREE.Vector3(-1, 1.65, 0.45) : new THREE.Vector3(side, 1.15, 1);
+    off.applyAxisAngle(new THREE.Vector3(0, 1, 0), member.root.rotation.y);
+    off.setLength(distance);
+    // 担当の分身が左側の進捗カードに隠れないよう、少し右に映す。
+    const target = member.root.position.clone().setY((wide || !panelOpen ? 0.94 : -0.13) * k);
+    if (wide && panelOpen) {
+      const right = new THREE.Vector3(off.z, 0, -off.x).normalize();
+      target.addScaledVector(right, -Math.min(1.2, 620 / container.clientHeight) * k);
+    } else if (!panelOpen) {
+      target.addScaledVector(new THREE.Vector3(off.z, 0, -off.x).normalize(), -0.27 * k);
+    }
+    const view = { target, position: target.clone().add(off) };
+    if (reducedMotion.matches) jumpTo(view);
+    else flyTo(view);
+    beforeTask = previous;
+    if (!member.tourLine) setTimeout(() => { if (beforeTask === previous) restoreTaskView(); }, 9000);
+  }, member => photograph(member, capture), discussion, () => Date.now() + clockOffset);
   const people = new THREE.Group();    // 名前を描く時は、家具を含む部屋全体をたどらず分身だけをたどる
   office.scene.add(people);
   const avatars = createAvatarPool(THREE, k, office.scene, seats.size);
   let magic = null, battleTime = null, won = false;
+  const routine = createRoutine(figures, discussion);
   office.scene.onBeforeRender = () => {
-    avatars.sync(figures.values());
+    avatars.sync(figures.values(), scattered?.root);
     magic?.(figures, battleTime, won, camera);
   };
+
+  // 通常のカメラや画面の大きさを変えず、分身の現在の視線で3D部分だけを1枚撮る。
+  async function capture(member) {
+    const size = 1080;
+    const lens = new THREE.PerspectiveCamera(73, 1, 0.025 * k, camera.far);
+    function aim() {
+      if (!running || switching || room !== office || !result.hidden || renderer.getContext().isContextLost() ||
+          !member || ![...figures.values()].includes(member) || !member.root.visible ||
+          member.lids.visible || member.anger.visible || member.battling) {
+        throw new Error('今はこの分身の視点で撮影できません。');
+      }
+      const forward = member.eyes.getWorldDirection(new THREE.Vector3());
+      member.eyes.getWorldPosition(lens.position);
+      // レンは頭のボーンの目元、それ以外は胴の中心から瞳のある手前へ。
+      if (!member.sync) lens.position.addScaledVector(forward, 0.215 * k);
+      forward.y -= 0.16;
+      lens.lookAt(forward.add(lens.position));
+    }
+    aim();
+    await windows.prepare(lens);
+    aim(); // 窓の読み込み中に移動した場合も撮影時点の視線を使う。
+    const target = new THREE.WebGLRenderTarget(size, size, {
+      colorSpace: THREE.SRGBColorSpace, samples: Math.min(4, renderer.capabilities.maxSamples),
+    });
+    const previous = renderer.getRenderTarget(), propsVisible = cameraProps.visible;
+    const pixels = new Uint8Array(size * size * 4);
+    try {
+      // GPUの読み出しを待つ前に本人と窓景を戻す。名前・吹き出し・操作UIは描かない。
+      try {
+        member.root.visible = false;
+        cameraProps.visible = false;
+        windows.update(lens);
+        renderer.setRenderTarget(target);
+        renderer.shadowMap.needsUpdate = true;
+        renderer.render(office.scene, lens);
+      } finally {
+        member.root.visible = true;
+        cameraProps.visible = propsVisible;
+        renderer.setRenderTarget(previous);
+        windows.update(camera);
+        avatars.sync(figures.values(), scattered?.root);
+        invalidate();
+      }
+      await renderer.readRenderTargetPixelsAsync(target, 0, 0, size, size, pixels);
+    } finally {
+      target.dispose();
+    }
+    if (!pixels.some(Boolean)) throw new Error('撮影画像を取得できませんでした。');
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    // WebGL は下から上へ並ぶ。全画素のコピーをもう1つ作らず、同じバッファで上下を入れ替える。
+    const stride = size * 4;
+    const row = new Uint8Array(stride);
+    for (let y = 0; y < Math.floor(size / 2); y++) {
+      const top = y * stride, bottom = (size - 1 - y) * stride;
+      row.set(pixels.subarray(top, top + stride));
+      pixels.copyWithin(top, bottom, bottom + stride);
+      pixels.set(row, bottom);
+    }
+    ctx.putImageData(new ImageData(new Uint8ClampedArray(pixels.buffer), size, size), 0, 0);
+    try {
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.93));
+      if (!blob?.size || blob.type !== 'image/jpeg') throw new Error('JPEGに変換できませんでした。');
+      return blob;
+    } finally {
+      canvas.width = canvas.height = 0;
+    }
+  }
+
   const shout = new CSS2DObject(el('div', 'monster-line', 'やられた〜！'));
   shout.visible = false;
   shout.position.set(KAIJU.X + 26, 31, -KAIJU.Y + 5);
@@ -468,7 +610,11 @@ export async function createOfficeView(container, opts = {}) {
     let key = null, text = '';
     // 喧嘩中：2人の吹き出しが重ならないよう、勝つ方 → 負ける方の順に言い合う（喧嘩ごとの番号 key と席IDから決めるので、全端末で同じ）
     const myTurn = pose?.state === 'fight' && (pose.role === 'win' ? pose.t >= 0.3 && pose.t < 2.3 : pose.t >= 2.3 && pose.t < FIGHT_PHASES.throw);
-    if (myTurn) {
+    const job = f.consulting ? f.meetingLine : f.notice?.text || f.tourLine || f.taskLine || f.routine?.line;
+    if (job && !pose?.kaiju && pose?.state !== 'fight' && !pose?.hidden && !pose?.angry) {
+      key = 'ig:' + (f.notice?.tone || 'work') + ':' + job;
+      text = job;
+    } else if (myTurn) {
       const i = hash32(pose.key, id) % FIGHT_LINES.length;
       key = 'f' + i; text = FIGHT_LINES[i];
     } else if (pose?.kaiju && kaijuAt != null) {
@@ -483,15 +629,22 @@ export async function createOfficeView(container, opts = {}) {
     } else if (pose?.angry && (pose.rt ?? 0) < 3) {
       const i = hash32(pose.key ?? 0, id, 3) % ANGRY_LINES.length;
       key = 'a' + i; text = ANGRY_LINES[i];
-    } else if (pose?.state === 'visit' || pose?.outing) {
+    } else if (!f.consulting && (pose?.state === 'visit' || pose?.outing)) {
       text = visitLine(pose);
       if (text) key = text;
-    } else if (pose?.state !== 'fight') {
+    } else if (!f.consulting && !f.routine && pose?.state !== 'fight') {
       const line = speechAt(nowMs, id, LINES.length);
       if (line >= 0) { key = 'n' + line; text = LINES[line]; }
     }
     if (key === f.said) return;
     f.said = key;
+    const working = key?.startsWith('ig:') ?? false;
+    f.bubble.renderOrder = f.label.renderOrder = working ? 2 : 0;
+    f.speech.classList.toggle('working', working);
+    f.speech.classList.toggle('discussion', working && !!f.consulting);
+    f.speech.classList.toggle('reaction', working && (f.notice?.tone === 'heart' || text.includes('♥')));
+    f.speech.classList.toggle('warning', working && f.notice?.tone === 'warn');
+    f.label.element.classList.toggle('working', working);
     if (key) f.speech.textContent = text;
     f.speech.classList.toggle('on', !!key);
   }
@@ -501,8 +654,8 @@ export async function createOfficeView(container, opts = {}) {
     f.battling = pose.state === 'battle';
     f.label.visible = true;
     // 外出中も座席・ノートPCは残す。名前と吹き出しは root と一緒に隠れる。
-    f.root.visible = !pose.hidden;
-    if (pose.hidden) { f.yaw = null; return; }
+    f.root.visible = !pose.hidden && !(f.battling && scattered?.toys.has(pose.seatId));
+    if (!f.root.visible) { f.yaw = null; return; }
     if (f.ball) f.ball.visible = false;
     f.eyes.visible = true;
     f.lids.visible = false;
@@ -541,6 +694,12 @@ export async function createOfficeView(container, opts = {}) {
     f.armR.rotation.x = -0.6 * (1 - e) - sw * swing;
     if (pose.state === 'visit') {
       visitPose(f, pose, k);
+      // 見本の俯瞰カメラでは名札をテーブルの奥側に寄せ、耳や手元に重ねない。
+      if (pose.activity === 'telecube' && f.consulting && discussion.testing()) {
+        const edge = Math.min(pose.t, pose.duration - pose.t);
+        const lift = ease(THREE.MathUtils.clamp((edge - 1.7) / 0.8, 0, 1)) * 0.42 * k;
+        f.label.position.x = f.bubble.position.x = Math.cos(f.yaw) * lift;
+      }
       return;
     }
     if (pose.angry && walking) f.pelvis.rotation.x = 0.1;
@@ -554,7 +713,8 @@ export async function createOfficeView(container, opts = {}) {
    */
   function typePose(f, w) {
     const T = f.typing, t = (Date.now() + clockOffset) / 1000 + f.typeShift;
-    const reading = t % 9 > 6.5;
+    const check = reducedMotion.matches ? 0 : f.routine?.read ?? 0;
+    const reading = f.routine ? check > 0.1 : !f.taskLine && !f.tourLine && !f.notice && t % 9 > 6.5;
     const tapL = reading ? 0 : Math.max(0, Math.sin(t * 17)) * 0.07;
     const tapR = reading ? 0 : Math.max(0, Math.sin(t * 17 + 2.1)) * 0.07;
     const mix = (from, to) => from + (to - from) * w;
@@ -563,6 +723,12 @@ export async function createOfficeView(container, opts = {}) {
     f.armL.rotation.z = mix(f.armL.rotation.z, T.bL);
     f.armR.rotation.z = mix(f.armR.rotation.z, T.bR);
     f.torso.rotation.x = w * (reading ? 0.09 : 0.04);
+    if (check) {
+      f.pelvis.rotation.y = -0.17 * check;
+      f.armR.rotation.x -= 0.14 * check;
+      f.armR.rotation.z -= 0.12 * check;
+      f.torso.rotation.x += 0.045 * check * (1 + Math.sin(t * 3));
+    }
   }
 
   /**
@@ -618,6 +784,7 @@ export async function createOfficeView(container, opts = {}) {
   function removePerson(id) {
     const f = figures.get(id);
     if (!f) return;
+    clearPrint(f);
     people.remove(f.root);
     f.laptop?.removeFromParent();   // 形と色は全員で共有しているので、捨てない
     f.label.element.remove();
@@ -644,7 +811,7 @@ export async function createOfficeView(container, opts = {}) {
     for (const id of [...figures.keys()]) {
       // 分身や服が変わった場合も、ほかの席はそのままで本人だけ作り直す
       const s = now.get(id), f = figures.get(id);
-      if (!s || f.mine !== (s.state === 'mine') || f.costume !== outfit(s) ||
+      if (!s || f.since !== (s.since ?? 0) || f.mine !== (s.state === 'mine') || f.costume !== outfit(s) ||
           f.character !== avatarOf(s.avatar)) removePerson(id);
     }
     let needsRen = false;
@@ -652,6 +819,8 @@ export async function createOfficeView(container, opts = {}) {
       if (!seats.has(id)) continue;
       if (!figures.has(id)) {
         const f = makeAvatar(s.state === 'mine', seats.get(id), outfit(s), avatarOf(s.avatar));
+        f.since = s.since ?? 0;
+        f.deskId = id;
         f.label.element.addEventListener('click', (e) => { e.stopPropagation(); openProfile(id); });
         f.label.element.addEventListener('pointerdown', (e) => e.stopPropagation());
         // 席が決まったら、その席の机にノートパソコンを置く（立って歩いている間も、机に置いたまま）
@@ -674,6 +843,7 @@ export async function createOfficeView(container, opts = {}) {
       }
     }
     if (needsRen) dressRen();
+    instagram.refreshRoster();
   }
 
   // ---- 大きさの追従と描画 ----
@@ -707,7 +877,7 @@ export async function createOfficeView(container, opts = {}) {
     renderer.setDrawingBufferSize(w, h, ratio);
     labels.setSize(w, h);
     placeHome();
-    if (priorView) jumpTo(battleView());
+    if (priorView) jumpTo(closeUp ? scattered.view(camera.aspect) : battleView());
     invalidate();
   }
   function placeHome() {
@@ -786,7 +956,18 @@ export async function createOfficeView(container, opts = {}) {
       collapse ??= createCollapse(officeModel, office.floor, k);
       if (!collapse.debris.parent) office.scene.add(collapse.debris);
       collapse.update(elapsed, reducedMotion.matches);
+      if (!scattered) {
+        scattered = createScatter(avatars, k, collapse.floorHeight);
+        collapse.debris.add(scattered.root);
+      }
+      if (scattered.at !== kaijuAt) {
+        scattered.start(kaijuAt, nav, seatedList, figures);
+        closeUp = false;
+      }
+      scattered.update(elapsed, reducedMotion.matches, seatedList);
     } else if (collapse?.debris.parent) {
+      scattered.clear();
+      closeUp = false;
       collapse.restore();
       invalidate();
     }
@@ -794,13 +975,24 @@ export async function createOfficeView(container, opts = {}) {
     const active = t != null && t >= 0 && t < KAIJU.RETURN_S;
     if (active && framedAt !== kaijuAt) {
       framedAt = kaijuAt;
-      const previous = { target: controls.target.clone(), position: camera.position.clone() };
+      closeUp = false;
+      const previous = beforeTask ?? { target: controls.target.clone(), position: camera.position.clone() };
+      beforeTask = null;
       if (!panelSeat) {
         if (reducedMotion.matches) jumpTo(battleView());
         else flyTo(battleView(), 1100);
         priorView = previous;
       }
       magic ??= createStarMagic(office.scene, seats.size, k);
+    }
+    // 着地後は少し寄って見せる。手動で視点を変えた人のカメラは動かさない。
+    if (active && wrecked && elapsed >= 2.2 && !closeUp && priorView && scattered.toys.size) {
+      closeUp = true;
+      const previous = priorView;
+      const view = scattered.view(camera.aspect);
+      if (reducedMotion.matches) jumpTo(view);
+      else flyTo(view, 1450);
+      priorView = previous;
     }
     // 窓際にいた場合は、窓のない瓦礫の中へ視点を戻さず、オフィスの復旧を待つ。
     if (!active && framedAt != null && !(wrecked && beforeWindow)) {
@@ -842,22 +1034,31 @@ export async function createOfficeView(container, opts = {}) {
     if (kaijuBtn.textContent !== label) kaijuBtn.textContent = label;
     kaijuBtn.classList.toggle('busy', busy);
     if (kaijuBtn.disabled !== busy) kaijuBtn.disabled = busy;
+    instagram.updateActivity(nowMs);
+    const team = routine.prepare(seatedList, nowMs, !result.hidden, instagram.canMeet() && !reducedMotion.matches);
+    const participants = discussion.participants(team, nowMs, !result.hidden);
     if (figures.size) {
-      const poses = nav.poses(nowMs, seatedList, kaijuAt);
+      const poses = nav.poses(nowMs, participants, kaijuAt);
+      discussion.apply(poses, nowMs);
+      routine.apply(poses, nowMs, !result.hidden);
+      const shotNow = performance.now();
       for (const [id, f] of figures) {
         const p = poses.get(id);
-        if (p) {
-          applyPose(f, p, dt);
-          f.sync?.();
-        }
+        if (p) applyPose(f, p, dt);
+        updateShot(f, shotNow);
         applySpeech(f, id, nowMs, p);
       }
     }
+    photographer.update(figures, dt, reducedMotion.matches);
+    for (const f of figures.values()) f.sync?.();
+    paperwork.update(figures, dt, reducedMotion.matches);
+    instagram.update(true, !result.hidden);
     return reducedMotion.matches ? 0 : shake;
   }
-  controls.addEventListener('start', () => { flight = priorView = null; });
+  controls.addEventListener('start', () => { flight = priorView = beforeTask = null; });
 
-  return { update, openProfile, closeProfile, switchRoom, seatCount: seats.size, nav };
+  return { update, openProfile, closeProfile, switchRoom, seatCount: seats.size, nav,
+    socialActivity: (event) => instagram.receive(event, Date.now() + clockOffset) };
 }
 
 // キャンバスと一緒に、名前・プロフィール・操作ボタンも全画面にする。

@@ -1,5 +1,6 @@
 package seatapp.controller;
 
+import jakarta.servlet.http.HttpSession;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -14,5 +15,5 @@ public class EventsController {
     public EventsController(EventBus events) { this.events = events; }
 
     @GetMapping(value = "/api/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    SseEmitter events() { return events.subscribe(); }
+    SseEmitter events(HttpSession session) { return events.subscribe(session); }
 }

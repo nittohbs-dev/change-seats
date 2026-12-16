@@ -4,7 +4,7 @@
 //  3. 別々に作った計算（別の端末を想定）で、同じ時刻なら同じ位置になるか
 import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
-import { OfficeNav, TURN_MS, KAIJU, teamWins, speechAt, SPEECH_SLOT_S, SPEECH_SHOW_S } from '../web/office-nav.js';
+import { OfficeNav, TURN_MS, KAIJU, teamWins, speechAt, SPEECH_SLOT_S, SPEECH_SHOW_S, TELECUBES, telecubePose } from '../web/office-nav.js';
 import { LINES } from '../web/office-lines.js';
 
 const read = (f) => JSON.parse(readFileSync(new URL('../web/' + f, import.meta.url), 'utf8'));
@@ -95,6 +95,7 @@ check(diff === 0, `別々に作った計算でも、同じ時刻は同じ位置�
   const id = ids[0], solo = [{ id, since: 0 }], visits = new Map();
   const [x0, y0, x1, y1] = layout.anchors.modju;
   const inRoom = ({ activity, x, y }) => {
+    if (activity === 'telecube') return TELECUBES.some(cube => x === cube.entry[0] && y === cube.entry[1]);
     if (activity === 'meeting') return x > 15 && x < 18 && y > 20 && y < 38;
     if (activity === 'outside') return x > 32 && y > 19 && y < 41;
     return x > x0 && x < x1 && y > y0 && y < y1;
@@ -115,7 +116,7 @@ check(diff === 0, `別々に作った計算でも、同じ時刻は同じ位置�
       break;
     }
   }
-  check(['nap', 'play', 'meeting', 'outside'].every((a) => visits.has(a)), '1人でも24ターンで昼寝・遊び・会議・外出がすべて起こる');
+  check(['nap', 'play', 'meeting', 'outside', 'telecube'].every((a) => visits.has(a)), '1人でも24ターンで昼寝・遊び・会議・外出・テレキューブの訪問がすべて起こる');
   for (const [activity, at] of visits) {
     const p = nav.poses(at, solo).get(id);
     const back = nav.poses(Math.ceil(at / TURN_MS) * TURN_MS - 1, solo).get(id);
@@ -129,6 +130,47 @@ check(diff === 0, `別々に作った計算でも、同じ時刻は同じ位置�
     check(member?.moving && Math.hypot(member.from[0] - p.x, member.from[1] - p.y) < 0.5 &&
       battle.state === 'battle' && !battle.hidden && nav.poses(alarm.end + 1, solo, at).get(id).state === 'sit',
       `${activity} の途中に怪獣が現れたら滞在先から集合し、決着後に席に戻る`);
+  }
+}
+
+// ---- 3b. 入口側のテレキューブ2室。通路上の経路に加え、扉から座面までの実際の描画位置も確認 ----
+{
+  const rooms = [
+    { door: [9.49, 14.91], tabletop: [9.86, 15.02] },
+    { door: [-3.45, 1.98], tabletop: [-3.07, 2.09] },
+  ];
+  const cubes = nav.visits.filter(r => r.activity === 'telecube');
+  check(cubes.length === 2, '東側の2室それぞれに通常の訪問ルートがある');
+  for (const [i, rt] of cubes.entries()) {
+    const { door, tabletop } = rooms[i];
+    // 通常の散歩・分析の打ち合わせ、どちらの姿勢でも同じ扉の内側を往復する。
+    const [x, y] = rt.points.at(-1);
+    const valid = [rt.seat, ...TELECUBES[i].seats].every(seat => {
+      const pose = { x, y, yaw: seat[1] > y ? 0 : Math.PI, seat, duration: 10 };
+      let crossings = 0, prev = telecubePose({ ...pose, t: 0 });
+      for (let frame = 1; frame <= 500; ++frame) {
+        const pt = telecubePose({ ...pose, t: frame / 50 });
+        if (Math.hypot(pt.x - prev.x, pt.y - prev.y) > 0.2) return false;
+        if (pt.x >= 27.21 && pt.x <= 27.6 && (pt.y <= door[0] || pt.y >= door[1])) return false;
+        if (pt.x >= 28.87 && pt.y >= tabletop[0] && pt.y <= tabletop[1]) return false;
+        if ((prev.x < 27.4) !== (pt.x < 27.4)) crossings++;
+        if (frame === 250 && (Math.abs(pt.x - seat[0]) > 0.01 || Math.abs(pt.y - seat[1]) > 0.01 ||
+            pt.sit !== 1 || pt.yaw !== pose.yaw || seat[2] !== 3.01)) return false;
+        prev = pt;
+      }
+      return crossings === 2 && prev.sit === 0 && prev.x === x && prev.y === y;
+    });
+    check(valid, rt.name + 'は扉を通り、机をよけてソファに座り、同じ扉から出る');
+    const turn = 2 * nav.visits.indexOf(rt);
+    const everyone = ids.every(id => {
+      const [plan] = nav.timeline(turn, [id]);
+      if (!plan || plan.routeId !== rt.id) return false;
+      const middle = plan.start + 1 + plan.path.dwellDist / nav.speed + plan.dwell / 2;
+      const p = nav.motion(plan, middle);
+      return p.state === 'visit' && p.activity === 'telecube' && telecubePose(p).sit === 1 &&
+        nav.motion(plan, TURN_MS / 1000 - 0.001).state === 'sit';
+    });
+    check(everyone, rt.name + 'へ全24席のどこからでも入室し、ターン内に自席へ戻る');
   }
 }
 
@@ -257,6 +299,21 @@ check(sdiff === 0, '同じ時刻なら、同じ人が同じセリフを話す（
   }), '1～24人の全員に家具や人と重ならない集合場所があり、9人までは横一列に並ぶ');
   const plan = nav.kaijuPlan(at, full);
   check(plan.items.length === 24, `怪獣が出た時、24人全員に集合予定がある（${plan.items.length}人）`);
+  const losses = times.filter((t) => !teamWins(t)).slice(0, 8);
+  const loss = losses[0], five = full.slice(0, 5);
+  const scattered = (start, people) => nav.kaijuPlan(start, people).scatteredSeatIds;
+  check(!scattered(times.find(teamWins), full).length && !scattered(loss, []).length &&
+    [1, 1, 1, 2, 2].every((count, i) => scattered(loss, five.slice(0, i + 1)).length === count),
+    'パーツが外れるのは敗北時だけで、無人なら0人、1～3人なら1人、4～5人なら2人');
+  const selected = scattered(loss, five);
+  const withLate = [...five, { id: ids[5], since: loss + 1 }];
+  check(isDeepStrictEqual(selected, nav2.kaijuPlan(loss, withLate.reverse()).scatteredSeatIds) &&
+    !scattered(loss, selected.map((id) => ({ id, since: loss + 1 }))).length,
+    '端末や席順が違っても同じ人が同じ順で選ばれ、途中参加者は対象外になる');
+  const draws = losses.map((t) => scattered(t, full));
+  check(draws.every((draw) => [3, 4].includes(draw.length) && new Set(draw).size === draw.length &&
+    draw.every((id) => ids.includes(id))) && new Set(draws.flat()).size > 4,
+    '満席時は参戦者から重複なく3～4人が選ばれ、対戦ごとに顔ぶれが変わる');
   for (const won of [true, false]) {
     const start = times.find((t) => teamWins(t) === won);
     const phase = (sec, people = full) => nav.poses(start + sec * 1000, people, start);
@@ -279,7 +336,7 @@ check(sdiff === 0, '同じ時刻なら、同じ人が同じセリフを話す（
       const hidden = (poses) => poses.size === full.length &&
         [...poses.values()].every((p) => p.hidden && p.kaiju && p.state === 'sit');
       check([launched, KAIJU.HIDE_S, KAIJU.RETURN_S, KAIJU.END_S, end - 0.001].every((sec) => hidden(phase(sec))),
-        '敗北後、吹き飛びが終わった瞬間から復旧の1ミリ秒前まで全員が画面外にいる');
+        '敗北後、吹き飛びが終わった瞬間から復旧の1ミリ秒前まで全員の通常モデルが非表示になる');
       const rejoined = [...late, { id: ids[0], since: start + 40000 }];
       check(hidden(phase(45, rejoined)) && hidden(nav2.poses(start + 45000, rejoined, start)) && !phase(45, []).size &&
         isDeepStrictEqual(phase(end, rejoined), nav.sitting(rejoined)), '復旧待ちに再入室・再読み込み・全員退席しても表示が崩れない');

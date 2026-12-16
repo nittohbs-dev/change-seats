@@ -1,5 +1,6 @@
 // 別室でのしぐさ。歩行と同じく、滞在の開始からの秒数だけで途中の姿勢も再現する。
 import * as THREE from 'three';
+import { telecubePose } from './office-nav.js';
 
 const smooth = (x) => {
   const t = Math.max(0, Math.min(1, x));
@@ -12,6 +13,7 @@ export function visitLine(p) {
   const t = p.t, left = p.duration - t;
   if (p.activity === 'nap' && t > 2 && left > 2) return 'すやすや…';
   if (p.activity === 'play' && t > 1 && t < 3) return 'よっと！';
+  if (p.activity === 'telecube' && t > 3 && t < 5 && p.seat?.[0] > 33) return '聞こえますか？';
   if (p.activity === 'meeting' && t > 2 && t < 5) return p.seat ? 'なるほど…' : 'ここがポイントです！';
   return '';
 }
@@ -20,6 +22,7 @@ export function visitLine(p) {
 export function visitPose(f, p, k) {
   const edge = Math.min(p.t, p.duration - p.t);
   if (p.activity === 'play') return tossBall(f, p, k, edge);
+  if (p.activity === 'telecube') return telecubeVisit(f, p, k, edge);
 
   const sit = p.seat ? smooth((edge - 0.25) / 0.85) : 0;
   if (p.seat) {
@@ -62,6 +65,24 @@ export function visitPose(f, p, k) {
       f.torso.rotation.x = 0.06 * Math.sin(p.t * 2) * gesture;
     }
   }
+}
+
+function telecubeVisit(f, p, k, edge) {
+  const { x, y, yaw, floor, step, sit } = telecubePose(p);
+  f.root.position.x = x;
+  f.root.position.z = -y;
+  f.root.rotation.y = f.yaw = yaw;
+  const hip = f.pelvis.position.y + floor + 0.03 * k * Math.abs(step);
+  f.pelvis.position.y = hip + (p.seat[2] + 0.07 * k - hip) * sit;
+  f.L.thigh.rotation.x = -Math.PI / 2 * sit - 0.36 * step;
+  f.R.thigh.rotation.x = -Math.PI / 2 * sit + 0.36 * step;
+  f.L.knee.rotation.x = Math.PI / 2 * sit + 0.45 * Math.max(0, step);
+  f.R.knee.rotation.x = Math.PI / 2 * sit + 0.45 * Math.max(0, -step);
+  // テーブルに手を添えてうなずき、片手で軽く合図する。
+  const talking = smooth((edge - 2.5) / 0.5);
+  f.armL.rotation.x = -1.25 * sit + 0.27 * step;
+  f.armR.rotation.x = -1.25 * sit - 0.27 * step - 0.6 * talking * Math.max(0, Math.sin(p.t * 1.8));
+  f.torso.rotation.x = talking * (0.07 + 0.06 * Math.sin(p.t * 3.4));
 }
 
 function makeBall(k) {

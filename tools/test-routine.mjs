@@ -1,0 +1,230 @@
+// node --test tools/test-routine.mjs ｜ 実際のレイアウト・当番・移動・会議・書類の計算を時刻指定で検証する。
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { after, test } from 'node:test';
+import { OfficeNav, TURN_MS } from '../web/office-nav.js';
+import { createRoutine } from '../web/office-routine.js';
+import { createDiscussion } from '../web/office-discussion.js';
+import { createPaperwork } from '../web/office-paperwork.js';
+
+const read = name => JSON.parse(readFileSync(new URL('../web/' + name, import.meta.url), 'utf8'));
+const seats = read('office-seats.json'), chair = seats.seats[0];
+const k = (chair.z - chair.floor) / 0.45;
+const nav = new OfficeNav(read('office-layout.json'), seats, { unitsPerMeter: k });
+const start = 1_800_000_000_000; // 4分周期の先頭
+const minute = n => start + n * TURN_MS;
+
+// 描画とテクスチャの作成だけ代役を使い、積んだ紙と付箋の描画数を確認する。
+const original = globalThis.document;
+const noop = () => {};
+const ctx = { fillRect: noop, fillText: noop, beginPath: noop, stroke: noop, arc: noop };
+globalThis.document = { createElement: () => ({ getContext: () => ctx }) };
+after(() => { if (original) globalThis.document = original; else delete globalThis.document; });
+class Model {
+  position = { set: () => ({ multiplyScalar: noop }) };
+  scale = this.position;
+  rotation = { set: noop };
+  matrix = { premultiply: noop };
+  attributes = { uv: { count: 0 } };
+  instanceMatrix = { setUsage: noop };
+  instanceColor = {};
+  setColorAt() {}
+  setMatrixAt() {}
+  updateMatrix() {}
+  add() {}
+}
+const THREE = Object.fromEntries(['Group', 'Mesh', 'Object3D', 'BoxGeometry', 'InstancedMesh',
+  'MeshStandardMaterial', 'Color', 'CanvasTexture'].map(key => [key, Model]));
+
+function office(ids) {
+  const figures = new Map(), meetings = [];
+  let list = [];
+  function join(id, since = minute(-1)) {
+    figures.set(id, { root: { visible: true }, laptop: { visible: true, updateMatrix: noop } });
+    list = [...list, { id, since }];
+  }
+  function leave(id) {
+    figures.delete(id);
+    list = list.filter(m => m.id !== id);
+  }
+  ids.forEach(id => join(id));
+  const discussion = createDiscussion({ THREE, k, scene: new Model(), figures, nav,
+    posesAt: now => nav.poses(now, list), camera: () => assert.fail('通常の相談でカメラが移動した') });
+  const startMeeting = discussion.startRoutine;
+  discussion.startRoutine = (members, room, time) => {
+    const accepted = startMeeting(members, room, time);
+    if (accepted) meetings.push({ members, room, time });
+    return accepted;
+  };
+  const routine = createRoutine(figures, discussion);
+  function frame(now, { battle = false, canMeet = true } = {}) {
+    const team = routine.prepare(list, now, battle, canMeet);
+    if (battle) assert.equal(team, list);
+    const people = discussion.participants(team, now, battle);
+    const poses = nav.poses(now, people, battle ? now - 3000 : null);
+    discussion.apply(poses, now);
+    routine.apply(poses, now, battle);
+    return poses;
+  }
+  const workers = () => [...figures.keys()].filter(id => figures.get(id).routine).sort((a, b) => a - b);
+  return { figures, discussion, meetings, frame, workers, join, leave };
+}
+
+test('無人なら休止。途中出勤・退勤に対応し、時間がたつと担当が入れ替わる', () => {
+  const o = office([]);
+  o.frame(start);
+  assert.deepEqual(o.workers(), []);
+  o.join(1, start + 2000);
+  o.frame(start + 2010);
+  assert.deepEqual(o.workers(), [1]);
+  o.join(4, start + 5000);
+  o.frame(start + 5010);
+  assert.equal(o.workers().length, 1);
+  const people = new Set();
+  for (let n = 1; n <= 12; n++) {
+    o.frame(minute(n), { canMeet: false });
+    assert.equal(o.workers().length, 1);
+    people.add(o.workers()[0]);
+  }
+  assert.deepEqual(people, new Set([1, 4]));
+  const [leaving] = o.workers();
+  o.leave(leaving);
+  o.frame(minute(12) + 200);
+  assert.deepEqual(o.workers(), [leaving === 1 ? 4 : 1]);
+  o.leave(o.workers()[0]);
+  assert.equal(o.frame(minute(16)).size, 0);
+  assert.deepEqual(o.meetings, []);
+});
+
+test('人数に応じて当番は最大3人。机でのセリフは時間をずらし、ほかの人も歩き続ける', () => {
+  for (const [size, expected] of [[5, 1], [6, 2], [11, 3], [24, 3]]) {
+    const o = office(seats.seats.slice(0, size).map(s => s.id));
+    let walked = false;
+    for (let ms = 0; ms < TURN_MS; ms += 1000) {
+      const poses = o.frame(minute(1) + ms);
+      if ([...poses.values()].some(p => p.state === 'walk')) walked = true;
+      const workers = o.workers();
+      if (ms === 0) assert.equal(workers.length, expected);
+      assert.ok(workers.length > 0 && workers.length <= expected);
+      assert.ok(workers.filter(id => o.figures.get(id).routine.line).length <= 1);
+      for (const id of workers) assert.equal(poses.get(id).state, 'sit');
+    }
+    assert.ok(walked);
+  }
+});
+
+test('短いセリフを4回。間に資料を読み、積み上がった紙と付箋を片付けて退勤する', () => {
+  const o = office([1]), batches = [];
+  const paper = createPaperwork(THREE, k, nav.seats, { add: m => batches.push(m) });
+  const lines = new Set(), counts = [];
+  for (let ms = 0; ms < TURN_MS; ms += 500) {
+    o.frame(start + ms);
+    const work = o.figures.get(1).routine;
+    const offset = ms % 15000;
+    if (offset === 0) {
+      assert.ok(work.line);
+      assert.doesNotMatch(work.line, /投稿しました|投稿中|フォロワー|いいね|計測済み|件増/);
+      lines.add(work.line);
+    }
+    if (offset >= 4000) assert.equal(work.line, '');
+    if (offset === 10000) assert.equal(work.read, 1);
+    if (offset < 8000 || offset >= 13500) assert.equal(work.read, 0);
+    paper.update(o.figures, 0.5, true);
+    assert.equal(batches[0].count, batches[1].count);
+    counts.push(batches[0].count);
+  }
+  assert.equal(lines.size, 4);
+  assert.ok(counts[0] > 0 && counts[0] < counts[40] && counts[40] < counts[85]);
+  assert.ok(counts[85] > counts[105] && counts[105] > counts.at(-1));
+  o.leave(1);
+  paper.update(o.figures, 0.5, true);
+  assert.ok(batches.every(m => !m.visible && !m.count));
+});
+
+test('4分ごとに2名が1回だけ相談し、会議室とテレキューブ2室を順番に使う', () => {
+  const o = office([1, 4, 5]);
+  for (let i = 0; i < 13; i++) {
+    const t = minute(i);
+    o.frame(t + 150);
+    o.frame(t + 750);
+    const poses = o.frame(t + 14000);
+    assert.equal(o.discussion.routine(), i % 4 === 0);
+    if (o.discussion.routine()) {
+      const { members, room, time } = o.meetings.at(-1);
+      assert.equal(time, t);
+      assert.equal(new Set(members).size, 2);
+      assert.equal(o.workers().length, 1);
+      for (const id of members) {
+        assert.ok(!o.workers().includes(id));
+        assert.equal(poses.get(id).activity, room ? 'telecube' : 'meeting');
+      }
+    }
+    o.frame(t + 39000);
+    assert.ok(!o.discussion.active());
+  }
+  assert.deepEqual(o.meetings.map(m => m.room), [0, 1, 2, 0]);
+});
+
+test('実業務、手動デモ、撮影中の人を優先し、開始機会を逃しても途中で相談を始めない', () => {
+  for (const job of [{ taskLine: '撮影中' }, { tourLine: '見本' }, { print: {} }, { shotTime: 0 },
+      { notice: { kind: 'WRITING' } }, { consulting: true }, { paperLevel: 0 }, { battling: true }]) {
+    const o = office([1, 4]);
+    Object.assign(o.figures.get(1), job);
+    o.frame(start);
+    assert.deepEqual(o.workers(), [4]);
+    assert.equal(o.meetings.length, 0);
+  }
+  const o = office([1, 4]);
+  o.frame(start, { canMeet: false });
+  o.frame(start + 800);
+  o.frame(minute(4) + 3000);
+  assert.equal(o.meetings.length, 0);
+});
+
+test('怪獣戦は机の当番と相談に優先し、戦闘参加の名簿は変えない', () => {
+  const o = office([1, 4, 5]);
+  o.frame(start);
+  assert.ok(o.discussion.routine() && o.workers().length);
+  const battle = o.frame(start + 14000, { battle: true });
+  assert.equal(battle.size, 3);
+  assert.ok(!o.discussion.active());
+  assert.deepEqual(o.workers(), []);
+  o.frame(minute(4), { battle: true });
+  assert.equal(o.meetings.length, 1);
+  o.frame(minute(5));
+  assert.ok(o.workers().length);
+});
+
+test('同じサーバー時刻・座席なら受信順と描画頻度に関係なく当番・紙・セリフ・相談が一致する', () => {
+  const ids = [1, 4, 5, 9, 12, 14, 18, 20, 23];
+  const a = office(ids), b = office([...ids].reverse());
+  for (const turn of [0, 1, 4, 8]) {
+    for (const ms of [1200, 6400, 14600, 31100, 54400]) {
+      const t = minute(turn) + ms;
+      a.frame(t - 1100);
+      const posesA = a.frame(t), posesB = b.frame(t);
+      assert.deepEqual(a.meetings, b.meetings);
+      assert.deepEqual(a.workers(), b.workers());
+      for (const id of ids) {
+        assert.deepEqual(posesA.get(id), posesB.get(id));
+        assert.deepEqual(a.figures.get(id).routine, b.figures.get(id).routine);
+        assert.equal(a.figures.get(id).meetingLine, b.figures.get(id).meetingLine);
+      }
+    }
+  }
+});
+
+test('1人だけの出勤でも散歩と外出があり、離席中は机の仕事を続けない', () => {
+  const o = office([1]), activity = new Set();
+  for (let i = 0; i < 48; i++) {
+    for (let ms = 0; ms < TURN_MS; ms += 2000) {
+      const p = o.frame(minute(i) + ms).get(1);
+      if (p.state === 'walk' || p.hidden || p.state === 'visit') {
+        assert.deepEqual(o.workers(), []);
+        activity.add(p.hidden ? 'outside' : p.activity ?? p.state);
+      }
+    }
+  }
+  for (const act of ['walk', 'outside', 'meeting', 'telecube', 'nap', 'play']) assert.ok(activity.has(act), act);
+  assert.equal(o.meetings.length, 0);
+});

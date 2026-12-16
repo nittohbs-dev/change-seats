@@ -41,16 +41,12 @@ function launch(f, pose, k, camera, after, seed) {
   f.R.knee.rotation.x += spread * 0.34;
 }
 
-/** 立ち姿を基準に、杖を構える → 魔法を合わせる → 勝てば万歳、負ければ画面外へ。 */
-export function battlePose(f, pose, k, camera, reducedMotion) {
-  const { t, seatId, won } = pose;
+/** 決着の瞬間に外れるパーツも、この構えから飛び出す。 */
+export function castPose(f, t, seatId, k) {
   const seed = hash32(seatId, 45) / 4294967296;
   const rhythm = t * 5 + seed * 12;
   const charge = smooth((t - K.CHARGE_S) / (K.CLASH_S - K.CHARGE_S));
   const brace = charge * (0.8 + 0.2 * Math.sin(rhythm));
-  const after = t - K.IMPACT_S;
-  const recover = smooth(t - (K.RETURN_S - 1.25));
-  const lift = smooth(after / 0.4);
   f.pelvis.rotation.x = 0.16 * brace;
   f.pelvis.position.y -= 0.05 * k * brace;
   f.L.thigh.rotation.x = -0.36 * brace;
@@ -59,7 +55,18 @@ export function battlePose(f, pose, k, camera, reducedMotion) {
   f.R.knee.rotation.x = 0.26 * brace;
   f.armR.rotation.set(-1.2 - 0.9 * Math.sin(charge * Math.PI) - 0.5 * brace, 0, 0.43);
   f.armL.rotation.set(-0.4 - 1.1 * brace, 0, -0.38);
+  return seed;
+}
+
+/** 立ち姿を基準に、杖を構える → 魔法を合わせる → 勝てば万歳、負ければ画面外へ。 */
+export function battlePose(f, pose, k, camera, reducedMotion) {
+  const { t, seatId, won } = pose;
+  const seed = castPose(f, t, seatId, k);
+  const after = t - K.IMPACT_S;
+  const recover = smooth(t - (K.RETURN_S - 1.25));
   if (after >= 0 && won) {
+    const rhythm = t * 5 + seed * 12;
+    const lift = smooth(after / 0.4);
     const cheer = lift * (1 - recover);
     const jump = Math.max(0, Math.sin(rhythm * 1.52));
     f.pelvis.position.y += k * cheer * (0.08 + 0.35 * jump);
@@ -83,7 +90,7 @@ export function battlePose(f, pose, k, camera, reducedMotion) {
   f.label.visible = true;
 }
 
-function starShape() {
+export function starShape() {
   const shape = new THREE.Shape();
   for (let i = 0; i < 10; i++) {
     const a = Math.PI / 2 + i * Math.PI / 5, r = i % 2 ? 0.48 : 1;

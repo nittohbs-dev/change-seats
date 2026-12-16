@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>管理用画面</title>
   <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/office-social.css">
   <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
 </head>
 <body>
@@ -77,8 +78,8 @@
       if (!tables.hidden) {
         // 座席配置図を初めて開いた時だけ3Dモデルを読み込み、席の通知を受け始める。
         if (!tableViewReady) {
-          tableViewReady = createSeatMap(document.getElementById('table-list'));
-          watchSeatMap(() => refreshTables());
+          tableViewReady = createSeatMap(document.getElementById('table-list'), { admin: true });
+          watchSeatMap(() => refreshTables(), tableViewReady);
         }
         refreshTables();
       }

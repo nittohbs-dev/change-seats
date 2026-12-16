@@ -62,6 +62,22 @@ export function createCollapse(model, floor, k) {
     fragment(0, color, x, -0.4, z, w * 0.97, 0.8, d * 0.97, dist / 142, true);
   }
 
+  // パーツの着地点に一番近い床板の上面。板が着地した後の傾きと段差を使う。
+  const slabs = parts.slice();
+  const normal = new THREE.Vector3();
+  function floorHeight(x, z) {
+    let nearest = Infinity, top = 0;
+    for (const p of slabs) {
+      const dx = x - p.x - p.dx, dz = z - p.z - p.dz;
+      const distance = dx * dx + dz * dz;
+      if (distance >= nearest) continue;
+      nearest = distance;
+      normal.set(0, 1, 0).applyEuler(matrix.rotation.set(p.rx, p.ry, p.rz));
+      top = p.land + (p.height / 2 - normal.x * dx - normal.z * dz) / normal.y;
+    }
+    return top;
+  }
+
   for (const object of model.children) {
     if (object === floor || !object.visible) continue;
     const bounds = new THREE.Box3().setFromObject(object);
@@ -165,5 +181,5 @@ export function createCollapse(model, floor, k) {
     model.visible = floor.visible = true;
     for (const p of props) p.object.visible = true;
   }
-  return { debris, update, restore };
+  return { debris, update, restore, floorHeight };
 }

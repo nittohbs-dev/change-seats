@@ -11,6 +11,22 @@ services:
       DB_PASSWORD: ${DB_PASSWORD:?Existing host .env is required}
       SEAT_ADMIN_PASSWORD: ${SEAT_ADMIN_PASSWORD:-}
       SEAT_KAIJU_IDS: ${SEAT_KAIJU_IDS:-xxxxx}
+      SEAT_IG_TEST_ENABLED: ${SEAT_IG_TEST_ENABLED:-false}
+      SEAT_IG_TEST_LOGIN: ${SEAT_IG_TEST_LOGIN:-instagram}
+      SEAT_IG_TEST_USER_ID: ${SEAT_IG_TEST_USER_ID:-}
+      SEAT_IG_TEST_USERNAME: ${SEAT_IG_TEST_USERNAME:-}
+      SEAT_IG_TEST_IMAGE_URL: ${SEAT_IG_TEST_IMAGE_URL:-}
+      SEAT_IG_TEST_TOKEN: ${SEAT_IG_TEST_TOKEN:-}
+      SEAT_IG_AUTO_START: ${SEAT_IG_AUTO_START:-}
+      SEAT_IG_AUTO_LIMIT: ${SEAT_IG_AUTO_LIMIT:-0}
+      SEAT_IG_FIRST_DAY_HOURS: ${SEAT_IG_FIRST_DAY_HOURS:-}
+      SEAT_IG_AI_KEY: ${SEAT_IG_AI_KEY:-}
+      SEAT_IG_AI_MODEL: ${SEAT_IG_AI_MODEL:-}
+      SEAT_IG_CODEX_CLI: ${SEAT_IG_CODEX_CLI:-false}
+      SEAT_IG_CODEX_PHOTO: ${SEAT_IG_CODEX_PHOTO:-}
+      # Ed25519 public key for short-lived photo uploads from the office PC only.
+      # Set the host value to empty to disable uploads, or replace it to rotate the key.
+      SEAT_IG_RELAY_PUBLIC_KEY: ${SEAT_IG_RELAY_PUBLIC_KEY-MCowBQYDK2VwAyEATyywjjy3ylqWP40eisP/d9f3xK9ldmhvQ3J1BefNhkk=}
     networks:
       default:
       public_proxy:

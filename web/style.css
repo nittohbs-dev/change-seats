@@ -220,7 +220,9 @@ html:has(.office-view.is-fullscreen) { overflow: hidden; }
 .office-room-btn:disabled, .office-window-btn:disabled { color: #fff; background: var(--muted); border-color: var(--muted); }
 .office-view:has(.office-battle:not([hidden])) .office-window-btn { display: none; }
 .office-view.at-window:has(.office-battle:not([hidden])) .office-room-name { display: none; }
-.office-view.at-window .office-kaiju-btn { display: none; }
+/* 窓際では眺めの手前に操作ボタンを重ねない。進行中の仕事の報告は引き続き表示する。 */
+.office-view.at-window .office-kaiju-btn,
+.office-view.at-window .ig-job:has(.ig-start:not([hidden])) { display: none; }
 @media (max-width: 380px) {
   .office-view.at-window .office-room-name { font-size: 11px; padding-inline: 6px; }
 }
@@ -438,6 +440,7 @@ body.login .card {
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
 }
 .office-kaiju-btn.busy, .office-kaiju-btn:disabled { color: #fff; background: var(--muted); border-color: var(--muted); }
+
 
 /* 対戦中の案内。カメラ操作や名前のクリックを遮らない。 */
 .office-battle {

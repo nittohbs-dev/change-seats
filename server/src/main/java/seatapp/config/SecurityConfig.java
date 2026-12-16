@@ -9,9 +9,11 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.annotation.Order;
 import org.springframework.http.MediaType;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
@@ -24,6 +26,7 @@ import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.csrf.CsrfException;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
+import org.springframework.security.web.util.matcher.RegexRequestMatcher;
 import org.springframework.web.filter.OncePerRequestFilter;
 import seatapp.service.Messages;
 
@@ -31,7 +34,7 @@ import seatapp.service.Messages;
  * ログインと権限・CSRF 対策。
  * - ログインは自前の API（/api/login）。ログイン状態はセッションに入れる（AuthApiController が SecurityContextRepository で保存）。
  * - 画面（HTML）は誰でも取りに来られる。出し分けは PageController が行う。
- * - API は、登録・ログイン・ping 以外はログインが必要。/api/admin/** は管理者だけ。
+ * - API は、登録・ログイン・ping と有効期限付きの投稿写真以外はログインが必要。/api/admin/** は管理者だけ。
  * - CSRF：サーバーが Cookie（XSRF-TOKEN、JS から読める）に入れたトークンを、画面が書き込みのたびに X-XSRF-TOKEN ヘッダーで返す。
  * - エラーは他の API と同じ {error, message} の JSON（未ログイン 401 AUTH、CSRF 403 CSRF、権限なし 403 FORBIDDEN）。
  */
@@ -47,9 +50,22 @@ public class SecurityConfig {
                 new RequestAttributeSecurityContextRepository(), new HttpSessionSecurityContextRepository());
     }
 
+    // このPOSTだけはセッションを使わず、InstagramRelayで受信した本体の署名と時刻・nonceを照合する。
+    @Bean
+    @Order(1)
+    SecurityFilterChain relayUpload(HttpSecurity http) throws Exception {
+        return http.securityMatcher(new RegexRequestMatcher("/api/instagram/relay", "POST"))
+                .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .csrf(AbstractHttpConfigurer::disable)
+                .requestCache(AbstractHttpConfigurer::disable)
+                .authorizeHttpRequests(a -> a.anyRequest().permitAll())
+                .build();
+    }
+
     @Bean
     SecurityFilterChain filterChain(HttpSecurity http, SecurityContextRepository contextRepository) throws Exception {
         CsrfTokenRequestAttributeHandler csrfHandler = new CsrfTokenRequestAttributeHandler();
+        String relayPhoto = "/api/instagram/relay/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\\.jpg";
         csrfHandler.setCsrfRequestAttributeName(null);   // トークンを毎回読み込む（Cookie を必ず出す）
         http
             .securityContext((c) -> c.securityContextRepository(contextRepository))
@@ -58,7 +74,12 @@ public class SecurityConfig {
             .authorizeHttpRequests((a) -> a
                 .dispatcherTypeMatchers(DispatcherType.ASYNC, DispatcherType.ERROR).permitAll()   // SSE の続き・エラー画面
                 .requestMatchers("/api/ping", "/api/register", "/api/login", "/api/logout").permitAll()
+                .requestMatchers(new RegexRequestMatcher("/api/instagram/photo/[0-9a-f-]{36}\\.jpg", "GET"),
+                        new RegexRequestMatcher("/api/instagram/photo/[0-9a-f-]{36}\\.jpg", "HEAD")).permitAll()
+                .requestMatchers(new RegexRequestMatcher(relayPhoto, "GET"),
+                        new RegexRequestMatcher(relayPhoto, "HEAD")).permitAll()
                 .requestMatchers("/api/admin/**").hasRole("ADMIN")
+                .requestMatchers("/api/events").hasAnyRole("USER", "ADMIN")
                 .requestMatchers("/api/**").authenticated()
                 .anyRequest().permitAll())                                                         // 画面と /static/**
             .exceptionHandling((e) -> e

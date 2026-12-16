@@ -53,16 +53,18 @@ function panorama(path, side, k, invalidate) {
         #include <colorspace_fragment>
       }`,
   });
-  let state = 'idle';
+  let state = 'idle', pending;
   function load() {
-    if (state === 'loading' || state === 'ready') return;
+    if (state === 'ready') return;
+    if (state === 'loading') return pending;
     state = 'loading';
-    new THREE.TextureLoader().load(path, (texture) => {
+    pending = new THREE.TextureLoader().loadAsync(path).then((texture) => {
       texture.colorSpace = THREE.SRGBColorSpace;
       material.uniforms.city.value = texture;
       state = 'ready';
       invalidate();
-    }, undefined, () => { state = 'failed'; invalidate(); });
+    }, () => { state = 'failed'; invalidate(); });
+    return pending;
   }
   return { material, load, get state() { return state; } };
 }
@@ -92,16 +94,20 @@ export function createWindowView(scene, model, k, invalidate) {
 
   // 俯瞰だけなら画像の転送もテクスチャの確保も不要。初めて視野に入る方向だけ読み込む。
   const frustum = new THREE.Frustum(), matrix = new THREE.Matrix4();
-  function update(camera) {
+  function update(camera, loading = null) {
     const inside = model.visible && camera.position.y < 3 * k;
-    if (inside && (north.state === 'idle' || east.state === 'idle')) {
+    if (inside && (loading || north.state === 'idle' || east.state === 'idle')) {
       camera.updateMatrixWorld();
       frustum.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     }
     for (const { glass, view, city, bounds, opacity } of panes) {
       const facing = city === north ? camera.position.z < bounds.min.z : camera.position.x > bounds.max.x;
       const visible = inside && facing && glass.visible;
-      if (visible && city.state === 'idle' && frustum.intersectsBox(bounds)) city.load();
+      if (visible && (loading || city.state === 'idle') && frustum.intersectsBox(bounds)) {
+        const task = city.load();
+        if (task) loading?.add(task);
+      }
+      if (loading) continue; // 撮影準備中は表示中の窓を変えない。
       view.visible = visible && city.state === 'ready';
       glass.material.opacity = inside ? 0.035 : opacity;
     }
@@ -110,6 +116,17 @@ export function createWindowView(scene, model, k, invalidate) {
     load() {
       north.load();
       if (east.state === 'failed') east.load();
+    },
+    async prepare(camera) {
+      const loading = new Set();
+      update(camera, loading);
+      if (!loading.size) return;
+      let timer;
+      try {
+        await Promise.race([Promise.all(loading), new Promise((resolve) => { timer = setTimeout(resolve, 1200); })]);
+      } finally {
+        clearTimeout(timer);
+      }
     },
     update,
     get failed() { return north.state === 'failed'; },

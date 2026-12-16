@@ -1,0 +1,305 @@
+package seatapp.service;
+
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+import seatapp.entity.InstagramPhoto;
+import seatapp.entity.InstagramPost;
+import seatapp.entity.InstagramPost.Stage;
+import seatapp.repository.InstagramPhotoRepository;
+import seatapp.repository.InstagramPostRepository;
+
+/** 東京の正午に1日1枠。明示した場合だけ開始日の9時〜17時に各1枠。再起動しても初日は変えない。 */
+@Service
+public class InstagramAutomation {
+    public record Status(boolean enabled, String status, Long nextAt, int limit, int count, String avatar, Long seatId,
+                         boolean running, boolean awaitingPhoto, String firstDayHours, int plannedCount,
+                         Long photoOpenAt, Long photoCloseAt) {}
+
+    private static final ZoneId TOKYO = ZoneId.of("Asia/Tokyo");
+    private static final List<String> ACTORS = AccountService.AVATARS.stream().sorted().toList();
+    private static final long WINDOW = Duration.ofMinutes(15).toMillis();
+    private static final long PHOTO_START = -Duration.ofMinutes(5).toMillis();
+    private static final long PHOTO_END = Duration.ofMinutes(14).toMillis();
+    private static final String HOURLY = "9-17";
+
+    private record Slot(UUID id, int day, long at) {
+        long openAt() { return at + PHOTO_START; }
+        long closeAt() { return at + PHOTO_END; }
+        boolean due(long now) { return at <= now && now < at + WINDOW; }
+    }
+
+    private final InstagramService instagram;
+    private final InstagramPostRepository history;
+    private final InstagramPhotoRepository photos;
+    private final InstagramWriter writer;
+    private final Clock clock;
+    private final int limit;
+    private final String firstDayHours;
+    private final String photoTarget;
+    private final List<Slot> slots;
+
+    @Autowired
+    public InstagramAutomation(InstagramService instagram, InstagramPostRepository history, InstagramPhotoRepository photos,
+                               InstagramWriter writer,
+                               @Value("${SEAT_IG_AUTO_START:}") String start, @Value("${SEAT_IG_AUTO_LIMIT:0}") String limit,
+                               @Value("${SEAT_IG_FIRST_DAY_HOURS:}") String firstDayHours,
+                               @Value("${SEAT_IG_CODEX_PHOTO:}") String photoTarget) {
+        this(instagram, history, photos, writer, start, limit, firstDayHours, photoTarget, Clock.system(TOKYO));
+    }
+
+    public InstagramAutomation(InstagramService instagram, InstagramPostRepository history, InstagramPhotoRepository photos,
+                               InstagramWriter writer, String start, String limit, String firstDayHours) {
+        this(instagram, history, photos, writer, start, limit, firstDayHours, "");
+    }
+
+    InstagramAutomation(InstagramService instagram, InstagramPostRepository history, InstagramPhotoRepository photos,
+                        InstagramWriter writer, String start, String limit, String firstDayHours, Clock clock) {
+        this(instagram, history, photos, writer, start, limit, firstDayHours, "", clock);
+    }
+
+    InstagramAutomation(InstagramService instagram, InstagramPostRepository history, InstagramPhotoRepository photos,
+                        InstagramWriter writer, String start, String limit, String firstDayHours, String photoTarget,
+                        Clock clock) {
+        this.instagram = instagram;
+        this.history = history;
+        this.photos = photos;
+        this.writer = writer;
+        this.clock = clock.withZone(TOKYO);
+        this.limit = "1".equals(limit) ? 1 : "7".equals(limit) ? 7 : 0;
+        this.firstDayHours = firstDayHours.trim();
+        this.photoTarget = photoTarget;
+        this.slots = schedule(parseDate(start));
+    }
+
+    private boolean writesFromPhoto() {
+        return !photoTarget.isBlank();
+    }
+
+    // 設定ミスで別の生成方式や別のアカウントに切り替えない。受付と定期実行で同じ条件を使う。
+    private boolean photoConfigValid() {
+        return !writesFromPhoto() ? !instagram.usesRelay() : (writer.usesCodex() && instagram.dynamicPhoto()
+                && photoTarget.equals(instagram.preview().username()));
+    }
+
+    private static LocalDate parseDate(String date) {
+        try {
+            return date.length() == 10 ? LocalDate.parse(date) : null;
+        } catch (DateTimeParseException invalid) {
+            return null;
+        }
+    }
+
+    private List<Slot> schedule(LocalDate start) {
+        if (start == null || (!firstDayHours.isEmpty() && !HOURLY.equals(firstDayHours))) return List.of();
+        var result = new ArrayList<Slot>();
+        for (int day = 1; day <= limit; day++) {
+            LocalDate date = start.plusDays(day - 1);
+            boolean hourly = day == 1 && HOURLY.equals(firstDayHours);
+            for (int hour = hourly ? 9 : 12; hour <= (hourly ? 17 : 12); hour++) {
+                // 正午のIDは旧バージョンと共通。途中で設定を切り替えても二重に投稿しない。
+                String key = "instagram:" + instagram.userId() + ":" + date + (hour == 12 ? "" : ":" + hour);
+                UUID id = UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8));
+                long at = date.atTime(hour, 0).atZone(TOKYO).toInstant().toEpochMilli();
+                result.add(new Slot(id, day, at));
+            }
+        }
+        return List.copyOf(result);
+    }
+
+    private Slot currentSlot(long now) {
+        long midnight = LocalDate.ofInstant(java.time.Instant.ofEpochMilli(now), TOKYO)
+                .atStartOfDay(TOKYO).toInstant().toEpochMilli();
+        return slots.reversed().stream().filter(s -> s.at() >= midnight && s.openAt() <= now).findFirst().orElse(null);
+    }
+
+    private String actor(Slot slot) {
+        // 同じ枠なら固定画像の担当は再起動後も同じ。
+        return ACTORS.get(Math.floorMod(slot.id().hashCode(), ACTORS.size()));
+    }
+
+    private boolean unresolved() {
+        return history.existsByIgUserIdAndStageIn(instagram.userId(), List.of(Stage.PUBLISHING, Stage.UNKNOWN));
+    }
+
+    private Status stopped(String message, int count) {
+        return new Status(false, message, null, limit, count, null, null, false, false,
+                HOURLY.equals(firstDayHours) ? HOURLY : "", slots.size(), null, null);
+    }
+
+    /** 読み取りだけ。期間中の最大15枠を確認し、過ぎた枠は繰り越さない。 */
+    public Status status() {
+        if (!instagram.preview().enabled()) return stopped("Instagram未接続", 0);
+        if (!photoConfigValid()) return stopped("停止中。写真からの原稿作成にはCodex CLI、当日撮影、指定のテスト用投稿先が必要です", 0);
+        if (!firstDayHours.isEmpty() && !HOURLY.equals(firstDayHours)) return stopped("停止中。初日の設定は空欄または9-17です", 0);
+        if (slots.isEmpty()) return stopped("停止中。開始日と運用日数が必要です", 0);
+        var rows = history.findAllById(slots.stream().map(Slot::id).toList());
+        int count = (int) rows.stream().filter(r -> r.publishedAt != null).count();
+        long now = clock.millis();
+        Slot slot = currentSlot(now);
+        boolean dynamic = instagram.dynamicPhoto();
+        var assignment = dynamic && slot != null ? photos.findBySlotAndExpiresAtGreaterThan(slot.id(), now).orElse(null) : null;
+        Long seatId = assignment == null ? null : assignment.getSeatId();
+        var current = slot == null ? null : rows.stream().filter(r -> r.requestId.equals(slot.id())).findFirst().orElse(null);
+        if (current != null && slot.due(now)) {
+            String active = switch (current.stage) {
+                case CHECKING -> "アカウントを照合中";
+                case WRITING -> writesFromPhoto() ? "写真と過去の反応を確認し、投稿文を生成中" : "過去の反応を確認し、投稿文を生成中";
+                case PREPARING -> "画像を準備中";
+                case PUBLISHING -> "Instagramに投稿中";
+                default -> null;
+            };
+            if (active != null) return new Status(true, active, null, limit, count, current.avatar, seatId, true, false,
+                    firstDayHours, slots.size(), null, null);
+        }
+        if (unresolved()) return stopped("公開結果が不明のため停止中。Instagramの履歴を確認してください", count);
+        if (!writer.isReady()) return stopped("停止中。文章生成AIの設定を確認してください", count);
+        Slot next = slots.stream()
+                .filter(s -> now < s.at() + WINDOW)
+                .filter(s -> !dynamic || now < s.closeAt() || (s == slot && assignment != null))
+                .filter(s -> rows.stream().noneMatch(r -> r.requestId.equals(s.id())))
+                .findFirst().orElse(null);
+        boolean pending = next != null;
+        boolean shooting = dynamic && pending && next == slot;
+        String message = pending ? "次の投稿を待っています" : "自動運用を終了しました";
+        if (current != null) {
+            if (current.publishedAt != null) message = pending ? "投稿済み。次の投稿を待っています" : "投稿済み。自動運用を終了しました";
+            else message = "公開前にエラー。この枠は再送しません";
+        } else if (shooting) {
+            message = assignment != null ? "今回の写真を受け取りました" : "オフィスで撮影待ち";
+        } else if (dynamic && slot != null && now >= slot.closeAt()) {
+            message = "時間内に投稿できなかったため、この枠は見送りました";
+        }
+        String avatar = current != null ? current.avatar : assignment != null ? assignment.getAvatar()
+                : pending && !dynamic ? actor(next) : null;
+        return new Status(pending, message, pending ? Math.max(now, next.at()) : null, limit, count, avatar, seatId, false,
+                shooting && assignment == null, firstDayHours, slots.size(), dynamic && pending ? next.openAt() : null,
+                dynamic && pending ? next.closeAt() : null);
+    }
+
+    /** 画像の受け取りで投稿は開始しない。スケジューラだけが公開する。 */
+    public void receive(String username, String avatar, Long seatId, Long photoOpenAt, InputStream jpeg) {
+        Status state = status();
+        if (!state.awaitingPhoto() || ((photoOpenAt != null || !firstDayHours.isEmpty()) && !state.photoOpenAt().equals(photoOpenAt))
+                || !instagram.preview().username().equals(username) || !instagram.active(avatar, seatId))
+            throw new ApiException(409, "IG-SLOT");
+        byte[] cleaned = InstagramJpeg.read(jpeg);
+        long now = clock.millis();
+        Slot slot = currentSlot(now);
+        if (slot == null || slot.openAt() != state.photoOpenAt() || now >= slot.closeAt() || unresolved()
+                || history.existsById(slot.id()) || !instagram.active(avatar, seatId))
+            throw new ApiException(409, "IG-SLOT");
+        try {
+            photos.saveAndFlush(new InstagramPhoto(slot.id(), avatar, seatId, now + Duration.ofMinutes(30).toMillis(), cleaned));
+        } catch (DataIntegrityViolationException otherAdmin) {
+            throw new ApiException(409, "IG-SLOT");
+        }
+        instagram.announce(avatar, seatId, "PHOTO");
+    }
+
+    public Optional<byte[]> photo(UUID id) {
+        long now = clock.millis();
+        Slot slot = currentSlot(now);
+        if (!instagram.dynamicPhoto() || instagram.usesRelay() || slot == null) return Optional.empty();
+        return photos.findBySlotAndPhotoIdAndExpiresAtGreaterThan(slot.id(), id, now)
+                .map(p -> p.jpeg);
+    }
+
+    @Scheduled(cron = "0 */15 * * * *")
+    public void purgePhotos() {
+        photos.deleteExpired(clock.millis());
+    }
+
+    @Scheduled(cron = "0 0-14 9-17 * * *", zone = "Asia/Tokyo")
+    public void runDue() {
+        long now = clock.millis();
+        Slot slot = slots.stream().filter(s -> s.due(now)).findFirst().orElse(null);
+        if (slot == null || !instagram.preview().enabled() || !photoConfigValid() || !writer.isReady()
+                || history.existsById(slot.id()) || unresolved()) return;
+        var assignment = instagram.dynamicPhoto()
+                ? photos.findBySlotAndExpiresAtGreaterThan(slot.id(), now).orElse(null) : null;
+        if (instagram.dynamicPhoto() && (assignment == null || assignment.getSeatId() == null)) return;
+        Long seatId = assignment == null ? null : assignment.getSeatId();
+        UUID photoId = assignment == null ? null : assignment.getPhotoId();
+
+        // 同じアカウント・同じ日時の行は全サーバーで1つ。確定した実行枠は削除・再利用しない。
+        var row = new InstagramPost(slot.id(), instagram.userId());
+        row.avatar = assignment == null ? actor(slot) : assignment.getAvatar();
+        row.stage = Stage.CHECKING;
+        try {
+            row = history.saveAndFlush(row);
+        } catch (DataIntegrityViolationException otherServer) {
+            return;
+        }
+        try {
+            instagram.announce(row.avatar, seatId, "CHECKING");
+            instagram.verify(writesFromPhoto() ? photoTarget : instagram.preview().username());
+            row.stage = Stage.WRITING;
+            row = history.saveAndFlush(row);
+            instagram.announce(row.avatar, seatId, "WRITING");
+            var posts = instagram.writerHistory();
+            String caption;
+            byte[] jpeg = null;
+            if (writesFromPhoto()) {
+                // 投稿先の照合後、公開する写真と同じ受付枠・写真IDの検査済みJPEGだけを渡す。
+                var photo = photos.findBySlotAndPhotoIdAndExpiresAtGreaterThan(slot.id(), photoId, clock.millis())
+                        .orElseThrow(IllegalStateException::new);
+                if (!row.avatar.equals(photo.avatar) || !seatId.equals(photo.seatId)
+                        || photo.jpeg == null || photo.jpeg.length == 0)
+                    throw new IllegalStateException();
+                jpeg = photo.jpeg;
+                caption = writer.writeFromPhoto(row.avatar, slot.day(), posts, seatId, jpeg);
+            } else {
+                caption = writer.write(row.avatar, slot.day(), posts, seatId);
+            }
+            if (caption == null || caption.isBlank() || !slot.due(clock.millis())
+                    || posts.stream().anyMatch(p -> caption.equals(p.caption())))
+                throw new IllegalStateException();
+            row.stage = Stage.PREPARING;
+            row = history.saveAndFlush(row);
+            instagram.announce(row.avatar, seatId, "PREPARING");
+            UUID publicPhoto = instagram.usesRelay() ? instagram.relayImage(jpeg) : photoId;
+            String container = instagram.prepareImage(row.avatar, caption, publicPhoto);
+            // 公開リクエストの直前に記録。応答が途切れたりサーバーが停止しても次枠以降の公開を止める。
+            row.stage = Stage.PUBLISHING;
+            row = history.saveAndFlush(row);
+            if (!slot.due(clock.millis())) {
+                row.stage = Stage.SKIPPED;
+            } else {
+                instagram.announce(row.avatar, seatId, "PUBLISHING");
+                row.mediaId = instagram.publishPrepared(container);
+                row.caption = caption;
+                row.publishedAt = clock.millis();
+                row.nextMeasureAt = row.publishedAt + Duration.ofDays(1).toMillis();
+                row.stage = Stage.PUBLISHED;
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            row.stage = Stage.SKIPPED;
+        } catch (RuntimeException e) {
+            // 外部APIの応答や生成失敗の詳細は、画面にもログにも渡さない。
+            row.stage = row.stage == Stage.PUBLISHING ? Stage.UNKNOWN : Stage.SKIPPED;
+        }
+        try {
+            history.saveAndFlush(row);
+        } catch (RuntimeException failed) {
+            instagram.announce(row.avatar, seatId, row.stage == Stage.SKIPPED ? "FAILED" : "UNKNOWN");
+            throw failed;
+        }
+        instagram.announce(row.avatar, seatId, row.stage == Stage.SKIPPED ? "FAILED" : row.stage.name());
+    }
+
+}

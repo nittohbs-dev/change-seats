@@ -34,7 +34,7 @@ export function makeRen(THREE, k, template) {
   };
   // マスコットの肩・腰・膝と同じ座標系で、他の演出からも操作できるようにする。
   const pelvis = joint(root), torso = joint(pelvis);
-  const eyes = joint(torso), lids = joint(torso);
+  const lids = joint(torso);
   lids.visible = false;
   const side = (s, name) => {
     const arm = joint(pelvis, s * 0.265, 0.45), thigh = joint(pelvis, s * 0.11);
@@ -60,6 +60,9 @@ export function makeRen(THREE, k, template) {
   model.scale.setScalar(k);
   model.position.y = -0.93 * k;
   const spine = model.getObjectByName('Spine'), head = model.getObjectByName('Head');
+  // 頭のボーンを基準に両目の中央を置く。モデル側で k 倍しているため、ここはメートル。
+  const eyes = joint(head);
+  eyes.position.set(0, 0.12, 0.114);
   const L = side(-1, 'L'), R = side(1, 'R');
   function sync() {
     if (!root.visible) return;

@@ -12,6 +12,33 @@
 // 座標は Blender の XY 平面（office-seats.json と同じ）。向き(yaw)は office-seats.json の rot と同じ定義。
 
 export const TURN_MS = 60000;
+// 東側のガラス扉の前と、向かい合うソファの座面。分析の打ち合わせでも同じ入口を通る。
+export const TELECUBES = [
+  { id: 1, entry: [25.25, 12.25], seats: [[31.5, 16.8, 3.01], [31.5, 7.95, 3.01]] },
+  { id: 2, entry: [25.25, -0.75], seats: [[31.5, 4, 3.01], [31.5, -5, 3.01]] },
+];
+
+// ナビ用の格子はガラス扉も壁とみなすため、扉の手前からはモデルの実測に合わせて動く。
+// 敷居を越え、扉枠（X=27.60）と机（X=28.87）の間で横を向いてソファに座る。帰りは逆順。
+export function telecubePose(p) {
+  const edge = Math.min(p.t, p.duration - p.t);
+  const ease = (t) => { t = Math.min(1, Math.max(0, t)); return t * t * (3 - 2 * t); };
+  const enter = ease(edge / 0.64);
+  const side = ease((edge - 0.5) / 1);
+  const sit = ease((edge - 1.15) / 0.78);
+  const slide = ease((edge - 1.32) / 1.18);
+  const [sx, sy] = p.seat;
+  const aisleX = 28.2;
+  const direction = p.t <= p.duration / 2 ? 1 : -1;
+  return {
+    x: p.x + (aisleX - p.x) * enter + (sx - aisleX) * slide,
+    y: p.y + (sy - p.y) * side,
+    yaw: p.yaw + Math.sign(sy - p.y) * direction * Math.PI / 2 * (1 - ease((edge - 0.98) / 0.65)),
+    floor: 0.46 * ease((edge - 0.29) / 0.24),
+    step: Math.sin((enter * 2 + side * 3) * Math.PI) * (1 - sit),
+    sit,
+  };
+}
 const CELL = 0.5;            // 碁盤の目の大きさ
 const FINE = 0.25;           // 直線で歩けるかの判定に使う、細かい碁盤の目
 const RADIUS = 1.0;          // 分身の半径（家具からこれだけ離れて歩く）
@@ -65,6 +92,15 @@ const unit = (...nums) => hash32(...nums) / 4294967296;   // 0 以上 1 未満
 /** 勝率は半々。サーバーが配った開始時刻の上位・下位ビットだけで決め、途中参加・帰社や再読み込みで勝敗が変わらないようにする。 */
 export function teamWins(kaijuAt) {
   return unit(kaijuAt, Math.floor(kaijuAt / 4294967296), 53) < 0.5;
+}
+
+// 敗北時にパーツが外れるのは参戦者の約1/3。大人数でも3～4人までとし、どの端末でも同じ順に選ぶ。
+function scatterSeats(kaijuAt, items) {
+  const high = Math.floor(kaijuAt / 4294967296);
+  const count = Math.min(Math.ceil(items.length / 3), 3 + hash32(kaijuAt, high, 59) % 2);
+  return items.map(({ seatId }) => ({ seatId, rank: hash32(kaijuAt, high, seatId, 61) }))
+    .sort((a, b) => a.rank - b.rank || a.seatId - b.seatId)
+    .slice(0, count).map(({ seatId }) => seatId);
 }
 
 class MinHeap {
@@ -360,6 +396,12 @@ export class OfficeNav {
       { name: 'ロビーから外出', activity: 'outside', points: [[31.25, 26.75], [37.25, 26.75]], yaw: Math.PI / 2, dwell: [8, 15] },
       { name: '会議室で発表', activity: 'meeting', points: [[16.25, 28.75]], yaw: -Math.PI / 2, dwell: [10, 16] },
     );
+    // 1室に通常の訪問は1人まで。打ち合わせで使う手前の席を空けて奥に詰める。
+    if (conference) for (const cube of TELECUBES) {
+      const [, y, z] = cube.seats[cube.id - 1];
+      defs.push({ name: 'テレキューブ' + cube.id + 'で通話', activity: 'telecube', points: [cube.entry],
+        seat: [34.8, y, z], yaw: y > cube.entry[1] ? 0 : Math.PI, dwell: [13, 18] });
+    }
     const routes = [];
     for (const def of defs) {
       if (!def.points.length) continue;
@@ -705,7 +747,8 @@ export class OfficeNav {
       const sitFrom = Math.min(KAIJU.END_S - STAND_UP_S, backFrom + ret.len / this.speed);
       items.push({ seatId: id, from, moving, initial, t0, runFrom, arrive, run, ret, backFrom, sitFrom, spot, won });
     }
-    const value = { items, end: kaijuEndMs(kaijuAt, won), won };
+    const scatteredSeatIds = won ? [] : scatterSeats(kaijuAt, items);
+    const value = { items, end: kaijuEndMs(kaijuAt, won), won, scatteredSeatIds };
     this.kaijuCache = { key, value };
     return value;
   }

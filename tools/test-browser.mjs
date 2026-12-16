@@ -143,6 +143,27 @@ await A.click('.office-window-btn');
 check(await A.waitFor("document.querySelector('.office-room-name').textContent === 'オフィス'") &&
   (await B.ev(views)) === 0, '元の視点へ戻せて、ほかの人の画面には影響しない');
 
+// 一般のオフィスでは、管理者の設定にかかわらず画面内だけで完結する。
+await A.waitFor("!!document.querySelector('.ig-start:enabled')");
+await A.ev("document.querySelector('.ig-start')?.click()");
+await A.waitFor("!!document.querySelector('.ig-create:enabled')");
+await A.ev("document.querySelector('.ig-create').click()");
+check(await A.waitFor("!!document.querySelector('.speech.working.on')"), 'インスタ担当者が吹き出しで進捗を伝える');
+check(await A.waitFor(`!document.querySelector('.ig-report').hidden &&
+  document.querySelector('.ig-result').textContent.includes('バーチャルオフィス') &&
+  document.querySelector('.ig-photo').naturalWidth === 1080 &&
+  document.querySelector('.ig-photo').naturalHeight === 1080 &&
+  document.querySelector('.ig-save').href.startsWith('blob:')`, 60000),
+  '担当の目線で撮影した画像と投稿文を確認できる');
+check(await A.ev(`document.querySelector('.ig-data').textContent.includes('サンプル値') &&
+  document.querySelector('.ig-auto-tab').hidden && !document.querySelector('.ig-send')`),
+  '一般のオフィスでは承認画面を挟まず、模擬投稿と分析までを実行する');
+await A.ev("document.querySelector('.ig-feed-tab').click()");
+check(await A.ev("document.querySelectorAll('.ig-post-list img').length > 0"), '写真を履歴から開ける');
+await A.ev("document.querySelector('.ig-post-list button').click()");
+check(await A.ev("!document.querySelector('.ig-report').hidden"), '履歴から投稿レポートを確認できる');
+await A.ev("document.querySelector('.ig-close')?.click()");
+
 // Cが後から着席すると、AとBの3Dにも再読み込みなしで現れる
 const C = new Client(BASE);
 const idC = `bc${run}`;

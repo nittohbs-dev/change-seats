@@ -18,6 +18,16 @@ public final class Messages {
             Map.entry("I-01", "管理者アカウントを追加しました"),
             Map.entry("KAIJU-FORBIDDEN", "怪獣ボタンを押せるのは、決められたアカウントだけです"),
             Map.entry("KAIJU-ACTIVE", "前回の対戦開始から4分経つと、また怪獣を呼べます"),
+            Map.entry("IG-DISABLED", "Instagramのテスト投稿が有効になっていません"),
+            Map.entry("IG-INVALID", "投稿内容を確認してください。キャプションは2200文字までです"),
+            Map.entry("IG-PHOTO", "写真には2MiB以内、各辺320〜1440px、横縦比0.8〜1.91のJPEGを使用してください"),
+            Map.entry("IG-SLOT", "現在の投稿枠ではこの写真を受け付けていません"),
+            Map.entry("IG-TARGET", "アカウントまたは画像がサーバー設定と一致しません。設定を確認してください"),
+            Map.entry("IG-VERIFY", "Instagramの接続を確認できませんでした。認証期限とアクセス権を確認してください"),
+            Map.entry("IG-FAILED", "投稿を確認できませんでした。再送する前にInstagramで投稿状況を確認してください"),
+            Map.entry("IG-INSIGHTS", "投稿の反応を取得できませんでした。認証期限と分析権限を確認してください"),
+            Map.entry("IG-PENDING", "まだ集計されていません。時間をおいてもう一度お試しください"),
+            Map.entry("IG-NOT-FOUND", "このアカウントの公開履歴にない投稿です"),
             Map.entry("AUTH", "ログインしてください"),
             Map.entry("CSRF", "画面の有効期限が切れました。ページを読み込み直してください"));
 

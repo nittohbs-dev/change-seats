@@ -1,29 +1,53 @@
 package seatapp.service;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+import jakarta.annotation.PreDestroy;
+import jakarta.servlet.http.HttpSession;
 import java.io.IOException;
+import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.MediaType;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 /**
  * 全員の画面へ「席の状況などが変わった」と即座に知らせる（SSE）。
- * 中身は送らず、変更の連番だけを送る。画面はそれを受けて最新の状態を取り直す（座席図は人ごとに見え方が違うため）。
+ * 座席の変更は連番だけを送る。キャラクターの動きは座席と別のイベントで知らせる。
  */
 @Component
 public class EventBus {
     private static final Logger log = LoggerFactory.getLogger(EventBus.class);
-    private final Set<SseEmitter> clients = ConcurrentHashMap.newKeySet();
+    private final Map<SseEmitter, HttpSession> clients = new ConcurrentHashMap<>();
     private final AtomicLong version = new AtomicLong(System.currentTimeMillis());
+    private static final Set<String> SOCIAL = Set.of("PHOTO", "CHECKING", "WRITING", "PREPARING", "PUBLISHING",
+            "PUBLISHED", "FAILED", "UNKNOWN", "ANALYZING", "MEASURED", "LIKES", "FOLLOWERS", "CODEX_ANALYZING");
+    record Analysis(String avatar, Long seatId, String partnerAvatar, Long partnerSeatId, long startedAt) {}
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private record Social(String id, String avatar, String kind, @JsonInclude(JsonInclude.Include.ALWAYS) Long delta,
+                          long at, Long seatId, String partnerAvatar, Long partnerSeatId, Long analysisStartedAt) {}
+
+    // 遅い接続で投稿や分析を止めない。順序を保ち、通知が滞留した時は古い分を破棄する。
+    private final ThreadPoolExecutor notifications = new ThreadPoolExecutor(0, 1, 1, TimeUnit.MINUTES,
+            new ArrayBlockingQueue<>(64), Thread.ofVirtual().name("office-social").factory(),
+            new ThreadPoolExecutor.DiscardOldestPolicy());
+
+    @PreDestroy
+    void close() { notifications.shutdownNow(); }
 
     /** 画面が接続してきた時。再接続でも追いつけるよう、最初に今の連番を送る。 */
-    public SseEmitter subscribe() {
+    public SseEmitter subscribe(HttpSession session) {
         SseEmitter emitter = new SseEmitter(0L);   // 時間切れにしない（切れたらブラウザが自動で再接続する）
-        clients.add(emitter);
+        clients.put(emitter, session);
         emitter.onCompletion(() -> clients.remove(emitter));
         emitter.onTimeout(() -> clients.remove(emitter));
         emitter.onError((e) -> clients.remove(emitter));
@@ -41,6 +65,36 @@ public class EventBus {
         broadcast(SseEmitter.event().name("changed").data(v));
     }
 
+    public void social(String avatar, String kind) {
+        social(avatar, kind, null);
+    }
+
+    void social(String avatar, String kind, Long delta) {
+        social(avatar, kind, delta, null);
+    }
+
+    void social(String avatar, String kind, Long delta, Long seatId) {
+        send(avatar, kind, delta, seatId, null);
+    }
+
+    void analysis(Analysis team, String kind, Long delta) {
+        if ((team.partnerSeatId() == null) != (team.partnerAvatar() == null)) return;
+        if (team.partnerSeatId() != null && (team.seatId() == null || team.partnerSeatId().equals(team.seatId())
+                || !AccountService.AVATARS.contains(team.partnerAvatar()))) return;
+        send(team.avatar(), kind, delta, team.seatId(), team);
+    }
+
+    private void send(String avatar, String kind, Long delta, Long seatId, Analysis team) {
+        if (clients.isEmpty() || avatar == null || !AccountService.AVATARS.contains(avatar)
+                || kind == null || !SOCIAL.contains(kind)) return;
+        boolean increase = "LIKES".equals(kind) || "FOLLOWERS".equals(kind);
+        if (increase ? delta == null || delta <= 0 : delta != null) return;
+        var data = new Social(UUID.randomUUID().toString(), avatar, kind, delta, System.currentTimeMillis(), seatId,
+                team == null ? null : team.partnerAvatar(), team == null ? null : team.partnerSeatId(),
+                team == null ? null : team.startedAt());
+        notifications.execute(() -> broadcast(SseEmitter.event().name("office-social").data(data, MediaType.APPLICATION_JSON)));
+    }
+
     /** 15秒ごとの空信号（途中の機器に接続を切られないように）。接続が切れた画面はここで取り除く。 */
     @Scheduled(fixedRate = 15000)
     public void heartbeat() {
@@ -50,13 +104,20 @@ public class EventBus {
     public int clientCount() { return clients.size(); }
 
     private void broadcast(SseEmitter.SseEventBuilder event) {
-        for (SseEmitter c : clients) {
+        clients.forEach((c, session) -> {
+            try {
+                session.getCreationTime(); // ログアウト等で無効になったセッションへは配信しない。
+            } catch (IllegalStateException expired) {
+                clients.remove(c);
+                c.complete();
+                return;
+            }
             try {
                 c.send(event);
-            } catch (IOException | IllegalStateException e) {
+            } catch (IOException | RuntimeException e) {
                 clients.remove(c);
                 log.debug("接続が切れた画面を取り除いた");
             }
-        }
+        });
     }
 }

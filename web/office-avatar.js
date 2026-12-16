@@ -65,10 +65,12 @@ export function createAvatarPool(THREE, k, scene, capacity) {
     const batch = node.batch;
     if (batch) batch.setMatrixAt(batch.count++, node.matrixWorld);
   }
-  function sync(figures) {
+  function sync(figures, scattered) {
     for (const batch of batches.values()) batch.count = 0;
     // 独自の骨格を持つ分身は個別に描画するので、ボーンをたどらない。
     for (const person of figures) if (!person.sync) person.root.traverseVisible(collect);
+    // 敗北時のパーツは本人を隠した分だけ、同じ描画枠と材質を使う。
+    scattered?.traverseVisible(collect);
     for (const batch of batches.values()) {
       batch.visible = batch.count > 0;
       if (batch.visible) batch.instanceMatrix.needsUpdate = true;
@@ -82,14 +84,15 @@ export function createAvatarPool(THREE, k, scene, capacity) {
  * 戻り値：root（置く場所）・pelvis（腰）・torso（体）・L/R（脚の thigh・knee）・armL/armR（肩）・top（頭のてっぺんの高さ。名前を出す高さ）
  */
 export function buildAvatar(THREE, k, costume = 'none', avatar = 'nukumo') {
-  // レンの本体は office-ren.js から非同期で読み込む。同期生成時はスーツのぬくもを代役にする。
-  if (avatar === 'ren') return buildAvatar(THREE, k, 'suit');
+  // 普段のレンは office-ren.js で描く。怪獣戦でパーツが外れる時だけ、スーツ姿の玩具にする。
+  const toyRen = avatar === 'ren';
+  if (toyRen) costume = 'suit';
   const character = AVATARS.find((c) => c.id === avatar) ?? AVATARS[0];
   const original = character.id === 'nukumo';
   const root = new THREE.Group();
   const mat = (color, roughness = 0.55, side = THREE.FrontSide) => new THREE.MeshStandardMaterial({ color, roughness, side });
-  const body = mat(character.color);
-  const paws = original ? body : mat({ komugi: 0x74402e, shizuku: 0x1976b9, momone: 0xffefd9 }[character.id]);
+  const body = mat(toyRen ? 0xffc68f : character.color);
+  const paws = original || toyRen ? body : mat({ komugi: 0x74402e, shizuku: 0x1976b9, momone: 0xffefd9 }[character.id]);
   const mesh = (parent, geo, material, x, y, z, scale = null) => {
     const m = new THREE.Mesh(geo, material);
     m.position.set(x * k, y * k, z * k);
@@ -135,6 +138,14 @@ export function buildAvatar(THREE, k, costume = 'none', avatar = 'nukumo') {
     stem.rotation.z = -0.3;
     const leaf = mesh(torso, ball(0.035, 12, 8), sprout, 0.045, 0.895, 0, [1, 0.35, 0.6]);
     leaf.rotation.z = 0.5;
+  } else if (toyRen) {
+    // 丸い髪に左右で長さを変えた前髪を重ねる。顔と一緒に転がるよう、すべて胴体に付ける。
+    const hair = mat(0x242131, 0.4);
+    mesh(torso, ball(0.226, 24, 16), hair, 0, 0.691, -0.041, [1, 0.81, 0.97]);
+    mesh(torso, ball(0.157), hair, -0.057, 0.751, 0.136, [1, 0.41, 0.59]).rotation.z = 0.3;
+    mesh(torso, ball(0.097), hair, 0.135, 0.727, 0.12, [1, 0.55, 0.74]).rotation.z = -0.58;
+    for (const sx of [-1, 1]) mesh(torso, ball(0.04, 12, 8), body, sx * 0.204, 0.575, 0.02);
+    mesh(torso, ball(0.021, 12, 8), body, 0, 0.523, 0.219);
   }
 
   const leg = (sx) => {
@@ -165,7 +176,7 @@ export function buildAvatar(THREE, k, costume = 'none', avatar = 'nukumo') {
   const L = leg(-0.11), R = leg(0.11);
   const armL = arm(-1), armR = arm(1);
   const f = { root, pelvis, torso, eyes, lids, L, R, armL, armR, top: 1.08 };
-  if (!original) f.top = addFeatures(character.id, costume, { THREE, k, torso, mesh, ball, mat, body });
+  if (!original && !toyRen) f.top = addFeatures(character.id, costume, { THREE, k, torso, mesh, ball, mat, body });
 
   // ---- コスチューム ----
   const pts = outline.getPoints(120);
