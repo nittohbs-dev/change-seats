@@ -20,6 +20,8 @@ docker load -i image.tar.gz
 export SEAT_IMAGE="change-seats:$revision"
 test "$(docker image inspect "$SEAT_IMAGE" --format '{{.Architecture}}')" = arm64
 test "$(docker image inspect "$SEAT_IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$revision"
+# The existing database belongs to the same project but is managed separately.
+export COMPOSE_REMOVE_ORPHANS=0
 compose=(docker compose --env-file "$root/.env" -f "$release_dir/compose.production.yml")
 "${compose[@]}" config --quiet
 
@@ -35,14 +37,14 @@ printf '%s\n' "$previous_image" > PREVIOUS_IMAGE
 rollback() {
   trap - ERR
   echo 'Deployment failed; restoring the previous application image.' >&2
-  SEAT_IMAGE="$previous_image" "${compose[@]}" up -d --no-deps --no-build app
-  bash check-http.sh http://127.0.0.1:8084
+  SEAT_IMAGE="$previous_image" "${compose[@]}" up -d --no-deps --no-build --pull never app
+  timeout 150s bash check-http.sh http://127.0.0.1:8084
   exit 1
 }
 trap rollback ERR
-"${compose[@]}" up -d --no-deps --no-build app
-bash check-http.sh http://127.0.0.1:8084
-bash check-http.sh https://seats.nittohbs.com
+"${compose[@]}" up -d --no-deps --no-build --pull never app
+timeout 150s bash check-http.sh http://127.0.0.1:8084
+timeout 150s bash check-http.sh https://seats.nittohbs.com
 printf '%s\n' "$revision" > REVISION
 ln -sfn "$release_dir" "$root/current.next"
 mv -Tf "$root/current.next" "$root/current"

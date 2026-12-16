@@ -29,6 +29,7 @@ if [ "$FAILURE" = health ] && [ ! -e "$MOCK_ROOT/http-failed" ]; then
 fi
 ''')
             programs = {
+                'timeout': '#!/bin/bash\nshift\nexec "$@"\n',
                 'uname': '#!/bin/bash\necho aarch64\n',
                 'flock': '#!/bin/bash\nexit 0\n',
                 'df': '#!/bin/bash\nprintf "Avail\\n4194304\\n"\n',
@@ -79,7 +80,7 @@ esac
         self.assertTrue(current)
         updates = [line for line in log.splitlines() if ' up -d ' in line]
         self.assertEqual(len(updates), 1, log)
-        self.assertTrue(updates[0].endswith('up -d --no-deps --no-build app'))
+        self.assertTrue(updates[0].endswith('up -d --no-deps --no-build --pull never app'))
         self.assertNotIn(' down', log)
         self.assertNotIn('--remove-orphans', log)
 

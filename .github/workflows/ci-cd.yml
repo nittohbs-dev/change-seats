@@ -82,7 +82,7 @@ jobs:
       - name: Authenticate to AWS using OIDC
         uses: aws-actions/configure-aws-credentials@v6.3.0
         with:
-          role-to-assume: arn:aws:iam::373515081815:role/github-actions-change-seats-deploy
+          role-to-assume: arn:aws:iam::373515081815:role/github-actions-nbs-portal-deploy
           role-session-name: seats-${{ github.run_id }}-${{ github.run_attempt }}
           aws-region: ap-northeast-1
           allowed-account-ids: '373515081815'

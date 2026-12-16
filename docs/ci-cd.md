@@ -15,7 +15,7 @@
 1. Java 21 / Maven で JAR を作り、Node.js 24 で分身の経路をテストします。
 2. EC2 と同じ Linux ARM64 の Docker イメージを作成。隔離した PostgreSQL を使い、登録・ログイン・CSRF・権限・25 人の同時着席・24 人への SSE 通知を検証します。
 3. テスト済みイメージと配備スクリプトを GitHub Actions artifact として 7 日間保存します。
-4. main 専用 OIDC ロールで AWS に接続。artifact の実行 ID、コミット、ブランチ、SHA-256 と、その時点の main 先頭を照合します。
+4. ポータルと共用する OIDC ロールで AWS に接続。artifact の実行 ID、コミット、ブランチ、SHA-256 と、その時点の main 先頭を照合します。
 5. SSM で EC2 に短時間だけ有効な artifact ダウンロード URL を渡します。GitHub トークンや AWS アクセスキーを EC2 に保存しません。署名 URL は Actions ログではマスクしますが、有効期間中は SSM コマンド閲覧者も利用できます。
 6. EC2 でアーカイブの SHA-256 とイメージ内のコミットを検証。既存 DB をバックアップし、アプリだけを更新します。
 7. ローカルおよび公開 HTTPS のログイン画面・静的ファイル・ping・未認証 API の 401 を確認し、成功時だけ `current` を更新します。
@@ -28,14 +28,14 @@ GitHub の `virtual-office-production` concurrency と EC2 の `deploy.lock` で
 
 - リージョン: `ap-northeast-1`
 - EC2: `i-0c161373b9f5a8fb3`
-- IAM ロール: `github-actions-change-seats-deploy`
-- 信頼・権限定義: `infra/iam/github-actions-*.json`
+- IAM ロール: `github-actions-nbs-portal-deploy`
+- 信頼・権限定義: [NBSProject の infra/iam](https://github.com/nittohbs-dev/NBSProject/tree/main/infra/iam)
 - 既存設定: `/home/ec2-user/change-seats/.env`
 - リリース: `/home/ec2-user/change-seats/releases/<commit>-<run ID>-<attempt>`
 - 稼働版: `/home/ec2-user/change-seats/current/REVISION`
 - バックアップ: `/home/ec2-user/change-seats/backups/<release>.dump`（root のみ）
 
-ロールはこのリポジトリの main のみを信頼し、対象 EC2 への RunShellScript と実行結果の取得に権限を限定します。
+ロールは`nittohbs-dev/change-seats` と `nittohbs-dev/NBSProject` の main のみを信頼し、対象 EC2 への RunShellScript と実行結果の取得に権限を限定します。
 RunShellScript は対象 EC2 上で root として実行されるため、main の書込権限も適切に管理してください。
 Environment を追加すると OIDC の subject が変わるため、信頼ポリシーも合わせて更新してください。
 
@@ -54,10 +54,11 @@ S3・ECR・CodePipeline など新しいサービスは作成しません。GitHu
 - 古いリリースを手動復旧する場合は以下を実行します。DB や volume は削除しません。
 
 ```sh
+sudo -i  # SSM などで既に root の場合は不要
 cd /home/ec2-user/change-seats/releases/<復旧先release>
-sudo env SEAT_IMAGE=change-seats:<復旧先commit> docker compose \
+env COMPOSE_REMOVE_ORPHANS=0 SEAT_IMAGE=change-seats:<復旧先commit> docker compose \
   --env-file /home/ec2-user/change-seats/.env -f compose.production.yml \
-  up -d --no-deps --no-build app
+  up -d --no-deps --no-build --pull never app
 bash check-http.sh https://seats.nittohbs.com
 ```
 
