@@ -39,7 +39,7 @@ export class Client {
     const ac = new AbortController();
     const res = await fetch(this.base + '/api/events', { headers: { cookie: this.cookieHeader(), accept: 'text/event-stream' }, signal: ac.signal });
     if (!res.ok) { ac.abort(); throw new Error('SSE に接続できない: ' + res.status); }
-    (async () => {
+    const closed = (async () => {
       const reader = res.body.getReader();
       const dec = new TextDecoder();
       let buf = '';
@@ -59,7 +59,7 @@ export class Client {
         }
       } catch { /* close() による中断 */ }
     })();
-    return { close: () => ac.abort() };
+    return { close: () => ac.abort(), closed };
   }
 }
 

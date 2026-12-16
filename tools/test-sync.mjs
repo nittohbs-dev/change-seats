@@ -1,5 +1,5 @@
 // 全員の画面の同期（SSE）の試験。実行: サーバーを起動してから  node tools/test-sync.mjs [URL] [管理者のパスワード]
-//  24人が接続している時、1人の変化（席決め・名前の変更・帰社・0時のリセット）が、全員へ1秒以内に届くこと。
+//  24人が接続している時、変化（席決め・名前の変更・帰社・0時のリセット）が、ログイン中の全員へ1秒以内に届くこと。
 //  切断している間の変化にも、再接続すれば追いつけること。
 import { Client, sleep } from './client.mjs';
 
@@ -38,7 +38,11 @@ await measure('1人の席決め', () => users[0].client.post('/api/seat-change/a
 await measure('名前・課題の変更', () => users[0].client.post('/api/account', { name: '一番さん', issue: '課題', effort: '取り組み' }));
 await measure('別の人の席決め', () => users[1].client.post('/api/seat-change/assign', { name: '二番' }));
 await measure('管理者のお題の登録', () => admin.post('/api/admin/topics', { text: '同期の試験' + run }));
-await measure('1人の帰社', () => users[0].client.post('/api/seat/leave'));
+// 帰社時は通知の前に本人のセッションが失効する。接続が閉じるまでに届いた通知を確認する。
+const beforeLeave = users[0].got.length;
+await measure('1人の帰社後、残りの23人', () => users[0].client.post('/api/seat/leave'), { except: [0] });
+const disconnected = await Promise.race([users[0].sse.closed.then(() => true), sleep(1000).then(() => false)]);
+check(disconnected && users[0].got.length === beforeLeave, '帰社した本人には変更通知を送らず、接続を閉じる');
 users[0].sse.close();
 
 // 切断している間の変化に、再接続で追いつく
