@@ -9,6 +9,7 @@ export const AVATARS = [
   { id: 'komugi', name: 'こむぎ', note: '金色のキツネ', color: '#ef932d' },
   { id: 'shizuku', name: 'しずく', note: '水色の小竜', color: '#26b7ce' },
   { id: 'momone', name: 'ももね', note: '花飾りのウサギ', color: '#f58da6' },
+  { id: 'ren', name: 'レン', note: 'スーツ姿の会社員', color: '#324860' },
 ];
 export const avatarOf = (id) => AVATARS.find((c) => c.id === id)?.id ?? 'nukumo';
 export const THIGH = 0.42, SHIN = 0.46;          // 太もも・すねの長さ（m）
@@ -66,7 +67,8 @@ export function createAvatarPool(THREE, k, scene, capacity) {
   }
   function sync(figures) {
     for (const batch of batches.values()) batch.count = 0;
-    for (const person of figures) person.root.traverseVisible(collect);
+    // 独自の骨格を持つ分身は個別に描画するので、ボーンをたどらない。
+    for (const person of figures) if (!person.sync) person.root.traverseVisible(collect);
     for (const batch of batches.values()) {
       batch.visible = batch.count > 0;
       if (batch.visible) batch.instanceMatrix.needsUpdate = true;
@@ -80,6 +82,8 @@ export function createAvatarPool(THREE, k, scene, capacity) {
  * 戻り値：root（置く場所）・pelvis（腰）・torso（体）・L/R（脚の thigh・knee）・armL/armR（肩）・top（頭のてっぺんの高さ。名前を出す高さ）
  */
 export function buildAvatar(THREE, k, costume = 'none', avatar = 'nukumo') {
+  // レンの本体は office-ren.js から非同期で読み込む。同期生成時はスーツのぬくもを代役にする。
+  if (avatar === 'ren') return buildAvatar(THREE, k, 'suit');
   const character = AVATARS.find((c) => c.id === avatar) ?? AVATARS[0];
   const original = character.id === 'nukumo';
   const root = new THREE.Group();

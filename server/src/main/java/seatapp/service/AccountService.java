@@ -83,7 +83,7 @@ public class AccountService {
 
     /** 選べるコスチュームとキャラクター（画面の office-avatar.js と同じにする） */
     public static final Set<String> COSTUMES = Set.of("none", "suit", "chef", "ninja");
-    public static final Set<String> AVATARS = Set.of(Account.DEFAULT_AVATAR, "komugi", "shizuku", "momone");
+    public static final Set<String> AVATARS = Set.of(Account.DEFAULT_AVATAR, "komugi", "shizuku", "momone", "ren");
 
     /** 保存されたコスチューム（前からあるアカウント・知らない値は none） */
     public static String costumeOf(Account a) {

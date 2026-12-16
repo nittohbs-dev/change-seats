@@ -344,7 +344,7 @@ export async function createOfficeView(container, opts = {}) {
    */
   function makeAvatar(mine, seat, costume, character) {
     const sit = sitPose(seat);
-    const avatar = avatars.make(costume, character);
+    const avatar = character === 'ren' ? avatars.make('suit') : avatars.make(costume, character);
     const { root, pelvis, top } = avatar;
 
     // 頭上の名前（押すとプロフィール）。芽（コック帽）の上に出す
@@ -382,6 +382,40 @@ export async function createOfficeView(container, opts = {}) {
 
     people.add(root);
     return { ...avatar, label, bubble, speech, anger, dust, said: null, mine, costume, character, yaw: null, sit };
+  }
+
+  // レンの着席時にだけモデルを読み込む。待っている間も名前と動きは代役で表示する。
+  let makeRen = null, loadingRen = false, retryRenAt = 0;
+  async function dressRen() {
+    if (loadingRen || performance.now() < retryRenAt) return;
+    loadingRen = true;
+    try {
+      if (!makeRen) {
+        const model = await import('/static/office-ren.js');
+        const template = await model.loadRen();
+        makeRen = () => model.makeRen(THREE, k, template);
+      }
+      // 読み込み中に退席や着替えがあっても、今の分身だけを差し替える。
+      const poses = nav.poses(Date.now() + clockOffset, seatedList, kaijuAt);
+      for (const [id, f] of figures) {
+        if (f.character !== 'ren' || f.sync) continue;
+        const avatar = makeRen();
+        people.remove(f.root);
+        avatar.pelvis.add(f.label, f.bubble, f.anger);
+        avatar.root.add(f.dust);
+        if (f.ball) avatar.root.add(f.ball);
+        Object.assign(f, avatar);
+        people.add(f.root);
+        applyPose(f, poses.get(id), 0);
+        f.sync();
+      }
+      invalidate();
+    } catch (err) {
+      console.warn('レンを読み込めなかったため、スーツのぬくもで表示します。', err);
+      retryRenAt = performance.now() + 15000;  // 次の座席更新で再試行する
+    } finally {
+      loadingRen = false;
+    }
   }
 
   /** 話しているセリフに合わせて、吹き出しを出す・消す（変わった時だけ DOM を触る） */
@@ -545,10 +579,13 @@ export async function createOfficeView(container, opts = {}) {
     f.bubble.element.remove();
     f.anger.element.remove();
     f.dust.element.remove();
+    f.dispose?.();  // レンは共有メッシュを外して、本人の骨格だけを解放する
     f.root.traverse((o) => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } });
     figures.delete(id);
     if (panelSeat === id) closeProfile();
   }
+
+  const outfit = (s) => s.avatar === 'ren' ? 'suit' : costumeOf(s.costume);
 
   /** /api/seat-map の結果で、着席者の分身と名前を更新する（別の部屋を表示中でも更新しておく） */
   function update(data, receivedAt = Date.now()) {
@@ -562,13 +599,14 @@ export async function createOfficeView(container, opts = {}) {
     for (const id of [...figures.keys()]) {
       // 分身や服が変わった場合も、ほかの席はそのままで本人だけ作り直す
       const s = now.get(id), f = figures.get(id);
-      if (!s || f.mine !== (s.state === 'mine') || f.costume !== costumeOf(s.costume) ||
+      if (!s || f.mine !== (s.state === 'mine') || f.costume !== outfit(s) ||
           f.character !== avatarOf(s.avatar)) removePerson(id);
     }
+    let needsRen = false;
     for (const [id, s] of now) {
       if (!seats.has(id)) continue;
       if (!figures.has(id)) {
-        const f = makeAvatar(s.state === 'mine', seats.get(id), costumeOf(s.costume), avatarOf(s.avatar));
+        const f = makeAvatar(s.state === 'mine', seats.get(id), outfit(s), avatarOf(s.avatar));
         f.label.element.addEventListener('click', (e) => { e.stopPropagation(); openProfile(id); });
         f.label.element.addEventListener('pointerdown', (e) => e.stopPropagation());
         // 席が決まったら、その席の机にノートパソコンを置く（立って歩いている間も、机に置いたまま）
@@ -581,13 +619,16 @@ export async function createOfficeView(container, opts = {}) {
         const seat = seats.get(id);
         applyPose(f, { x: seat.x, y: seat.y, yaw: seat.rot, state: 'sit', t: 0, phase: 0 }, 0);
       }
-      const tag = figures.get(id).label.element;
+      const person = figures.get(id);
+      if (person.character === 'ren' && !person.sync) needsRen = true;
+      const tag = person.label.element;
       const name = (s.state === 'mine' ? '自分：' : '') + (s.name || s.initial || '');
       if (tag.textContent !== name) {
         tag.textContent = name;
         tag.setAttribute('aria-label', (s.name || '着席者') + 'のプロフィールを表示');
       }
     }
+    if (needsRen) dressRen();
   }
 
   // ---- 大きさの追従と描画 ----
@@ -732,7 +773,10 @@ export async function createOfficeView(container, opts = {}) {
       const poses = nav.poses(nowMs, seatedList, kaijuAt);
       for (const [id, f] of figures) {
         const p = poses.get(id);
-        if (p) applyPose(f, p, dt);
+        if (p) {
+          applyPose(f, p, dt);
+          f.sync?.();
+        }
         applySpeech(f, id, nowMs, p);
       }
     }

@@ -64,7 +64,7 @@ window.demoBackend = (() => {
   const account = (s, id) => (s.accounts[id] ??= { name: '', issue: '', effort: '', costume: 'none', avatar: 'nukumo' });
   // 選べるコスチュームとキャラクター（office-avatar.js・サーバー版の AccountService と同じ）
   const COSTUMES = ['none', 'suit', 'chef', 'ninja'];
-  const AVATARS = ['nukumo', 'komugi', 'shizuku', 'momone'];
+  const AVATARS = ['nukumo', 'komugi', 'shizuku', 'momone', 'ren'];
   const costumeOf = (a) => (COSTUMES.includes(a.costume) ? a.costume : 'none');
   const avatarOf = (a) => (AVATARS.includes(a.avatar) ? a.avatar : 'nukumo');
   const topicText = (s) => s.topics.find((t) => t.id === s.todayTopicId)?.text ?? null;

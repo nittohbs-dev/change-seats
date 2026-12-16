@@ -153,7 +153,7 @@ class SeatAppTests {
         assertThat(a.avatar).isEqualTo("nukumo");
         seating.assign(id, "分身を選ぶ人");
         accounts.saveProfile(id, "分身を選ぶ人", "", "", "chef");
-        for (String avatar : List.of("komugi", "shizuku", "momone", "nukumo")) {
+        for (String avatar : List.of("komugi", "shizuku", "momone", "ren", "nukumo")) {
             accounts.saveProfile(id, "分身を選ぶ人", "", "", "", avatar);
             Account saved = accounts.get(id);
             assertThat(saved.avatar).isEqualTo(avatar);

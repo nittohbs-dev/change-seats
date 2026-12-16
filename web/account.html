@@ -23,8 +23,9 @@
     <div id="avatars" class="appearance-list avatar-list" role="radiogroup" aria-labelledby="avatar-label"></div>
     <div id="costume-label" class="picker-label">コスチューム</div>
     <div class="costume-picker">
-      <div id="costume-preview" class="costume-preview" aria-hidden="true"></div>
+      <div id="costume-preview" class="costume-preview"></div>
       <div id="costumes" class="appearance-list costume-list" role="radiogroup" aria-labelledby="costume-label"></div>
+      <p id="ren-costume" class="fixed-costume" hidden><strong>レンはスーツ姿で登場します。</strong>ほかのキャラクターの服装はそのまま残ります。</p>
     </div>
     <p class="note">入力した内容は、変更するまで保存されます。座席配置図で名前を押すと、ほかの人も見られます。キャラクターと服装は、全員のバーチャルオフィスに反映されます。</p>
     <p id="msg" class="msg error"></p>
@@ -36,11 +37,17 @@
   import { AVATARS, avatarOf, COSTUMES, costumeOf, buildAvatar } from '/static/office-avatar.js';
   const msg = document.getElementById('msg');
   const form = document.getElementById('form');
+  const costumes = document.getElementById('costumes');
   const preview = createPreview(document.getElementById('costume-preview'));
 
-  // キャラクターと服を別々に選び、組み合わせを見本に反映する。
+  // レンはスーツ固定。服の選択を残したまま送信対象から外し、以前の設定を保つ。
   function updatePreview() {
-    preview.then((p) => p.dress(form.elements.costume.value, form.elements.avatar.value));
+    const avatar = form.elements.avatar.value;
+    const fixed = avatar === 'ren';
+    costumes.hidden = fixed;
+    for (const input of form.elements.costume) input.disabled = fixed;
+    document.getElementById('ren-costume').hidden = !fixed;
+    preview.then((p) => p.dress(form.elements.costume.value, avatar));
   }
   function addOptions(list, name, choices) {
     for (const c of choices) {
@@ -56,7 +63,7 @@
     list.addEventListener('change', updatePreview);
   }
   addOptions(document.getElementById('avatars'), 'avatar', AVATARS);
-  addOptions(document.getElementById('costumes'), 'costume', COSTUMES);
+  addOptions(costumes, 'costume', COSTUMES);
 
   api('/me').then((me) => {
     document.getElementById('name').value = me.name;
@@ -79,21 +86,22 @@
 
   /** 見本：選んだ分身をゆっくり回して見せる（3D が使えない時は、見本なしで選べる） */
   async function createPreview(box) {
+    const status = el('div', 'office-loading', '見本を読み込み中…');
+    status.setAttribute('role', 'status');
+    box.append(status);
     try {
       const THREE = await import('three');
       const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
       renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
-      box.append(renderer.domElement);
+      renderer.domElement.setAttribute('aria-hidden', 'true');
       const scene = new THREE.Scene();
       scene.add(new THREE.HemisphereLight(0xffffff, 0xd8cfc4, 1.6));
       const sun = new THREE.DirectionalLight(0xffffff, 1.6);
       sun.position.set(1.5, 3, 2.5);
       scene.add(sun);
       const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 20);
-      camera.position.set(0, 1.35, 5);       // 足元から耳や帽子の先まで入る距離
-      camera.lookAt(0, 1.1, 0);
       const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      let figure = null, nextFrame = 0;
+      let figure = null, nextFrame = 0, revision = 0;
       const t0 = performance.now();
       function draw(now) {
         if (!figure || now + 1 < nextFrame) return;
@@ -116,22 +124,49 @@
         }).observe(box);
       }
       return {
-        dress(costume, avatar) {
+        async dress(costume, avatar) {
+          const request = ++revision;
           if (figure) {
             scene.remove(figure.root);
-            figure.root.traverse((o) => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } });
+            if (figure.dispose) figure.dispose();  // レンは形と材質を共有
+            else figure.root.traverse((o) => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } });
+            figure = null;
           }
-          figure = buildAvatar(THREE, 1, costumeOf(costume), avatarOf(avatar));
+          const ren = avatar === 'ren';
+          if (ren) {
+            status.textContent = '見本を読み込み中…';
+            box.replaceChildren(status);
+            try {
+              const { createRen } = await import('/static/office-ren.js');
+              if (request !== revision) return;
+              const model = await createRen(THREE, 1);
+              // 読み込み中に別の分身に切り替えた場合は見本を上書きしない。
+              if (request !== revision) { model.dispose(); return; }
+              figure = model;
+            } catch (e) {
+              if (request !== revision) return;
+              console.error(e);
+              status.textContent = 'レンの見本を表示できませんでした';
+              return;
+            }
+          } else {
+            figure = buildAvatar(THREE, 1, costumeOf(costume), avatarOf(avatar));
+          }
           figure.pelvis.position.y = 0.93;                     // 立った時の腰の高さ
-          figure.armL.rotation.z = -0.12; figure.armR.rotation.z = 0.12;
+          const spread = ren ? 0.055 : 0.12;
+          figure.armL.rotation.z = -spread; figure.armR.rotation.z = spread;
+          if (ren) figure.sync();
+          camera.position.set(0, ren ? 1.2 : 1.35, ren ? 4.1 : 5);
+          camera.lookAt(0, ren ? 0.94 : 1.1, 0);
           scene.add(figure.root);
+          if (!renderer.domElement.isConnected) box.replaceChildren(renderer.domElement);
           nextFrame = 0;
           if (still) draw(performance.now());
         },
       };
     } catch (e) {
       console.error(e);
-      box.hidden = true;
+      status.textContent = '見本を表示できませんでした';
       return { dress() {} };
     }
   }
