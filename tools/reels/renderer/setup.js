@@ -145,7 +145,13 @@ export function cameraKit(spec) {
   scene.environment=pmrem.fromScene(new RoomEnvironment(),.04).texture;pmrem.dispose();
   scene.environmentIntensity=.44;scene.background=new T.Color(0xd7e4ed);
   const sun=new T.DirectionalLight(0xffead2,1.9),rim=new T.DirectionalLight(0xadddff,1.25);
-  scene.add(new T.HemisphereLight(0xfafaff,0xe8c6d6,1.14),sun,sun.target,rim);
+  const hemi=new T.HemisphereLight(0xfafaff,0xe8c6d6,1.14);
+  scene.add(hemi,sun,sun.target,rim);
+  const skyline=spec.scene.sky.map(c=>new T.Color(c));
+  const keyTint=skyline[1].clone().lerp(new T.Color(0xffeedf),.84);
+  const rimTint=skyline[0].clone().lerp(new T.Color(0xc2dcff),.55);
+  const groundTint=new T.Color(spec.scene.floor).lerp(new T.Color(0xe8c6d6),.70);
+  const haze=new T.Fog(skyline[1],8,24);
   sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);
   Object.assign(sun.shadow.camera,{left:-8,right:8,bottom:-8,top:8,near:.04,far:42});
   sun.shadow.camera.updateProjectionMatrix();sun.shadow.normalBias=.006;sun.shadow.bias=-.00012;
@@ -183,7 +189,14 @@ export function cameraKit(spec) {
   })));
   function frame(inside,focus,blur,rush) {
     if(renderer.getContext().isContextLost())throw Error('WebGL context lost');
-    sun.position.set(...(inside?[-7,15,-6]:[-6,10,6]));
+    scene.fog=inside?null:haze;
+    if(inside) {
+      sun.color.set(0xffead2);rim.color.set(0xadddff);hemi.groundColor.set(0xe8c6d6);
+      sun.position.set(-7,15,-6);
+    } else {
+      sun.color.copy(keyTint);rim.color.copy(rimTint);hemi.groundColor.copy(groundTint);
+      sun.position.set(-6,10,6);
+    }
     rim.position.set(...(inside?[10,4,6]:[5,5,-4]));
     uniforms.focus.value=focus;uniforms.blur.value=blur;uniforms.rush.value=rush;
     renderer.setRenderTarget(rt);renderer.render(scene,camera);

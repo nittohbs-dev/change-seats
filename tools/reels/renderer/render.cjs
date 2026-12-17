@@ -3,10 +3,71 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { parseArgs } = require('node:util');
 
+// The director is an untrusted source of numbers and swatches only. Keep the
+// validation here too: a local preview may bypass the production runner.
+function validateScene(scene) {
+  function check(condition, what) {
+    if (!condition) throw Error('Invalid 3D scene: ' + what);
+  }
+  function record(value, fields) {
+    check(value && typeof value==='object' && !Array.isArray(value) &&
+      fields.every(k=>Object.hasOwn(value,k)) && Object.keys(value).length===fields.length,
+    'expected fields '+fields.join(', '));
+  }
+  function list(arr,min,max=min) {
+    check(Array.isArray(arr) && arr.length>=min && arr.length<=max, 'array length '+min+'..'+max);
+  }
+  function number(n,lo,hi) {
+    check(Number.isFinite(n) && n>=lo && n<=hi, 'number outside '+lo+'..'+hi);
+  }
+  function vector(values,min,max) {
+    list(values,3);
+    values.forEach((n,i)=>number(n,Array.isArray(min)?min[i]:min,Array.isArray(max)?max[i]:max));
+  }
+  function color(s) {
+    check(typeof s==='string' && /^#[0-9a-fA-F]{6}$/.test(s), 'expected a hex color');
+  }
+  record(scene,['sky','floor','air','objects','shots']);
+  list(scene.sky,2);scene.sky.forEach(color);color(scene.floor);
+  check(['stars','clouds','sparkles','snow','clear'].includes(scene.air),'air');
+  list(scene.objects,1,6);
+  let total=0;
+  for(const object of scene.objects) {
+    record(object,['parts']);list(object.parts,1,14);
+    total+=object.parts.length;
+    for(const part of object.parts) {
+      record(part,['shape','color','size','at','rot']);
+      check(['box','sphere','cylinder','cone','torus','capsule','icosahedron'].includes(part.shape),'shape');
+      color(part.color);vector(part.size,.01,6);vector(part.at,-10,10);vector(part.rot,-720,720);
+    }
+  }
+  check(total<=42,'more than 42 parts');
+  list(scene.shots,4);
+  for(const shot of scene.shots) {
+    record(shot,['camera','endCamera','target','pose','moves']);
+    for (const position of [shot.camera,shot.endCamera]) vector(position,[-4,.4,3],[4,5,8]);
+    vector(shot.target,[-1.3,.5,-1],[1.3,2.5,1]);
+    check(['run','jump','reach','surprise','wave','balance','point','look'].includes(shot.pose),'pose');
+    list(shot.moves,1,5);
+    let count=0;
+    for (const move of shot.moves) {
+      record(move,['obj','from','to','scale','spin','motion','copies']);
+      check(Number.isInteger(move.obj) && Number.isInteger(move.copies),'object index or copy count');
+      number(move.obj,0,scene.objects.length-1);number(move.copies,1,12);
+      vector(move.from,-10,10);vector(move.to,-10,10);vector(move.spin,-720,720);
+      list(move.scale,2);move.scale.forEach(n=>number(n,.03,5));
+      check(['linear','bounce','float','arc','orbit','pulse'].includes(move.motion),'motion');
+      count+=scene.objects[move.obj].parts.length*move.copies;
+    }
+    check(count<=120,'more than 120 parts in a shot');
+  }
+  return scene;
+}
+
 function readPlan(file) {
   const raw = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
-  const { theme, seed, cast, width, height, fps, beats } = raw;
-  if (!['printer','flight','coffee','clock','wind'].includes(theme)) throw Error('Invalid theme');
+  const { scene, seed, cast, width, height, fps, beats } = raw;
+  validateScene(scene);
   if (!Number.isSafeInteger(seed)) throw Error('An integer seed is required');
   if (![width,height,fps].every(Number.isInteger) || width*16 !== height*9 || width < 90 || width > 1440 || fps < 1 || fps > 60)
     throw Error('Expected a 9:16 viewport and valid frame rate');
@@ -19,7 +80,7 @@ function readPlan(file) {
         !['none','suit','ninja','chef'].includes(costume)) throw Error('Unrecognized avatar or costume');
     return {avatar,costume};
   });
-  return {theme,seed,cast:members,width,height,fps,cuts:beats.map(t=>Math.round(t*fps))};
+  return {scene,seed,cast:members,width,height,fps,cuts:beats.map(t=>Math.round(t*fps))};
 }
 
 // No HTTP listener or network calls. Only the render code, office meshes and supplied
@@ -75,5 +136,5 @@ async function render(args) {
     await browser.close();
   }
 }
-module.exports={readPlan,render};
+module.exports={readPlan,render,validateScene};
 if (require.main===module) render(process.argv.slice(2)).catch(e=>{console.error(e.message);process.exitCode=1;});

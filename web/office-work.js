@@ -84,7 +84,7 @@ const starts = {
   PREPARING: '写真の準備を開始', PUBLISHING: 'Instagramへの投稿を開始', ANALYZING: '投稿への反応の分析を開始',
 };
 const reelStarts = {
-  REEL_SCRIPT: 'リールの台本作りを開始', REEL_CREATING: 'リールの作成を開始',
+  REEL_SCRIPT: 'リールの企画と台本作りを開始', REEL_CREATING: 'リールの作成を開始',
   REEL_EDITING: 'リールの編集を開始', REEL_PUBLISHING: 'リールの投稿を開始',
   REEL_ANALYZING: 'リールの反応の分析を開始',
 };

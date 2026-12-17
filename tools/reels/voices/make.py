@@ -16,39 +16,27 @@ from contextlib import ExitStack
 from pathlib import Path
 
 
-THEMES = ("printer", "flight", "coffee", "clock", "wind")
-BOOK = Path(__file__).resolve().with_name("stories.json")
-
-
 def _valid_text(value):
-    return (isinstance(value, str) and value.strip() and
-            all(ch == "\n" or unicodedata.category(ch) not in {"Cc", "Cs", "Zl", "Zp"}
+    return (isinstance(value, str) and bool(value.strip()) and
+            all(ch == "\n" or unicodedata.category(ch) not in {"Cc", "Cf", "Cs", "Zl", "Zp"}
                 for ch in value))
 
 
-def episode(index, override=None):
-    book = json.loads(BOOK.read_text(encoding="utf-8"))
-    if len(book) != 21 or not 0 <= index < len(book):
-        raise ValueError("Expected 21 episodes indexed 0 to 20")
-    original = book[index]
-    readings = original.pop("read", {})
-    story = original if override is None else json.loads(override.read_text(encoding="utf-8-sig"))
-    if (not isinstance(story, dict) or set(story) != {"theme", "title", "lines", "caption"}
-            or story["theme"] not in THEMES or not _valid_text(story["title"])
+def read_story(path):
+    """Use exactly the director's six cuts. The scene belongs to the renderer."""
+    story = json.loads(path.read_text(encoding="utf-8-sig"))
+    if (not isinstance(story, dict) or set(story) != {"scene", "title", "lines", "caption"}
+            or not isinstance(story["scene"], dict) or not _valid_text(story["title"])
             or not _valid_text(story["caption"]) or not isinstance(story["lines"], list)
             or len(story["lines"]) != 6):
-        raise ValueError(f"Invalid story {index}")
+        raise ValueError("Expected a director story with a scene object and six lines")
     for line in story["lines"]:
         if not _valid_text(line):
-            raise ValueError(f"Episode {index}, invalid subtitle")
+            raise ValueError("Invalid subtitle")
         parts = line.split("\n")
         if len(parts) > 2 or any(not text.strip() or len(text) > 12 for text in parts):
-            raise ValueError(f"Episode {index}, subtitle out of bounds: {line!r}")
-    # A rewrite may keep only part of a story. Never speak a stale reading
-    # when the actual subtitle changed, even if the line number is the same.
-    spoken = [readings[str(i)] if str(i) in readings and s == original["lines"][i]
-              else s.replace("\n", "") for i, s in enumerate(story["lines"])]
-    return story, spoken
+            raise ValueError("Subtitles must fit two lines of twelve characters each")
+    return story
 
 
 class Runtime(c.Structure):
@@ -156,14 +144,14 @@ class Speaker:
         return wav
 
 
-def emit(index, out, speaker=None, override=None):
-    story, spoken = episode(index, override)
+def emit(story, out, speaker=None):
     out.mkdir(parents=True, exist_ok=True)
     if any(out.iterdir()):
         raise ValueError(f"Expected an empty output directory: {out}")
     if speaker is not None:
-        for i, text in enumerate(spoken):
-            (out / f"{i:02}.wav").write_bytes(speaker.speak(i, text))
+        for i, subtitle in enumerate(story["lines"]):
+            spoken = subtitle.replace("\n", "")
+            (out / f"{i:02}.wav").write_bytes(speaker.speak(i, spoken))
     (out / "story.json").write_text(json.dumps(story, ensure_ascii=False, indent=2) + "\n",
                                     encoding="utf-8")
 
@@ -171,16 +159,19 @@ def emit(index, out, speaker=None, override=None):
 def main():
     parser = argparse.ArgumentParser(description="Produce one office story and six local voice clips")
     parser.add_argument("--assets", type=Path)
-    parser.add_argument("--episode", type=int, choices=range(21), required=True)
+    parser.add_argument("--episode", type=int, required=True, help="Worker slot number, independent of content")
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--story", type=Path, help="Custom JSON with theme, title, lines and caption")
+    parser.add_argument("--story", type=Path, required=True, help="Director JSON with title, lines, caption and scene")
     parser.add_argument("--text-only", action="store_true")
     args = parser.parse_args()
+    if args.episode < 0:
+        parser.error("Expected a nonnegative episode number")
     if not args.text_only and not args.assets:
         parser.error("--assets is required for voice synthesis")
+    story = read_story(args.story)
     with ExitStack() as stack:
         speaker = None if args.text_only else Speaker(args.assets.resolve(), stack)
-        emit(args.episode, args.out.resolve(), speaker, args.story)
+        emit(story, args.out.resolve(), speaker)
 
 
 if __name__ == "__main__":

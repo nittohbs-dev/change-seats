@@ -24,7 +24,7 @@ function office() {
 test('引き継ぎ時に前の担当の吹き出しを消す。別席の写真投稿は残す', () => {
   const { members: [a, b, c], activity, notify, log, figures } = office();
   notify('REEL_SCRIPT', 1, 0);
-  assert.match(a.notice.text, /台本/);
+  assert.match(a.notice.text, /企画.*台本/);
   notify('REEL_CREATING', 2, 3000);
   assert.equal(a.notice, null);
   assert.equal(activity.reelFor(a, start + 3000), null);

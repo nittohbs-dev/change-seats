@@ -5,10 +5,16 @@ import math
 import os
 from pathlib import Path
 import subprocess
+import sys
 import wave
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
+
+# The worker invokes Python with -I from an isolated job directory. Import
+# the shared story contract from the installed scripts, never from the job.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from voices.make import read_story
 
 FPS, RATE = 30, 48000
 W, H = 1080, 1920
@@ -21,9 +27,9 @@ def read(path):
 
 
 def plan(job, prepared, episode):
-    script = read(prepared / "story.json")
+    script = read_story(prepared / "story.json")
     roster = read(job / "cast.json")
-    if not isinstance(roster, list) or not 1 <= len(roster) <= 24 or len(script["lines"]) != 6:
+    if not isinstance(roster, list) or not 1 <= len(roster) <= 24:
         raise ValueError("Invalid input")
     # No seats, employee names, arbitrary commands or account data in story/caption.
     cast = [dict(avatar=m["avatar"], costume=m["costume"]) for m in roster]
@@ -35,13 +41,13 @@ def plan(job, prepared, episode):
             if (f.getframerate(), f.getnchannels(), f.getsampwidth()) != (24000, 1, 2):
                 raise ValueError("Invalid voice")
             voice = np.frombuffer(f.readframes(f.getnframes()), "<i2").astype(float) / 32768
-        if not 0.35 < len(voice) / 24000 < 5.3 or np.max(abs(voice)) < .03:
+        if not 1.5 <= len(voice) / 24000 <= 4 or np.max(abs(voice)) < .03:
             raise ValueError("Empty or overlong line")
         speech.append(np.interp(np.arange(len(voice) * 2) / 2, np.arange(len(voice)), voice))
         pause = [.21, .18, .19, .36, .27, .52][i]
         ticks.append(ticks[-1] + max(50, math.ceil((len(voice) / 24000 + pause) * FPS)))
     beats = [t / FPS for t in ticks]
-    spec = dict(theme=script["theme"], seed=episode+1, cast=cast, height=H, width=W,
+    spec = dict(scene=script["scene"], seed=episode+1, cast=cast, height=H, width=W,
                 fps=FPS, beats=beats, ticks=ticks, lines=script["lines"])
     (job / "spec.json").write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
     first = script["lines"][0].replace("\n", "")
@@ -165,10 +171,12 @@ if __name__ == "__main__":
     p.add_argument("step", choices=("plan", "export"))
     p.add_argument("--job", type=Path, required=True)
     p.add_argument("--prepared", type=Path)
-    p.add_argument("--episode", type=int, choices=range(21))
+    p.add_argument("--episode", type=int)
     p.add_argument("--ffmpeg", type=Path)
     a = p.parse_args()
     if a.step == "plan":
+        if a.episode is None or a.episode < 0 or a.prepared is None:
+            p.error("plan requires --prepared and a nonnegative --episode")
         plan(a.job, a.prepared, a.episode)
     else:
         export(a.job, a.ffmpeg)

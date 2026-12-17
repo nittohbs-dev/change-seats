@@ -121,7 +121,7 @@ function New-ReelVideo($Task,$Team) {
     ConvertTo-Json -InputObject $cast | Set-Content -Encoding utf8 -LiteralPath "$job/cast.json"
     Send-ReelProgress $Task 'REEL_SCRIPT' $writer
     Invoke-ReelStep $Task 'SCRIPT' $reelPlan.python @('-I',"$PSScriptRoot/director.py",'direct','--cli',
-        $settings.codex,'--job',$job,'--episode',$ep,'--analysis',$analysis) 135
+        $settings.codex,'--job',$job,'--episode',$ep,'--analysis',$analysis) 195
     Send-ReelProgress $Task 'REEL_CREATING' $actor
     Invoke-ReelStep $Task 'VOICE' $reelPlan.python @('-I',"$PSScriptRoot/voices/make.py",'--assets',
         $reelPlan.voiceAssets,'--episode',$ep,'--story',"$job/story.json",'--out',"$job/voice") 95
@@ -164,7 +164,7 @@ function Measure-ReelResults($Task,$Team) {
     $rows=@(Get-ReelMeasurements $settings $state $history)
     if (!$rows.Count) { Send-ReelProgress $Task 'REEL_STOPPED' $person; return }
     ConvertTo-Json -InputObject $rows | Set-Content -LiteralPath "$job/metrics.json"
-    Invoke-ReelStep $Task 'ANALYSIS' $reelPlan.python @('-I',"$PSScriptRoot/director.py",'analyse','--job',$job,'--cli',$settings.codex) 135
+    Invoke-ReelStep $Task 'ANALYSIS' $reelPlan.python @('-I',"$PSScriptRoot/director.py",'analyse','--job',$job,'--cli',$settings.codex) 165
     [IO.File]::Copy("$job/analysis.json",$analysis,$true)
     Send-ReelProgress $Task 'REEL_ANALYZED' $person
 }

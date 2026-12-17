@@ -13,7 +13,7 @@ const lines = {
   PUBLISHED: 'Instagramに投稿しました！',
   FAILED: '投稿を見送りました',
   UNKNOWN: '公開結果を確認できません',
-  REEL_SCRIPT: 'リールの台本を作成中',
+  REEL_SCRIPT: 'リールの企画・台本を作成中',
   REEL_CREATING: 'リール作成中',
   REEL_EDITING: 'リールを編集中',
   REEL_PUBLISHING: 'リールを投稿中',
