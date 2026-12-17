@@ -29,8 +29,12 @@ class RollbackTests(unittest.TestCase):
                 portal['PORTAL_LW_ADMIN_IDS'] = 'test-admin'
             prefix = 'PORTAL_LW_' if failure == 'seat-only' else 'SEAT_LW_'
             seats = {prefix + field: 'mocked-value' for field in credentials}
-            if failure == 'missing-client':
+            if failure in ('shared', 'missing-client'):
                 seats.clear()
+            if failure == 'missing-client':
+                del portal['PORTAL_LW_CLIENT_ID']
+            if failure == 'incomplete-dedicated':
+                del seats['SEAT_LW_PRIVATE_KEY']
             if failure == 'mixed':
                 seats['PORTAL_LW_CLIENT_SECRET'] = seats.pop('SEAT_LW_CLIENT_SECRET')
             services = {'seats': {'environment': seats}}
@@ -66,8 +70,10 @@ case "$*" in
     if [ "$FAILURE" != seat-only ]; then [[ "$config" == *"$MOCK_ROOT/portal.env"* ]] || exit 1; fi
     cat "$MOCK_ROOT/settings.json" ;;
   'compose --env-file '*)
-    [ "$PORTAL_LW_ADMIN_IDS" = test-admin ] && [ "$PORTAL_LW_CLIENT_SECRET" = mocked-value ] || exit 1
-    [ "$PORTAL_LW_CLIENT_ID:$PORTAL_LW_SERVICE_ACCOUNT:$PORTAL_LW_PRIVATE_KEY" = mocked-value:mocked-value:mocked-value ] || exit 1
+    expected=mocked-value
+    if [ "$FAILURE" = shared ]; then expected=portal-only; fi
+    [ "$PORTAL_LW_ADMIN_IDS" = test-admin ] && [ "$PORTAL_LW_CLIENT_SECRET" = "$expected" ] || exit 1
+    [ "$PORTAL_LW_CLIENT_ID:$PORTAL_LW_SERVICE_ACCOUNT:$PORTAL_LW_PRIVATE_KEY" = "$expected:$expected:$expected" ] || exit 1
     [ "$PORTAL_SESSION_KEY$PORTAL_LW_BOT_ID$DB_PASSWORD" = "" ] || exit 1
     [ "$SEAT_ORIGIN" != https://invalid.test ] || exit 1 ;;
   'inspect seat-app-db-1'*) echo healthy ;;
@@ -136,7 +142,20 @@ esac
         self.assertNotIn(' up -d ', log)
         self.assertFalse(current)
 
-    def test_missing_seat_client_never_falls_back_to_portal_or_password_login(self):
+    def test_no_seat_credentials_uses_complete_portal_client(self):
+        result, log, current = self.scenario('shared')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(current)
+        self.assertNotIn('portal-only', result.stdout + result.stderr + log)
+
+    def test_incomplete_dedicated_client_never_uses_portal_key(self):
+        result, log, current = self.scenario('incomplete-dedicated')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('PRIVATE_KEY', result.stderr)
+        self.assertNotIn(' up -d ', log)
+        self.assertFalse(current)
+
+    def test_incomplete_shared_client_stops_before_app_is_replaced(self):
         result, log, current = self.scenario('missing-client')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('CLIENT_ID', result.stderr)

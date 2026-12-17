@@ -48,14 +48,16 @@ S3・ECR・CodePipeline など新しいサービスは作成しません。GitHu
 
 本番では管理者も含めて全員が LINE WORKS でログインします。[infra/compose.production.yml](../infra/compose.production.yml) では `SEAT_ORIGIN` の既定値を `https://seats.nittohbs.com` にしています。EC2 の `/home/ec2-user/change-seats/.env` に `SEAT_ORIGIN` が設定済みなら、その値を優先します。URL の追記は不要です。
 
-1. 席替え専用の LINE WORKS Client App の Redirect URL に `https://seats.nittohbs.com/api/auth/lineworks/callback` を追加します。`openid` とサービスアカウントの `user.read` が必要です。
+1. NBSProject の LINE WORKS Client App に既存の Redirect URL を残したまま `https://seats.nittohbs.com/api/auth/lineworks/callback` を追加します。席替えでは本人認証用の `openid` とメンバー照会用の `user.read` を要求します。共用するとポータルと同じ認証情報を扱うため、鍵の保護と更新は両アプリで必要です。
 2. 共有リバースプロキシの `seats.nittohbs.com` で、`/api/auth/lineworks/*` のクエリ文字列がアクセスログ・エラーログに残らないよう設定してください。コールバックには認可コードと `state` が含まれます。
-3. EC2 の `/home/ec2-user/change-seats/.env` に専用 Client App の次の4項目がそろっていることを確認します。変数名は `SEAT_LW_*` を優先し、4項目とも未指定の場合は同じ席替え用ファイルの `PORTAL_LW_*` を使用します。2種類の設定を混ぜないでください。
+3. 共用時は EC2 の `/home/ec2-user/nbs-portal/shared/portal.env` から以下の4項目を読み込みます。席替え用の `/home/ec2-user/change-seats/.env` に認証情報をコピーする必要はありません。
 
-   | 用途 | 席替え専用の設定 |
+   | 用途 | 共用する Client App の設定 |
    | --- | --- |
-   | 本人認証 | `SEAT_LW_CLIENT_ID`、`SEAT_LW_CLIENT_SECRET` |
-   | メンバー照会 | `SEAT_LW_SERVICE_ACCOUNT`、`SEAT_LW_PRIVATE_KEY`（同じ Client App の RSA 秘密鍵、PKCS#8） |
+   | 本人認証 | `PORTAL_LW_CLIENT_ID`、`PORTAL_LW_CLIENT_SECRET` |
+   | メンバー照会 | `PORTAL_LW_SERVICE_ACCOUNT`、`PORTAL_LW_PRIVATE_KEY`（同じ Client App の RSA 秘密鍵、PKCS#8） |
+
+   専用 Client App に切り替える場合は、専用アプリにも上記の Redirect URL を登録し、席替え用ファイルに4項目をまとめて設定します。席替え用ファイルに1項目でも値があれば、そのファイルの `SEAT_LW_*`、次に `PORTAL_LW_*` の順で最初に値があるグループを選びます。選んだグループが不完全な場合は配備を停止します。
 
    以下の5項目は席替え用ファイルの `SEAT_LW_*`、同ファイルの `PORTAL_LW_*`、`/home/ec2-user/nbs-portal/shared/portal.env` の `PORTAL_LW_*` の順に参照します。管理者にはログイン条件を満たすメンバーの LINE WORKS ユーザー ID を指定します。
 
@@ -67,7 +69,7 @@ S3・ECR・CodePipeline など新しいサービスは作成しません。GitHu
 
 4. 変更を `main` に反映すると、テスト成功後に自動配備されます。公開画面で一般ユーザーと管理者のログイン・ログアウトを確認します。
 
-配備スクリプトはログイン用の 9 項目をアプリ内の `PORTAL_LW_*` に渡します。ポータルの Client App の認証情報は使用しません。不足があれば稼働中のアプリを入れ替える前に停止します。鍵や管理者一覧を変更した場合も、オフィスを再配備して反映します。確認時は秘密情報が表示される `docker compose config` や `docker inspect` の出力をログやチャットに残さないでください。
+配備スクリプトはログイン用の 9 項目だけをアプリ内の `PORTAL_LW_*` に渡します。不足があれば稼働中のアプリを入れ替える前に停止します。鍵や管理者一覧を変更した場合も、オフィスを再配備して反映します。確認時は秘密情報が表示される `docker compose config` や `docker inspect` の出力をログやチャットに残さないでください。
 
 ## 失敗時と復旧
 

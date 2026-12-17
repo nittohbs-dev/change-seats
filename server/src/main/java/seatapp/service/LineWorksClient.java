@@ -39,7 +39,7 @@ import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.util.UriComponentsBuilder;
 
-/** 席替え専用の Client App で本人を認証し、NBSProject と同じ代表組織の職級を確認する。 */
+/** LINE WORKS で本人を認証し、NBSProject と同じ代表組織の職級を確認する。 */
 public class LineWorksClient {
     public record Member(String tenantId, String userId, String name) {}
     private static final String ISSUER = "https://auth.worksmobile.com";

@@ -23,7 +23,7 @@ test "$(docker image inspect "$SEAT_IMAGE" --format '{{index .Config.Labels "org
 # The existing database belongs to the same project but is managed separately.
 export COMPOSE_REMOVE_ORPHANS=0
 # Compose parses the two dotenv files separately, including quoted multiline PEM.
-# Only the seat app's own .env may supply Client App credentials.
+# Use one complete Client App. Never fill gaps in a dedicated app with portal keys.
 # shellcheck disable=SC2016
 mapfile -d '' -t lineworks < <(
   {
@@ -42,12 +42,16 @@ except (ValueError, KeyError, TypeError):
     sys.exit("Cannot read LINE WORKS settings via Compose.")
 credentials = "CLIENT_ID CLIENT_SECRET SERVICE_ACCOUNT PRIVATE_KEY".split()
 directory = "TENANT_ID DOMAIN_ID EMPLOYEE_LEVEL_ID BP_LEVEL_ID ADMIN_IDS".split()
-prefix = "SEAT_LW_" if any(seats.get("SEAT_LW_" + k) for k in credentials) else "PORTAL_LW_"
+client, prefix = portal, "PORTAL_LW_"
+for candidate in ("SEAT_LW_", "PORTAL_LW_"):
+    if any(seats.get(candidate + k) for k in credentials):
+        client, prefix = seats, candidate
+        break
 missing = []
 for field in credentials + directory:
     key = "PORTAL_LW_" + field
     if field in credentials:
-        value = seats.get(prefix + field)
+        value = client.get(prefix + field)
     else:
         value = seats.get("SEAT_LW_" + field) or seats.get(key) or portal.get(key)
     if not value or not value.strip():
@@ -60,7 +64,7 @@ if missing:
 '
 )
 if [[ ${#lineworks[@]} -ne 9 ]]; then
-  echo 'Check the dedicated LINE WORKS Client App settings in change-seats/.env.' >&2
+  echo 'Check LINE WORKS settings in shared/portal.env or the dedicated settings in change-seats/.env.' >&2
   exit 1
 fi
 compose() (
