@@ -3,7 +3,7 @@
 // - 席の位置・向き・座面の高さは office-seats.json（同じく書き出し）を使う
 // - 着席者の分身が決まったルートを歩いて席に戻る。分身か名前を押すと業務履歴・プロフィールを表示する
 //   動きは office-nav.js が「サーバーの時刻」から計算するので、全端末で同じ動きになる
-// - 左下のボタンで別の部屋へ移れる（yogibo部屋：yogibo.blend のランニングマシン ＋ Meshy_AI_Office_T_Pose_Running.glb の走る人）
+// - 左下の隠しボタンで拷問部屋へ移れる
 // - ドラッグで回転、右ドラッグ／2本指で移動、ホイール／ピンチで拡大縮小。ボタンと矢印キーでも操作できる
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -43,7 +43,7 @@ const RUNNER_COLOR = 0xd9d9d9;
 // 移れる部屋の一覧。部屋を増やす時はここに足す（load は初めて開いた時に1回だけ呼ぶ）
 const ROOMS = [
   { id: 'office', label: 'オフィス', button: 'オフィスに戻る' },
-  { id: 'yogibo', label: 'yogibo部屋', button: 'yogibo部屋', load: loadYogibo },
+  { id: 'yogibo', label: '拷問部屋', secret: true, load: loadYogibo },
 ];
 
 /**
@@ -119,7 +119,7 @@ export async function createOfficeView(container, opts = {}) {
   };
   const homeView = (r = room) => ({
     target: r.center.clone(),
-    // オフィスは南西の上から見る（2D平面図と同じく、北が奥）。yogibo部屋は北西の上から
+    // オフィスは南西の上から見る（2D平面図と同じく、北が奥）。拷問部屋は北西の上から
     position: r.center.clone().add(new THREE.Vector3(-0.4, 0.7, r.id === 'office' ? 0.72 : -0.72).setLength(fitDistance(r, r.span * 1.08))),
   });
   // 真上から見る。2D平面図と同じく、北（+y）が画面の上
@@ -292,8 +292,11 @@ export async function createOfficeView(container, opts = {}) {
   container.append(createFullscreenButton(container), toolbar, pad, roomName, roomBar, kaijuBtn, result, hint);
 
   function renderRoomButtons() {
-    roomBar.replaceChildren(...ROOMS.filter((r) => r.id !== room.id).map((r) =>
-      button(r.button, r.label + 'へ移動', () => switchRoom(r.id), 'office-room-btn')));
+    roomBar.replaceChildren(...ROOMS.filter((r) => r.id !== room.id).map((r) => {
+      const b = button(r.button ?? r.label, r.label + 'へ移動', () => switchRoom(r.id), 'office-room-btn');
+      if (r.secret) b.classList.add('secret-room');
+      return b;
+    }));
     if (room === office) {
       windowBtn.disabled = false;
       roomBar.append(windowBtn);
@@ -1011,7 +1014,7 @@ export async function createOfficeView(container, opts = {}) {
       camera.position.lerpVectors(flight.fromP, flight.toP, e);
       if (t === 1) flight = null;
     }
-    room.mixers?.forEach((m) => m.update(dt));   // 部屋のアニメーション（yogibo部屋の走る人・踊る人）
+    room.mixers?.forEach((m) => m.update(dt));   // 部屋のアニメーション（拷問部屋の走る人・踊る人）
     const nowMs = Date.now() + clockOffset;
     const shake = room === office ? updateOffice(dt, nowMs) : 0;
     // 瓦礫が静止してから復旧までは残り秒数が変わる時だけ描く。視点操作と席の更新には即座に応答する。
@@ -1245,7 +1248,7 @@ function createFullscreenButton(container) {
 // ---- 部屋ごとの読み込み ----
 
 /**
- * yogibo部屋：ランニングマシン（yogibo.glb）、その上で走る人（yogibo-runner.glb）、踊る人（yogibo-dancer.glb）
+ * 拷問部屋：ランニングマシン（yogibo.glb）、その上で走る人（yogibo-runner.glb）、踊る人（yogibo-dancer.glb）
  * 走る人は Meshy_AI_Office_T_Pose_Running.glb をそのまま使う（形を減らさず、見た目を変えない圧縮だけ）。
  * 置き場所は yogibo.blend と同じ（yogibo-room.json。tools/export_yogibo.py が書き出す）。
  */

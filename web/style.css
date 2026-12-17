@@ -233,6 +233,9 @@ html:has(.office-view.is-fullscreen) { overflow: hidden; }
   border-radius: 999px;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
 }
+/* 旧ボタンの幅を確保し、透明なときも同じ場所でホバーを受け取る。 */
+.office-rooms .secret-room { min-width: 100px; opacity: 0; }
+.office-rooms .secret-room:hover { opacity: 1; }
 .office-window-btn { background: #12647b; border-color: #12647b; }
 .office-rooms .tv-room { background: #25375a; border-color: #25375a; }
 .office-view:has(.office-battle:not([hidden])) .tv-room,
