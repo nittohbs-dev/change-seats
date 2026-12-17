@@ -34,6 +34,7 @@ import org.springframework.transaction.annotation.Transactional;
 import seatapp.entity.OfficeTvFollowers;
 import seatapp.entity.OfficeWorkEntry;
 import seatapp.repository.OfficeTvFollowersRepository;
+import seatapp.repository.OfficeTvReviewRepository;
 import seatapp.repository.OfficeWorkRepository;
 import seatapp.service.OfficeTv.Batch;
 import seatapp.service.OfficeTv.Post;
@@ -53,6 +54,7 @@ class OfficeTvTests {
     @Autowired OfficeTv tv;
     @Autowired OfficeWorkRepository work;
     @Autowired OfficeTvFollowersRepository followers;
+    @Autowired OfficeTvReviewRepository reviews;
     @MockitoBean EventBus events;
 
     private static KeyPair keys() {
@@ -91,6 +93,91 @@ class OfficeTvTests {
 
     private Post reel(Long views, String thumbnail) {
         return new Post("REEL", now - 1000, "紙を折って宇宙へ", thumbnail, views, null, 0L, 2L, 3L, 4L);
+    }
+
+    private String report(long at, boolean meeting) {
+        return """
+                {"account":"nbstest_y","measuredAt":%d,"followers":null,"meeting":%s,
+                 "posts":[{"kind":"REEL","publishedAt":%d,"title":"紙を折って宇宙へ","series":"lab",
+                           "avgWatchMs":15000,"durationMs":12000,"skipRateBps":3225}],
+                 "strategy":{"reels":7,"measured":5,"favorite":"lab","reason":"WATCH","action":"OPENING","series":[
+                    {"id":"lab","count":3,"samples":3,"score":1250},
+                    {"id":"idea","count":2,"samples":2,"score":0},
+                    {"id":"help","count":1,"samples":0,"score":null}]}}
+                """.formatted(at, meeting, now - 1000);
+    }
+
+    @Test
+    void 視聴データと連載別の判断を表示して会議の結論を通常の計測と分ける() throws Exception {
+        mvc.perform(signed(report(now - 200, true))).andExpect(status().isNoContent());
+        mvc.perform(signed(report(now - 100, false).replace("OPENING", "PACE").replace("\"measured\":5", "\"measured\":1")
+                .replace("Ms\":15000", "Ms\":0").replace("Bps\":3225", "Bps\":10000"))).andExpect(status().isNoContent());
+        // 遅れて届いた会議の結果も、写真側の旧形式の報告も、直近の結論を変えない。
+        mvc.perform(signed(report(now - 300, true).replace("OPENING", "KEEP"))).andExpect(status().isNoContent());
+        String legacy = json(new Post("PHOTO", now - 2000, "オフィスの一枚", null, null, null, null, null, null, null));
+        assertThat(legacy).doesNotContain("strategy", "meeting", "series", "avgWatchMs", "durationMs", "skipRateBps");
+        mvc.perform(signed(legacy)).andExpect(status().isNoContent());
+        mvc.perform(get(DISPLAY).with(user("staff"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.measuredAt").value(now))
+                .andExpect(jsonPath("$.posts[0].series").value("lab"))
+                .andExpect(jsonPath("$.posts[0].avgWatchMs").value(0))
+                .andExpect(jsonPath("$.posts[0].durationMs").value(12000))
+                .andExpect(jsonPath("$.posts[0].skipRateBps").value(10000))
+                .andExpect(jsonPath("$.posts[1].avgWatchMs").isEmpty())
+                .andExpect(jsonPath("$.strategy.measuredAt").value(now - 100))
+                .andExpect(jsonPath("$.strategy.action").value("PACE"))
+                .andExpect(jsonPath("$.strategy.reels").value(7))
+                .andExpect(jsonPath("$.strategy.measured").value(1))
+                .andExpect(jsonPath("$.strategy.reason").value("WATCH"))
+                .andExpect(jsonPath("$.strategy.favorite").value("lab"))
+                .andExpect(jsonPath("$.strategy.series[0].score").value(1250))
+                .andExpect(jsonPath("$.strategy.series[1].score").value(0))
+                .andExpect(jsonPath("$.strategy.series[2].score").isEmpty())
+                .andExpect(jsonPath("$.meeting.measuredAt").value(now - 200))
+                .andExpect(jsonPath("$.meeting.action").value("OPENING"));
+        assertThat(reviews.count()).isEqualTo(2);
+    }
+
+    @Test
+    void 比較保留と未計測を表示し期限を過ぎた会議と分析を除去する() throws Exception {
+        String baseline = report(now, true).replace("WATCH", "BASELINE").replace("OPENING", "COMPARE")
+                .replace("\"favorite\":\"lab\"", "\"favorite\":null")
+                .replace("\"score\":1250", "\"score\":null").replace("\"score\":0", "\"score\":null")
+                .replace("Ms\":15000", "Ms\":null").replace("Bps\":3225", "Bps\":null");
+        mvc.perform(signed(baseline)).andExpect(status().isNoContent());
+        mvc.perform(get(DISPLAY).with(user("staff"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.posts[0].avgWatchMs").isEmpty())
+                .andExpect(jsonPath("$.posts[0].skipRateBps").isEmpty())
+                .andExpect(jsonPath("$.strategy.favorite").isEmpty())
+                .andExpect(jsonPath("$.meeting.reason").value("BASELINE"));
+        for (var row : reviews.findAll()) row.measuredAt = now - 31L * 86400000;
+        assertThat(tv.board().strategy()).isNull();
+        assertThat(tv.board().meeting()).isNull();
+        tv.clean();
+        assertThat(reviews.count()).isZero();
+    }
+
+    @Test
+    void 連載と会議に任意の文字列や矛盾した集計を受け付けない() throws Exception {
+        var payload = report(now, true);
+        for (String bad : List.of(payload.replace("WATCH", "外部の話題"), payload.replace("OPENING", "https://example.org"),
+                payload.replace("REEL", "PHOTO"), payload.replace("lab", "name"), payload.replace("help", "idea"),
+                payload.replace("WATCH", "BASELINE"), payload.replace("\"favorite\":\"lab\"", "\"favorite\":null"),
+                payload.replace("\"reels\":7", "\"reels\":23"), payload.replace("\"reels\":7", "\"reels\":5"),
+                payload.replace("\"measured\":5", "\"measured\":8"), payload.replace("\"score\":1250", "\"score\":0"),
+                payload.replace("\"score\":0", "\"score\":null"), payload.replace("\"favorite\":\"lab\"", "\"favorite\":\"idea\""),
+                payload.replace("\"samples\":3", "\"samples\":4"), payload.replace("\"samples\":2", "\"samples\":1"),
+                payload.replace("\"score\":1250", "\"score\":-1"), payload.replace("Ms\":15000", "Ms\":-1"),
+                payload.replace("Ms\":12000", "Ms\":0"), payload.replace("Bps\":3225", "Bps\":-1"),
+                payload.replace("Bps\":3225", "Bps\":10001"),
+                json(reel(1L, null)).replace("\"posts\"", "\"meeting\":true,\"posts\""))) {
+            mvc.perform(signed(bad)).andExpect(status().isBadRequest());
+        }
+        mvc.perform(signed(payload.replace("\"reason\"", "\"caption\":\"本文\",\"reason\"")))
+                .andExpect(status().isForbidden());
+        mvc.perform(signed(payload.replace("Bps\":3225", "Bps\":32.25"))).andExpect(status().isForbidden());
+        assertThat(tv.board().posts()).isEmpty();
+        assertThat(reviews.count()).isZero();
     }
 
     @Test

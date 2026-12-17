@@ -1,5 +1,6 @@
 import { createMeeting } from './office-meeting.js';
 import { createDeskReports, reportLines } from './office-report.js';
+import { weeklyLines } from './office-strategy.js';
 import { TURN_MS, hash32 } from './office-nav.js';
 
 // 日常の打ち合わせ。実際の投稿・計測結果や、デモのサンプル値とは切り離す。
@@ -132,8 +133,9 @@ function conferenceChairs(model) {
   };
 }
 
-export function createDiscussion({ THREE, k, scene, model, nav, figures, posesAt, camera, tvResults }) {
+export function createDiscussion({ THREE, k, scene, model, nav, figures, posesAt, camera, tvResults, showMeeting }) {
   let current, report, pending, lastReview = -Infinity;
+  let review, delayed, lastMeeting = -Infinity;
   let shownPoses, shownAt;
   const chairs = conferenceChairs(model);
   const deliveries = createDeskReports(figures);
@@ -167,6 +169,7 @@ export function createDiscussion({ THREE, k, scene, model, nav, figures, posesAt
       });
     }
     const recipient = current.delivery?.recipient[1];
+    if (current.weekly) showMeeting?.(false);
     current = null;
     chairs();
     for (const member of recipient ? [...members, recipient] : members) {
@@ -213,11 +216,30 @@ export function createDiscussion({ THREE, k, scene, model, nav, figures, posesAt
       likes: demo ? 24 : 0, followers: demo ? 6 : 0 };
     return true;
   }
+  // 週間会議の確定はサーバーが判定。金曜に不在なら次の分析枠にも同じ手順を使う。
+  // 開始通知のない古い記録を再入室で再生せず、同じ集計を二度読み上げない。
+  function receiveMeeting(meeting, now) {
+    const at = meeting?.measuredAt;
+    const source = pending ?? review;
+    if (!source || !count(at) || at <= lastMeeting || Math.abs(now - at) > 300000 ||
+        Math.abs(at - source.at) > 180000) return;
+    lastMeeting = at;
+    const lines = weeklyLines(meeting);
+    if (pending) pending.weekly = lines;
+    else if (current?.tv && (current.beat ?? 0) === 0) {
+      current.weekly = lines;
+      current.beat = undefined;
+      showMeeting?.(true);
+    } else {
+      // 通常の分析が進んだ後に届いた記録は、社長への報告を優先してから相談する。
+      delayed = { ...source, weekly: lines, expires: now + 180000 };
+    }
+  }
   // 写真とリールの集計は独立して届く。同じ枠の最初の一報で1回だけ招集し、
   // 写真側の担当ペアが届くのを少し待つ。競合中は本人の撮影・投稿や戦闘を優先。
   function gather(now) {
     if (!pending || now < pending.ready || current) return;
-    if (now > pending.at + 90000) { pending = null; return; }
+    if (now > (pending.expires ?? pending.at + 90000)) { pending = null; return; }
     const { at, lead, partner, likes, followers, ready } = pending;
     pending.ready = now + 500;
     const analyst = figures.get(lead);
@@ -235,7 +257,12 @@ export function createDiscussion({ THREE, k, scene, model, nav, figures, posesAt
     lastReview = at;
     current.likes = likes;
     current.followers = followers;
+    review = pending;
     pending = null;
+    if (review.weekly) {
+      current.weekly = review.weekly;
+      showMeeting?.(true);
+    } else receiveMeeting(tvResults?.()?.meeting, now);
   }
   function receive(event, now) {
     const { seatId, avatar, partnerSeatId, partnerAvatar, kind, delta } = event;
@@ -277,7 +304,7 @@ export function createDiscussion({ THREE, k, scene, model, nav, figures, posesAt
   // 参加者は次の通常ターンまで散歩・喧嘩の候補から外す。怪獣戦の参加者は元の出勤名簿で決める。
   function participants(list, now, battle) {
     if (battle) {
-      pending = null;
+      pending = review = delayed = null;
       deliveries.clear();
       finish(now, false);
       chairs();
@@ -301,6 +328,11 @@ export function createDiscussion({ THREE, k, scene, model, nav, figures, posesAt
       if (participants.some(m => occupied(m) || m.root?.visible === false || m.anger?.visible || m.lids?.visible)) return false;
       return start(delivery.ids, 0, now, { delivery });
     });
+    if (!current && !pending && delayed) {
+      pending = { ...delayed, ready: now };
+      delayed = null;
+      gather(now);
+    }
     if (!current && !returning.size) return list;
     return list.map(item => {
       const until = current?.ids.includes(item.id) ? current.until : returning.get(item.id)?.until;
@@ -366,12 +398,12 @@ export function createDiscussion({ THREE, k, scene, model, nav, figures, posesAt
         speaker = beat % members.length;
         if (current.beat !== beat) {
           current.beat = beat;
-          current.comment = reviewLine(current, beat, tvResults?.());
+          current.comment = current.weekly?.[beat] ?? reviewLine(current, beat, tvResults?.());
         }
         line = current.comment;
       } else if (time < plan.arrive) {
         speaker = time < 3 || members.length === 1 ? 0 : 1;
-        line = speaker ? 'テレビの前に集合や！' : '会議室で投稿を分析しよ';
+        line = speaker ? 'テレビの前に集合や！' : current.weekly ? '週間戦略を相談しよ' : '会議室で投稿を分析しよ';
       } else if (time < plan.leave + 2.8) line = '次の投稿に活かそう！';
     } else if (talking) {
       const part = Math.floor(4 * (time - plan.arrive) / (plan.leave - plan.arrive));
@@ -399,6 +431,6 @@ export function createDiscussion({ THREE, k, scene, model, nav, figures, posesAt
     routine: () => !!current?.topic,
     active: () => !!current,
     testing: () => !!current?.demo,
-    finish, participants, apply, receive,
+    finish, participants, apply, receive, receiveMeeting,
   };
 }

@@ -107,8 +107,9 @@ class InstagramOfficeTests {
                         .andExpect(header().doesNotExist("Set-Cookie"))
                         .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store")).andReturn();
                 assertThat(result.getRequest().getSession(false)).isNull();
-                mvc.perform(signed).andExpect(status().isForbidden());
+                mvc.perform(signed).andExpect(status().isForbidden()).andExpect(header().doesNotExist("X-Office-Strategy"));
                 var received = result.getResponse();
+                assertThat(received.getHeader("X-Office-Strategy")).isEqualTo(WORKERS.equals(path) ? "1" : null);
                 var response = new MockClientHttpResponse(received.getContentAsByteArray(), HttpStatus.valueOf(received.getStatus()));
                 received.getHeaderNames().forEach(name -> response.getHeaders().addAll(name, received.getHeaders(name)));
                 return response;

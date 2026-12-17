@@ -265,7 +265,7 @@ html:has(.office-view.is-fullscreen) { overflow: hidden; }
   border: 0; border-radius: 12px; background: #101a2b; color: white;
 }
 .office-tv-dialog::backdrop { background: #030915cd; }
-.office-tv-dialog canvas { height: auto; width: 100%; cursor: zoom-out; touch-action: pinch-zoom; }
+.office-tv-dialog canvas { display: block; height: auto; width: 100%; cursor: zoom-out; touch-action: pinch-zoom; }
 .tv-actions { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 9px; flex-wrap: wrap; }
 .tv-actions button { padding: 8px 12px; color: #f4f8ff; background: #253854; border: 1px solid transparent; font-size: 14px; border-radius: 8px; }
 .tv-actions button[aria-pressed=true] { background: #1c494d; color: #7cf4da; }
@@ -273,13 +273,13 @@ html:has(.office-view.is-fullscreen) { overflow: hidden; }
 .tv-actions button:disabled { opacity: .45; cursor: default; }
 .tv-actions button:last-child { margin-left: auto; }
 .tv-counter { font-size: 13px; color: #c4d9f3; }
-@media (max-width: 650px), (max-height: 520px) {
+@media (max-width: 780px), (max-height: 520px) {
   .tv-actions { gap: 4px; padding: 5px; }
   .tv-actions button { font-size: 12px; padding: 6px 8px; }
   .office-rooms .tv-room { padding: 8px 10px; }
 }
 @media (max-height: 520px) {
-  .office-tv-dialog { width: min(96vw, calc((100dvh - 54px) * 16 / 9)); }
+  .office-tv-dialog { width: min(96vw, calc((100dvh - 84px) * 16 / 9)); }
 }
 .office-window-btn::before {
   content: ""; display: inline-block; width: 13px; height: 11px; vertical-align: -2px;

@@ -1,4 +1,5 @@
 // 会議室のテレビと拡大表示で1枚のキャンバスを共有。数値は実測できたものに限る。
+import { reelStats, strategySummary } from './office-strategy.js';
 const day = 86_400_000;
 const jstDate = t => new Date(t + 9 * 3600_000);
 const pad = n => String(n).padStart(2,'0');
@@ -25,6 +26,10 @@ export function tvComment(post) {
 
 export function drawTv(c,data,post,image,sprite,error) {
  const isReel=post?.kind==='REEL';
+ const watch=isReel ? reelStats(post) : null;
+ const meeting=post?.kind==='MEETING';
+ const weekly=meeting || post?.kind==='STRATEGY';
+ const week=meeting ? data?.meeting : data?.strategy;
  const p=c.getContext('2d');
  p.setTransform(c.width/1600,0,0,c.height/900,0,0);
  p.lineCap='round';p.lineJoin='round';p.textBaseline='middle';
@@ -81,7 +86,7 @@ export function drawTv(c,data,post,image,sprite,error) {
  p.beginPath();p.arc(83,64,9.8,0,Math.PI*2);p.stroke();circle(95,52,2.8,white);
  text('@nbstest_y',134,61,47,white,700,'left','num');
 
- const updated=post?.measuredAt || data?.measuredAt;
+ const updated=weekly ? week?.measuredAt : post?.measuredAt || data?.measuredAt;
  const history=data?.history ?? [];
  const followers=data?.followers, prev=data?.previousFollowers;
  const delta=known(followers)&&known(prev)?followers-prev:null;
@@ -92,6 +97,55 @@ export function drawTv(c,data,post,image,sprite,error) {
    text(fmtTime(updated),1544,62,34,white,600,'right','num');
  } else if(!error) text(data?'集計待ち':'読み込み中',1544,62,33,muted,600,'right');
  line(52,126,1548,126,'#cedcff31');
+ if(weekly){
+  text(meeting?'週間戦略　会議記録':'週間戦略',483,64,39,mint);
+  if(!week){
+   icon('chart',753,218,94,mint);
+   text('7日間のリールを集計します',800,414,57,white,700,'center');
+   text('平均視聴時間とシリーズごとの反応から、次に試すことを考えます。',800,518,34,muted,600,'center');
+   text('週間会議は金曜 17:50。出勤者がいない場合は次の分析で開きます。',800,616,31,mint,600,'center');
+   return;
+  }
+  const {rows,favorite,action,label,metric,watch:byWatch}=strategySummary(week);
+  icon('reel',55,173,42,mint);
+  text('直近7日間のリール',119,194,38);
+  text(number(week.reels)+'本',471,192,48,mint);
+  text('平均視聴時間を取得　'+number(week.measured)+'本',951,194,30,muted,600,'right');
+  line(53,252,952,252,'#cedcff31');
+  text(label+(metric?' の中央値':''),54,305,36,white);
+  text('シリーズ',55,385,28,muted);
+  text('公開',436,385,28,muted,600,'right');
+  text('比較対象',607,385,28,muted,600,'right');
+  text(metric?'中央値':'集計待ち',948,385,28,muted,600,'right');
+  const max=Math.max(0,...rows.map(row=>row.score??0));
+  rows.forEach((row,i)=>{
+    const y=456+i*96;
+    const color=row===favorite?mint:'#beadff';
+    line(54,y-44,952,y-44,'#cedcff28');
+    text(row.name,55,y,34,row===favorite?mint:white);
+    text(row.count+'本',436,y,32,white,600,'right');
+    text(row.samples+'本',607,y,32,muted,600,'right');
+    text(row.value,948,y-6,36,row===favorite?mint:white,700,'right');
+    if(row.score!=null){
+      round(658,y+21,290,6,3,'#ffffff1f');
+      if(row.score>0)round(658,y+21,290*row.score/max,6,3,color);
+    }
+  });
+  text(byWatch?'再視聴を含むため、100%を超える場合があります。':'シリーズ未設定の作品も公開総数に含みます。',55,723,26,muter,600);
+  round(1000,164,548,574,28,gradient(1000,164,1548,738,'#2c2957','#123343'),'#b9cce03d');
+  icon('chart',1044,208,41,mint);
+  text(meeting?'翌週の方針':'次に試すこと',1107,229,35,mint);
+  text(favorite?.name??'シリーズ横断',1043,326,43);
+  text(favorite?'別の作品でも傾向を確かめます':'シリーズの絞り込みは保留します',1044,389,28,muted,600);
+  line(1044,451,1504,451,'#cedcff40');
+  action.slice(0,2).forEach((s,i)=>text(s,1041,535+i*65,41));
+  text('社員のために動く姿を大切に。',1044,686,28,mint);
+  line(52,782,1548,782,'#cedcff31');
+  icon('clock',58,818,40,muted);
+  text('週間会議　金曜 17:50',119,839,32,white);
+  text(data?.meeting?'会議記録　'+fmtTime(data.meeting.measuredAt):'出勤者がいない場合は、次の分析で開きます',1545,839,29,muted,600,'right');
+  return;
+ }
  line(588,178,588,704,'#cedcff32');
  icon('user',59,181,46,mint);
  text('フォロワー',120,204,42,white);
@@ -127,12 +181,13 @@ export function drawTv(c,data,post,image,sprite,error) {
   text(history.length?'翌日以降に推移を表示':'集計後に推移を表示',295,655,31,muter,600,'center');
  }
  if(post) {
-  if(image)photo(image,653,177,255,340,24);
+  const height=isReel?287:340;
+  if(image)photo(image,653,177,255,height,24);
   else icon(isReel?'reel':'photo',737,302,88,muter);
-  round(653,177,255,340,24,null,'#ffffff40',2);
+  round(653,177,255,height,24,null,'#ffffff40',2);
   const accent=isReel?'#c6afff':'#ffcf95';
   icon(isReel?'reel':'photo',958,177,36,accent);
-  text(isReel?'リール':'写真',1009,196,33,accent);
+  text(isReel?'リール　'+watch.name:'写真',1009,196,isReel?25:33,accent);
   text(fmtTime(post.publishedAt)+' 投稿',1542,196,26,muted,600,'right');
   const title=Array.from(post.title);
   if(title.length<=11)fit(post.title,953,275,586,51);
@@ -140,13 +195,22 @@ export function drawTv(c,data,post,image,sprite,error) {
     fit(title.slice(0,16).join(''),953,254,586,36);
     fit(title.slice(16).join(''),953,300,586,36);
   }
-  icon('views',955,354,39,muted);
-  text('閲覧数',1006,373,34,muted);
-  text(number(post.views),951,456,post.views>=10000?69:89,white,700,'left','num');
-  line(1256,358,1256,496,'#cedcff30');
-  text('リーチ',1303,373,34,muted);
-  text(number(post.reach),1300,466,post.reach>=10000?54:65,white,700,'left','num');
-  line(651,558,1540,558,'#cedcff2a');
+  const y=isReel?357:373;
+  icon('views',955,y-19,39,muted);
+  text('閲覧数',1006,y,34,muted);
+  text(number(post.views),951,y+(isReel?65:83),post.views>=10000?69:isReel?73:89,white,700,'left','num');
+  line(1256,y-15,1256,isReel?456:496,'#cedcff30');
+  text('リーチ',1303,y,34,muted);
+  text(number(post.reach),1300,y+(isReel?65:93),post.reach>=10000?54:65,white,700,'left','num');
+  if(isReel){
+   round(651,488,892,76,17,'#6cebd817');
+   text('平均視聴',676,526,28,muted);
+   text(watch.average,808,525,34,mint);
+   text('動画の長さ',962,526,28,muted);
+   text(watch.length,1113,525,34);
+   text('平均 ÷ 尺',1266,526,26,muted);
+   text(watch.ratio,1527,525,30,mint,700,'right');
+  } else line(651,558,1540,558,'#cedcff2a');
   const cols=[
    ['heart','いいね','#ff668b',post.likes],
    ['reply','コメント','#7fcbff',post.comments],
@@ -176,5 +240,9 @@ export function drawTv(c,data,post,image,sprite,error) {
  }
  text(lead?'ぬくも':'こむぎ',192,829,35,lead?'#d0bdff':'#ffcd86');
  line(342,808,342,852,'#dbd9ff4a',2);
- fit(tvComment(post),384,828,1160,36);
+ if(isReel){
+   fit(tvComment(post),384,801,1160,32);
+   const skip=watch.skip?'冒頭3秒のスキップ率（推定） '+watch.skip+'　　':'';
+   fit(skip+'再視聴を含むため、比率は100%を超える場合があります。',384,855,1160,24,muted);
+ } else fit(tvComment(post),384,828,1160,36);
 }

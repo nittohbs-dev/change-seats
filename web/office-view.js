@@ -433,6 +433,7 @@ export async function createOfficeView(container, opts = {}) {
   // 会議のカメラ移動は手元のデモに限定。実際の通知で閲覧者の視点を動かさない。
   const discussion = createDiscussion({
     model: officeModel, tvResults: () => tv?.results(),
+    showMeeting: show => tv?.showMeeting(show),
     THREE, k, scene: office.scene, nav, figures, posesAt: now => nav.poses(now, seatedList, kaijuAt),
     camera(phase, center, place) {
       if (phase === 'restore') return restoreTaskView();
@@ -1018,6 +1019,7 @@ export async function createOfficeView(container, opts = {}) {
   jumpTo({ target: office.center.clone(), position: office.center.clone().add(new THREE.Vector3(0, office.span, -office.span)) });
   tv = createOfficeTv({
     THREE, model: officeModel, container, fetchTv: opts.fetchTv, invalidate, reducedMotion,
+    onMeeting: record => discussion.receiveMeeting(record, Date.now() + clockOffset),
     beforeOpen() { closeProfile(); instagram.minimize(); },
     active: () => room === office && !switching && result.hidden,
   });

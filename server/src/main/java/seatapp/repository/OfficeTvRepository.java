@@ -13,7 +13,8 @@ public interface OfficeTvRepository extends JpaRepository<OfficeTvEntry, String>
 
     @Query("""
         select new seatapp.entity.OfficeTvSummary(e.kind, e.publishedAt, e.measuredAt, e.title, e.views,
-          e.reach, e.likes, e.comments, e.saved, e.shares, case when e.thumbnail is null then false else true end)
+          e.reach, e.likes, e.comments, e.saved, e.shares, e.series, e.avgWatchMs, e.durationMs, e.skipRateBps,
+          case when e.thumbnail is null then false else true end)
         from OfficeTvEntry e where e.measuredAt >= ?1 order by e.publishedAt desc, e.kind asc
         """)
     List<OfficeTvSummary> summaries(long since);

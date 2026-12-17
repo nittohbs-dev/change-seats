@@ -23,6 +23,11 @@ public class OfficeTvEntry {
     public Long comments;
     public Long saved;
     public Long shares;
+    @Column(length = 4)
+    public String series;
+    public Integer avgWatchMs;
+    public Integer durationMs;
+    public Integer skipRateBps;
     @Column(length = 100 * 1024)
     public byte[] thumbnail;
 }

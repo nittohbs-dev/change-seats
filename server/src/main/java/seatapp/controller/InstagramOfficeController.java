@@ -23,6 +23,7 @@ public class InstagramOfficeController {
         var headers = headers(request);
         var workers = office.workers(headers, request.getInputStream());
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .header("X-Office-Strategy", "1")
                 .header("X-Office-Nonce", headers.nonce()).body(workers);
     }
 
