@@ -206,10 +206,11 @@ export async function start(spec) {
       if(mate){
         const talk=ease(v,.51,.62)*(1-ease(v,.89,1));
         const note=b===4?talk:0;
-        mate.act({x:-.384,y:land*.075,z:-.12,yaw:.34,turn:.2*note,
-          reach:.13,wave:.11+.63*note+.09*pulse,open:.12,
+        const join=b===4?arc((v-.57)/.4):0;
+        mate.act({x:-.384,y:land*.075+.19*join,z:-.12,yaw:.34,turn:.2*note,
+          reach:.13+.88*join,wave:.11+.63*note+.09*pulse+.94*join,open:.12+.12*join,
           tilt:.13*land-.13*note,nod:.088*note*sin(t*10),blink:Math.abs(v-.47)<.018});
-        mateShadow(-.384,-.12,0);
+        mateShadow(-.384,-.12,.19*join);
       }
 
       landEffect(b===4?v:1,xHero);
