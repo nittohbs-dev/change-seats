@@ -27,7 +27,47 @@ const tasks = [
   ['読者目線', '何が知りたいかな？', '初めて見てもわかる？', '難しい言葉は避けよう', '感想を聞くのもいいね'],
   ['資料整理', '場所ごとに分けよう', '企画メモはこっち', '見出しをつけよう', '探しやすい順は？'],
   ['紹介文', '仲間の魅力を伝えたいな', '得意な仕事は何かな', '話し方にも個性を', '短く紹介しよう'],
-].map(([role, ...lines]) => ({ role, lines: lines.map(line => role + '｜' + line) }));
+].map(([role, ...lines]) => ({ role, lines }));
+
+// 同じ仕事でも、目の付けどころ（S/N）と判断の基準（T/F）を変える。
+const perspectives = {
+  構図: { S: '机の端が少し切れてるな', N: '扉の向こうも想像できる構図は？', T: '視線はどこに集まるかな', F: 'この距離だと親しみが湧くね' },
+  原稿案: { S: '机に並んだ道具から書こう', N: '一日の物語にできそう', T: '結論を先に出してみよう', F: '話しかけるように書きたいな' },
+  分析準備: { S: '曜日と時刻を記録しよう', N: '何か共通点が見えるかも', T: '比べる条件をそろえよう', F: '心に残った感想も拾いたいな' },
+  企画: { S: 'いつもの朝礼を取り上げよう', N: '机がしゃべったら何て言うかな？', T: '企画の狙いを一つに絞ろう', F: 'みんなの好きな場所を聞きたいな' },
+  校正: { S: '句読点を一つずつ確認しよう', N: '別の意味にも読めそうだな', T: '前後で話が矛盾してないかな', F: 'この表現、少しきついかな？' },
+  撮影場所: { S: '窓までの距離を測ろう', N: '意外な場所から撮れないかな', T: '移動が少ない順に回ろう', F: 'みんなが自然に笑える場所は？' },
+  見出し: { S: '写真に写る物の名前を使おう', N: '続きが気になる言葉って何だろう', T: '一行で要点が伝わるかな', F: '思わず笑顔になる題名がいいな' },
+  振り返り: { S: '前回のメモを読み返そう', N: '別の仕事にも生かせそう', T: 'うまくいった理由を探ろう', F: '助けてもらった場面を残そう' },
+  取材準備: { S: '実際の作業を見せてもらおう', N: 'これからの夢も聞きたいな', T: '答えが重なる質問をまとめよう', F: '最初は話しやすい質問から' },
+  写り込み: { S: '窓の反射も見ておこう', N: '意外な所に映るとしたら？', T: '四隅から順番に見直そう', F: '写って困る人はいないかな' },
+  光の調整: { S: '手元の影が濃いなあ', N: '影を主役にするのもありかも', T: '同じ位置で明るさを比べよう', F: '表情がやわらかく見えるね' },
+  タグ候補: { S: '地名の表記を確かめよう', N: 'この写真から何を連想する？', T: '重複している言葉を省こう', F: '地元の人になじみのある言葉は？' },
+  投稿計画: { S: 'カレンダーに候補日を書こう', N: '週ごとにテーマを変えるのは？', T: '準備に何日必要かな', F: '無理のない日程にしたいな' },
+  採用企画: { S: '初日の流れを追ってみよう', N: '一年後の姿を想像できるかな', T: '仕事内容が具体的に伝わる？', F: '初出勤の不安をほぐしたいな' },
+  写真選び: { S: '手元にピントが合ってるね', N: 'この一枚の続きが気になるな', T: '主役がはっきりした方にしよう', F: 'この笑顔につられちゃうな' },
+  並べ替え: { S: '撮った順に並べてみよう', N: '最後の場面から始めるのは？', T: '重なる場面は一枚に絞ろう', F: 'ほっとする一枚で締めたいな' },
+  文章整理: { S: 'この段落だけ長いな', N: '話の流れを図にしてみよう', T: '理由と結果をつなげよう', F: '本人らしい言い回しは残そう' },
+  集計準備: { S: '件数と日付の欄を分けよう', N: '傾向が見えるグラフにしたいな', T: '単位が混ざらないようにしよう', F: '引き継ぐ人が迷わない表にしよう' },
+  会議準備: { S: '資料の枚数を確かめよう', N: '新しい切り口を一つ持ち込もう', T: '議題ごとに時間を配分しよう', F: '全員が話せる時間を作ろう' },
+  写真説明: { S: '手前にある物から書こう', N: '写真の外の音まで伝えたいな', T: '位置関係は正確かな', F: 'この場の温かさを伝えたいな' },
+  画角: { S: 'カメラを少し下げてみよう', N: '小さな分身の目線ならどう見える？', T: '縦と横で見える範囲を比べよう', F: 'みんなの顔が見えるといいな' },
+  読者目線: { S: 'スマホで文字が読めるかな', N: 'この先、何が知りたくなるかな', T: '疑問に答えられてるかな', F: '初めての人も入りやすいかな' },
+  資料整理: { S: '日付の古い順に重ねよう', N: '別々の企画に共通点があるぞ', T: '検索しやすい名前にそろえよう', F: '次に使う人へ付箋を残そう' },
+  紹介文: { S: '普段の仕事ぶりを例にしよう', N: 'まだ知られていない一面は？', T: '得意なことを一言で表すと？', F: 'あの人の優しさを伝えたいな' },
+};
+
+function deskLine(task, profile, turn, id, round) {
+  if (!profile) return task.lines[round];
+  if (round === 1) return task.lines[1];
+  if (round === 3) return profile.approach === 'J' ? task.lines[3] : task.lines[2];
+  // 満席では各席の出番は1分に1回。最初のひと言でも毎回違う面が出るようにする。
+  const view = perspectives[task.role];
+  const first = hash32(turn, id, 89) % 3;
+  if (round === 2) return first === 2 ? view[profile.focus] : view[profile.decision];
+  if (first === 0) return profile.thought;
+  return first === 1 ? view[profile.focus] : view[profile.decision];
+}
 
 function free(f) {
   return f && !f.consulting && !f.battling && !f.notice && !f.taskLine && !f.tourLine &&
@@ -60,7 +100,14 @@ export function createRoutine(figures, discussion) {
       tried = true;
       // 4分ごと。対面相談に出る2人以外は通常通り。途中参加なら次の機会を待つ。
       if (turn % 4 === 0 && canMeet && !discussion.active() && now - start < 2000) {
-        const pair = order.slice(order.length > 2 ? 1 : 0).filter(p => p.since <= start && free(figures.get(p.id))).slice(0, 2);
+        // 先頭が相談を持ちかける。机の当番や経路は動かさず、誰にでも機会が残る重みで選ぶ。
+        const rank = p => {
+          const social = figures.get(p.id).personality?.social;
+          return hash32(turn, p.id, 83) / (social === 'E' ? 1.4 : social === 'I' ? 0.8 : 1);
+        };
+        const pair = order.slice(order.length > 2 ? 1 : 0)
+          .filter(p => p.since <= start && free(figures.get(p.id)))
+          .sort((a, b) => rank(a) - rank(b)).slice(0, 2);
         if (pair.length === 2) discussion.startRoutine(pair.map(p => p.id), Math.floor(turn / 4) % 3, start);
       }
     }
@@ -88,10 +135,14 @@ export function createRoutine(figures, discussion) {
       const work = f.routine ??= {};
       const task = tasks[(turn + id - 1) % tasks.length];
       work.role = task.role;
-      work.line = speak && Math.floor(i / 2) === slot % groups ? task.lines[Math.floor(slot / groups)] : '';
+      work.line = speak && Math.floor(i / 2) === slot % groups
+        ? task.role + '｜' + deskLine(task, f.personality, turn, id, Math.floor(slot / groups)) : '';
       work.papers = 0.15 + 0.64 * Math.min(1, elapsed / 42500, (TURN_MS - elapsed) / 14500);
       // 読み合わせの時にキーボードから手を離して資料に体を向ける。
-      work.read = Math.max(0, Math.min(1, (time - 8300) / 850, (13200 - time) / 850));
+      // Jは早めに確認し、Pは手を動かしてから。Sは資料を少し長く読み込む。
+      const startRead = f.personality ? (f.personality.approach === 'J' ? 6200 : 9000) : 8300;
+      const duration = f.personality ? (f.personality.focus === 'S' ? 5900 : 4000) : 4900;
+      work.read = Math.max(0, Math.min(1, (time - startRead) / 850, (startRead + duration - time) / 850));
     }
   }
   return { prepare, apply };

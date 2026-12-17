@@ -49,7 +49,7 @@ h1 { font-size: 17px; margin: 0; text-align: center; }
 
 label { display: block; font-size: 13px; color: var(--muted); margin: 12px 0 4px; }
 
-input[type="text"], input[type="password"], textarea {
+input[type="text"], input[type="password"], textarea, #mbti {
   width: 100%;
   padding: 10px 12px;
   font-size: 15px;
@@ -59,7 +59,10 @@ input[type="text"], input[type="password"], textarea {
   border-radius: 8px;
 }
 textarea { font-family: inherit; line-height: 1.5; resize: vertical; }
-input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+input:focus, textarea:focus, #mbti:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+#mbti { font-family: inherit; }
+#mbti-preview { margin: 6px 0 0; font-size: 13px; color: #07665f; }
+#mbti-note { margin-top: 2px; color: #71645c; }
 
 .readonly-box {
   padding: 10px 12px;
@@ -395,6 +398,28 @@ body.login .card {
   border-right: 1px solid #e3d5c3;
   border-bottom: 1px solid #e3d5c3;
   transform: translateX(-50%) rotate(45deg);
+}
+
+/* 分身の心の声は、小さな丸を連ねて会話の吹き出しと区別する。 */
+.speech.thought {
+  bottom: 29px;
+  max-width: min(260px, 80vw);
+  color: #134a44;
+  background: #effdf8;
+  border: 1px solid #61ab9b;
+  border-radius: 18px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.speech.thought::after {
+  bottom: -8px;
+  width: 7px;
+  height: 7px;
+  border: 1px solid #61ab9b;
+  border-radius: 50%;
+  background: #effdf8;
+  box-shadow: -5px 7px 0 -2px #effdf8, -5px 7px 0 -1px #61ab9b;
+  transform: none;
 }
 
 /* ---- 2Dの座席配置図（真上から見た図） ---- */

@@ -25,6 +25,10 @@ public class Account {
     @Column(length = 100)
     public String name = "";
 
+    /** 分身のMBTI（任意）。列を追加する前のアカウントの null も未設定として扱う。 */
+    @Column(length = 4)
+    public String mbti = "";
+
     /** 現状の個人の課題（任意） */
     @Column(length = 200)
     public String issue = "";

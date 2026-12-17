@@ -2,7 +2,9 @@ package seatapp.service;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -84,6 +86,7 @@ public class AccountService {
     /** 選べるコスチュームとキャラクター（画面の office-avatar.js と同じにする） */
     public static final Set<String> COSTUMES = Set.of("none", "suit", "chef", "ninja");
     public static final Set<String> AVATARS = Set.of(Account.DEFAULT_AVATAR, "komugi", "shizuku", "momone", "ren");
+    private static final Pattern MBTI = Pattern.compile("[EI][SN][TF][JP]", Pattern.CASE_INSENSITIVE);
 
     /** 保存されたコスチューム（前からあるアカウント・知らない値は none） */
     public static String costumeOf(Account a) {
@@ -92,6 +95,19 @@ public class AccountService {
 
     public static String avatarOf(Account a) {
         return a != null && a.avatar != null && AVATARS.contains(a.avatar) ? a.avatar : Account.DEFAULT_AVATAR;
+    }
+
+    public static String mbtiOf(Account a) {
+        return a != null && a.mbti != null && MBTI.matcher(a.mbti).matches() ? a.mbti.toUpperCase(Locale.ROOT) : "";
+    }
+
+    /** 席決めとプロフィールで共通。MBTIは未送信なら維持、空欄なら解除する。 */
+    private static void setNameAndMbti(Account a, String name, String mbti) {
+        a.name = Validators.required(name, Validators.NAME_MAX);
+        if (mbti == null) return;
+        String type = mbti.strip();
+        if (!type.isEmpty() && !MBTI.matcher(type).matches()) throw new ApiException(400, "E-14");
+        a.mbti = type.toUpperCase(Locale.ROOT);
     }
 
     /** 名前・課題・取り組みを保存する（変更するまで残る）。課題と取り組みは任意。 */
@@ -105,11 +121,16 @@ public class AccountService {
         return saveProfile(id, name, issue, effort, costume, null);
     }
 
-    /** コスチュームとキャラクターは独立して保存する。空欄・未指定の項目は以前の選択を維持する。 */
     @Transactional
     public Account saveProfile(String id, String name, String issue, String effort, String costume, String avatar) {
+        return saveProfile(id, name, issue, effort, costume, avatar, null);
+    }
+
+    /** コスチュームとキャラクターは独立して保存する。空欄・未指定の項目は以前の選択を維持する。 */
+    @Transactional
+    public Account saveProfile(String id, String name, String issue, String effort, String costume, String avatar, String mbti) {
         Account a = get(id);
-        a.name = Validators.required(name, Validators.NAME_MAX);
+        setNameAndMbti(a, name, mbti);
         a.issue = Validators.optional(issue, Validators.LONG_MAX);
         a.effort = Validators.optional(effort, Validators.LONG_MAX);
         if (costume != null && !costume.isBlank()) {
@@ -123,11 +144,11 @@ public class AccountService {
         return accounts.save(a);
     }
 
-    /** 席決めの時の名前だけを保存する */
+    /** 席決めの時の名前とMBTIを保存する */
     @Transactional
-    public Account saveName(String id, String name) {
+    public Account saveNameAndMbti(String id, String name, String mbti) {
         Account a = get(id);
-        a.name = Validators.required(name, Validators.NAME_MAX);
+        setNameAndMbti(a, name, mbti);
         return accounts.save(a);
     }
 }
