@@ -215,6 +215,18 @@ class InstagramWriterTests {
     }
 
     @Test
+    void 撮影者が名乗り進捗は執筆を担当した別席へ送る() throws Exception {
+        var process = fixture(replyEvents(Map.of("observation", OBSERVATION, "body", BODY)), 0);
+        var codex = cli(command -> process, Duration.ofSeconds(3));
+        var draft = codex.writeForPhotographer("nukumo", 2, List.of(), new InstagramTeam.Member(9L, "ren"),
+                InstagramJpeg.read(photo()));
+        assertThat(draft.caption()).startsWith("ぬくもです。").doesNotContain("レンです。");
+        assertThat(draft.instruction()).contains("ぬくも").doesNotContain("レン", "9番席");
+        Mockito.verify(events).social("ren", "CODEX_ANALYZING", null, 9L);
+        Mockito.verifyNoMoreInteractions(events);
+    }
+
+    @Test
     void 自動原稿では公開する写真と同じバイトを渡し履歴は集計だけに絞る() throws Exception {
         var jpeg = InstagramJpeg.read(photo());
         var process = fixture(replyEvents(Map.of("observation", OBSERVATION, "body", BODY)), 0);

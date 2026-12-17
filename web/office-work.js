@@ -79,6 +79,7 @@ const day = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'nu
 const time = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', timeStyle: 'medium', hourCycle: 'h23' });
 const actor = id => AVATARS.find(a => a.id === id);
 const starts = {
+  CAPTURING: 'オフィスの撮影を開始',
   CHECKING: '投稿先の確認を開始', WRITING: '投稿文の作成を開始', CODEX_ANALYZING: 'Codexが写真の分析を開始',
   PREPARING: '写真の準備を開始', PUBLISHING: 'Instagramへの投稿を開始', ANALYZING: '投稿への反応の分析を開始',
 };
@@ -181,11 +182,13 @@ export function openOfficePanel(panel, member, { fetchWork, fetchPerson }, close
       const entry = el('div', 'ow-entry');
       const label = starts[item.kind] || messageFor(item.kind, item.delta);
       const text = el('div', 'ow-text', label);
+      const shared = item.kind === 'PHOTO_USED' || item.kind === 'DRAFT_USED';
       if (item.partnerAvatar && actor(item.partnerAvatar))
-        text.append(el('small', 'ow-muted', actor(item.partnerAvatar).name + 'と共同で担当'));
+        text.append(el('small', 'ow-muted', shared ? '投稿担当　' + actor(item.partnerAvatar).name :
+          actor(item.partnerAvatar).name + 'と共同で担当'));
       entry.append(el('time', '', time.format(item.at)), text);
       if (item.kind === 'FAILED' || item.kind === 'UNKNOWN') entry.classList.add('warning');
-      const expires = item.at + 120000 - now();
+      const expires = item.at + ({ CAPTURING: 30000, CHECKING: 10000 }[item.kind] ?? 120000) - now();
       if (item === items[0] && starts[item.kind] && expires > 0) {
         entry.classList.add('active');
         text.firstChild.textContent = messageFor(item.kind, item.delta);
@@ -195,7 +198,7 @@ export function openOfficePanel(panel, member, { fetchWork, fetchPerson }, close
         }, expires);
       }
       list.append(entry);
-      if (item.kind !== 'PUBLISHED' ||
+      if ((!shared && item.kind !== 'PUBLISHED') ||
           !(item.photo || item.caption || item.observation || item.instruction || item.guidance)) continue;
       // 最新の成果物だけを開く。過去の写真は各行を開いたときに初めて取得する。
       if (reports.has(item.id)) {

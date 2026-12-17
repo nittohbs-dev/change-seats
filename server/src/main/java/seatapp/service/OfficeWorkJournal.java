@@ -1,7 +1,9 @@
 package seatapp.service;
 
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -53,19 +55,35 @@ public class OfficeWorkJournal {
     }
 
     @Transactional
-    public void report(long seatId, String avatar, long publishedAt, String observation, String guidance,
-                       String caption, String instruction, byte[] thumbnail) {
-        var actor = check(seatId, avatar, publishedAt);
-        if (entries.existsByPublishedAt(publishedAt)) return;
+    public Map<InstagramTeam.Member, String> report(InstagramOffice.Report report, byte[] thumbnail) {
+        var actor = check(report.seatId(), report.avatar(), report.publishedAt());
+        if (entries.existsByPublishedAt(report.publishedAt())) return Map.of();
         // 通知の表示順はAWSの受信時刻で統一し、投稿PCとの時計のずれで完了が前後しないようにする。
-        var row = new OfficeWorkEntry(actor.getAccountId(), avatar, System.currentTimeMillis(), "PUBLISHED", null, null);
-        row.publishedAt = publishedAt;
-        row.observation = observation;
-        row.guidance = guidance;
-        row.caption = caption;
-        row.instruction = instruction;
+        var row = new OfficeWorkEntry(actor.getAccountId(), report.avatar(), System.currentTimeMillis(), "PUBLISHED", null, null);
+        row.publishedAt = report.publishedAt();
+        row.observation = report.observation();
+        row.guidance = report.guidance();
+        row.caption = report.caption();
+        row.instruction = report.instruction();
         row.thumbnail = thumbnail;
         entries.save(row);
+        var linked = new LinkedHashMap<InstagramTeam.Member, String>();
+        link(row, report.photographer(), "PHOTO_USED", linked);
+        link(row, report.writer(), "DRAFT_USED", linked);
+        return linked;
+    }
+
+    private void link(OfficeWorkEntry report, InstagramTeam.Member member, String kind,
+                      Map<InstagramTeam.Member, String> linked) {
+        if (member == null) return;
+        // 送信中に退席した人には紐付けず、他の人の確定した成果物は残す。
+        var actor = entries.actor(member.seatId()).orElse(null);
+        if (actor == null || !avatarOf(actor).equals(member.avatar())
+                || actor.getSeatedAt().toEpochMilli() > report.publishedAt) return;
+        var item = new OfficeWorkEntry(actor.getAccountId(), member.avatar(), report.occurredAt, kind, null, report.avatar);
+        item.reportItemId = report.itemId;
+        entries.save(item);
+        linked.put(member, kind);
     }
 
     @Transactional(readOnly = true)

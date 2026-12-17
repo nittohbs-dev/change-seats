@@ -272,15 +272,15 @@ public class InstagramAutomation {
     @Scheduled(cron = "0 0-14 9-17 * * *", zone = "Asia/Tokyo")
     public void runDue() {
         // 常駐モードではAWSから現在の席を再確認できる撮影処理だけが公開に進める。
-        if (background.isEmpty()) runSlot(null, null);
+        if (background.isEmpty()) runSlot(null, null, null);
     }
 
-    void runBackgroundDue(long photoOpenAt, BooleanSupplier stillCurrent) {
-        if ("publish".equals(background) && stillCurrent != null && writesFromPhoto() && instagram.usesRelay())
-            runSlot(photoOpenAt, stillCurrent);
+    void runBackgroundDue(long photoOpenAt, InstagramTeam team, BooleanSupplier stillCurrent) {
+        if ("publish".equals(background) && team != null && stillCurrent != null && writesFromPhoto() && instagram.usesRelay())
+            runSlot(photoOpenAt, team, stillCurrent);
     }
 
-    private void runSlot(Long photoOpenAt, BooleanSupplier stillCurrent) {
+    private void runSlot(Long photoOpenAt, InstagramTeam team, BooleanSupplier stillCurrent) {
         long now = clock.millis();
         Slot slot = slots(now).stream().filter(s -> s.due(now)).findFirst().orElse(null);
         if (slot == null || !instagram.preview().enabled() || !photoConfigValid() || !writer.isReady()
@@ -295,6 +295,11 @@ public class InstagramAutomation {
         // 同じアカウント・同じ日時の行は全サーバーで1つ。確定した実行枠は削除・再利用しない。
         var row = new InstagramPost(slot.id(), instagram.userId());
         row.avatar = assignment == null ? actor(slot) : assignment.getAvatar();
+        var source = new InstagramTeam.Member(seatId, row.avatar);
+        if (team != null && !source.equals(team.photographer())) return;
+        var author = team == null ? source : team.writer();
+        var publisher = team == null ? source : team.publisher();
+        var responsible = publisher;
         row.stage = Stage.CHECKING;
         try {
             row = history.saveAndFlush(row);
@@ -304,11 +309,12 @@ public class InstagramAutomation {
         InstagramWriter.PhotoDraft draft = null;
         UUID publicPhoto = null;
         try {
-            instagram.announce(row.avatar, seatId, "CHECKING");
+            instagram.announce(publisher.avatar(), publisher.seatId(), "CHECKING");
             instagram.verify(writesFromPhoto() ? photoTarget : instagram.preview().username());
+            responsible = author;
             row.stage = Stage.WRITING;
             row = history.saveAndFlush(row);
-            instagram.announce(row.avatar, seatId, "WRITING");
+            instagram.announce(author.avatar(), author.seatId(), "WRITING");
             var posts = instagram.writerHistory();
             String caption;
             byte[] jpeg = null;
@@ -320,7 +326,8 @@ public class InstagramAutomation {
                         || photo.jpeg == null || photo.jpeg.length == 0)
                     throw new IllegalStateException();
                 jpeg = photo.jpeg;
-                draft = writer.writeFromPhoto(row.avatar, slot.day(), posts, seatId, jpeg);
+                draft = author.equals(source) ? writer.writeFromPhoto(row.avatar, slot.day(), posts, seatId, jpeg)
+                        : writer.writeForPhotographer(row.avatar, slot.day(), posts, author, jpeg);
                 caption = draft.caption();
             } else {
                 caption = writer.write(row.avatar, slot.day(), posts, seatId);
@@ -329,9 +336,11 @@ public class InstagramAutomation {
                     || posts.stream().anyMatch(p -> caption.equals(p.caption())))
                 throw new IllegalStateException();
             if (stillCurrent != null && !stillCurrent.getAsBoolean()) throw new IllegalStateException();
+            if (team != null) instagram.announce(author.avatar(), author.seatId(), "CODEX_DONE");
+            responsible = publisher;
             row.stage = Stage.PREPARING;
             row = history.saveAndFlush(row);
-            instagram.announce(row.avatar, seatId, "PREPARING");
+            instagram.announce(publisher.avatar(), publisher.seatId(), "PREPARING");
             publicPhoto = instagram.usesRelay() ? instagram.relayImage(jpeg) : photoId;
             String container = instagram.prepareImage(row.avatar, caption, publicPhoto);
             if (stillCurrent != null) {
@@ -344,7 +353,7 @@ public class InstagramAutomation {
             if (!slot.due(clock.millis())) {
                 row.stage = Stage.SKIPPED;
             } else {
-                instagram.announce(row.avatar, seatId, "PUBLISHING");
+                instagram.announce(publisher.avatar(), publisher.seatId(), "PUBLISHING");
                 row.mediaId = instagram.publishPrepared(container);
                 row.caption = caption;
                 row.publishedAt = clock.millis();
@@ -361,15 +370,16 @@ public class InstagramAutomation {
         try {
             history.saveAndFlush(row);
         } catch (RuntimeException failed) {
-            instagram.announce(row.avatar, seatId, row.stage == Stage.SKIPPED ? "FAILED" : "UNKNOWN");
+            instagram.announce(responsible.avatar(), responsible.seatId(), row.stage == Stage.SKIPPED ? "FAILED" : "UNKNOWN");
             throw failed;
         }
         // Instagramの公開結果がDBに確定した後、常駐版だけが公開済みの1枚と原稿の作成内容を共有する。
         if (stillCurrent != null && row.stage == Stage.PUBLISHED && draft != null && publicPhoto != null) {
-            instagram.announcePublished(new InstagramOffice.Report(seatId, row.avatar, row.publishedAt,
-                    draft.observation(), draft.guidance(), row.caption, draft.instruction(), publicPhoto), clock.millis());
+            instagram.announcePublished(new InstagramOffice.Report(publisher.seatId(), publisher.avatar(), row.publishedAt,
+                    draft.observation(), draft.guidance(), row.caption, draft.instruction(), publicPhoto,
+                    source.equals(publisher) ? null : source, author.equals(publisher) ? null : author), clock.millis());
         } else {
-            instagram.announce(row.avatar, seatId, row.stage == Stage.SKIPPED ? "FAILED" : row.stage.name());
+            instagram.announce(responsible.avatar(), responsible.seatId(), row.stage == Stage.SKIPPED ? "FAILED" : row.stage.name());
         }
         if (stillCurrent != null)
             org.slf4j.LoggerFactory.getLogger(InstagramAutomation.class).info("Instagram自動投稿の結果 {}", row.stage);

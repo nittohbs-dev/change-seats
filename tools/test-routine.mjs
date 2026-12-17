@@ -77,40 +77,78 @@ test('無人なら休止。途中出勤・退勤に対応し、時間がたつ�
   o.join(1, start + 2000);
   o.frame(start + 2010);
   assert.deepEqual(o.workers(), [1]);
+  const first = o.figures.get(1).routine.role;
   o.join(4, start + 5000);
   o.frame(start + 5010);
-  assert.equal(o.workers().length, 1);
-  const people = new Set();
+  assert.deepEqual(o.workers(), [1, 4]);
+  assert.equal(o.figures.get(1).routine.role, first);
+  assert.notEqual(o.figures.get(4).routine.role, first);
+  const roles = new Set();
   for (let n = 1; n <= 12; n++) {
     o.frame(minute(n), { canMeet: false });
-    assert.equal(o.workers().length, 1);
-    people.add(o.workers()[0]);
+    assert.deepEqual(o.workers(), [1, 4]);
+    roles.add(o.figures.get(1).routine.role);
   }
-  assert.deepEqual(people, new Set([1, 4]));
-  const [leaving] = o.workers();
-  o.leave(leaving);
+  assert.equal(roles.size, 12);
+  const remaining = o.figures.get(4).routine.role;
+  o.leave(1);
   o.frame(minute(12) + 200);
-  assert.deepEqual(o.workers(), [leaving === 1 ? 4 : 1]);
-  o.leave(o.workers()[0]);
+  assert.deepEqual(o.workers(), [4]);
+  assert.equal(o.figures.get(4).routine.role, remaining);
+  o.leave(4);
   assert.equal(o.frame(minute(16)).size, 0);
   assert.deepEqual(o.meetings, []);
 });
 
-test('人数に応じて当番は最大3人。机でのセリフは時間をずらし、ほかの人も歩き続ける', () => {
-  for (const [size, expected] of [[5, 1], [6, 2], [11, 3], [24, 3]]) {
+test('着席中は全員に別々の仕事を割り振る。机でのセリフは最大2人で、途中で離席しても担当は変わらない', () => {
+  for (const size of [2, 5, 6, 11, 24]) {
     const o = office(seats.seats.slice(0, size).map(s => s.id));
+    const roles = new Map();
     let walked = false;
     for (let ms = 0; ms < TURN_MS; ms += 1000) {
       const poses = o.frame(minute(1) + ms);
       if ([...poses.values()].some(p => p.state === 'walk')) walked = true;
       const workers = o.workers();
-      if (ms === 0) assert.equal(workers.length, expected);
-      assert.ok(workers.length > 0 && workers.length <= expected);
-      assert.ok(workers.filter(id => o.figures.get(id).routine.line).length <= 1);
-      for (const id of workers) assert.equal(poses.get(id).state, 'sit');
+      const speakers = workers.filter(id => o.figures.get(id).routine.line);
+      if (ms === 0) {
+        assert.equal(workers.length, size);
+        assert.equal(speakers.length, 2);
+        for (const id of workers) roles.set(id, o.figures.get(id).routine.role);
+        assert.equal(new Set(roles.values()).size, size);
+      }
+      assert.ok(workers.length > 0);
+      assert.ok(speakers.length <= 2);
+      for (const [id, p] of poses) {
+        const job = o.figures.get(id).routine;
+        if (p.state !== 'sit' || p.hidden || p.angry || p.kaiju) {
+          assert.ok(!job);
+          continue;
+        }
+        assert.equal(job.role, roles.get(id));
+        if (job.line) {
+          assert.ok(job.line.startsWith(job.role + '｜'));
+          assert.doesNotMatch(job.line, /投稿しました|投稿中|撮影中|分析中|フォロワー|いいね|計測済み|件増/);
+        }
+      }
     }
     assert.ok(walked);
   }
+});
+
+test('満席でも着席を続ける全員に1分以内に発言の番が回る', () => {
+  const list = seats.seats.map(({ id }) => ({ id, since: 0 }));
+  const figures = new Map(list.map(({ id }) => [id, {}]));
+  const routine = createRoutine(figures, null);
+  const poses = nav.sitting(list);
+  const spoken = new Set();
+  routine.prepare(list, start, false, false);
+  for (let ms = 0; ms < TURN_MS; ms += 5000) {
+    routine.apply(poses, start + ms, false);
+    for (const [id, { routine: work }] of figures) {
+      if (work.line) spoken.add(id);
+    }
+  }
+  assert.deepEqual(spoken, new Set(figures.keys()));
 });
 
 test('短いセリフを4回。間に資料を読み、積み上がった紙と付箋を片付けて退勤する', () => {
@@ -166,12 +204,13 @@ test('4分ごとに2名が1回だけ相談し、会議室とテレキューブ2�
 });
 
 test('実業務、手動デモ、撮影中の人を優先し、開始機会を逃しても途中で相談を始めない', () => {
-  for (const job of [{ taskLine: '撮影中' }, { tourLine: '見本' }, { print: {} }, { shotTime: 0 },
+  for (const job of [{ taskLine: '撮影中' }, { tourLine: '見本' }, { print: {} }, { shotTime: 0 }, { remoteShot: {} },
       { notice: { kind: 'WRITING' } }, { consulting: true }, { paperLevel: 0 }, { battling: true }]) {
     const o = office([1, 4]);
     Object.assign(o.figures.get(1), job);
     o.frame(start);
     assert.deepEqual(o.workers(), [4]);
+    assert.equal(o.figures.get(4).routine.line, '');
     assert.equal(o.meetings.length, 0);
   }
   const o = office([1, 4]);
@@ -179,6 +218,24 @@ test('実業務、手動デモ、撮影中の人を優先し、開始機会を�
   o.frame(start + 800);
   o.frame(minute(4) + 3000);
   assert.equal(o.meetings.length, 0);
+});
+
+test('実際の撮影に入る間も、別のメンバーは担当を維持して手元の仕事を続ける', () => {
+  const o = office([1, 4]);
+  const t = minute(1);
+  o.frame(t);
+  const [a, b] = [o.figures.get(1), o.figures.get(4)];
+  const [photo, other] = [a.routine.role, b.routine.role];
+  a.remoteShot = {};
+  o.frame(t + 100);
+  assert.equal(a.routine, null);
+  assert.equal(b.routine.role, other);
+  assert.ok(b.routine.papers > 0);
+  assert.equal(b.routine.line, '');
+  a.remoteShot = null;
+  o.frame(t + 300);
+  assert.equal(a.routine.role, photo);
+  assert.ok(b.routine.line.startsWith(other + '｜'));
 });
 
 test('怪獣戦は机の当番と相談に優先し、戦闘参加の名簿は変えない', () => {

@@ -1,18 +1,37 @@
 import { TURN_MS, hash32 } from './office-nav.js';
 
 // 出勤者のいる間の演出。実際の撮影、原稿作成や計測の通知とは別に扱う。
-// 1分の担当時間を4つに分け、短いセリフの間も手元の作業と書類の整理を続ける。
+// 24席分の小さな仕事。出勤や離席に関係なく、その1分間は同じ席が同じ仕事を持つ。
 const tasks = [
-  ['次の一枚、どこで撮ろう？', '窓際の光もいいな', '構図をメモしよう', '撮影候補をまとめよう'],
-  ['写真の見どころを探そう', '一番伝えたいことは…', '書き出しは短くしよう', '声に出して読み直そう'],
-  ['紹介したい場所を整理中', '休憩室も候補に入れよう', '写真の順番を考えよう', '付箋で分けておこう'],
-  ['次のテーマを考えよう', '働く机を紹介しようかな', '読んだ人に何を聞こう？', '企画メモを整理中'],
-  ['写真と文章を見比べよう', '写り込みも気をつけよう', '誤字がないか見直そう', 'メモをまとめておこう'],
-];
+  ['構図', '次は窓際からかな？', '目線を下げてみよう', '奥行きもほしいな', '構図をメモしよう'],
+  ['原稿案', '一番伝えたいことは…', '書き出しは短く', '会話風はどうかな', '声に出してみよう'],
+  ['分析準備', '何を比べよう？', '時間帯で分けよう', '反応を記す欄もいるね', '比較表を用意しよう'],
+  ['企画', '次のテーマを考え中', '働く机を紹介する？', '休憩室もいいな', '企画メモをまとめよう'],
+  ['校正', '誤字に気をつけよう', '表記もそろえよう', '改行はここかな', '最後に読み直そう'],
+  ['撮影場所', '候補を地図に描こう', '入り口も候補だね', '窓からの眺めは？', '撮る順を考えよう'],
+  ['見出し', '一言で表すと？', '短い題名にしよう', '問いかけもいいな', '候補を並べてみよう'],
+  ['振り返り', '次に試したいことは？', '改善点を整理しよう', '続けたい工夫もメモ', '相談用にまとめよう'],
+  ['取材準備', '誰に話を聞こう？', '仕事のこだわりは？', '質問を絞ろう', '聞きたい順に並べよう'],
+  ['写り込み', '机の書類に注意だね', '名札も気をつけよう', '画面も要注意だね', '確認項目をまとめよう'],
+  ['光の調整', '逆光にならないかな', '影の向きも大事だね', '午後の光もいいな', '明るい場所をメモ'],
+  ['タグ候補', '関連する言葉は？', '地域の名前もいいな', '似たものはまとめよう', '候補を絞ろう'],
+  ['投稿計画', '候補日を並べよう', '朝はどんな話題かな', '昼のテーマは？', '予定表を整えよう'],
+  ['採用企画', '職場の魅力って何だろう', '新人目線で考えよう', '一日の紹介はどう？', '聞かれそうなことは？'],
+  ['写真選び', '表情を大切にしよう', '背景も見ておこう', '見どころはどこかな', '選ぶ基準をメモ'],
+  ['並べ替え', '最初の一枚は何にする？', '場面をつなげよう', '締めは集合写真かな', '順番を見直そう'],
+  ['文章整理', '長い一文を分けよう', '同じ言葉が続いてない？', '語尾も工夫しよう', '流れを確かめよう'],
+  ['集計準備', '日付の欄を作ろう', 'テーマ欄もほしいな', '記録の単位は？', '集計用紙を整えよう'],
+  ['会議準備', '今日の議題を整理中', '決めたいことは？', '資料をそろえよう', '付箋で分けておこう'],
+  ['写真説明', '景色を言葉で表すと？', '主役から説明しよう', '動きも伝えたいな', '簡潔にまとめよう'],
+  ['画角', '全員入るかな？', '少し引くのはどう？', '余白も考えよう', '枠を描いて試そう'],
+  ['読者目線', '何が知りたいかな？', '初めて見てもわかる？', '難しい言葉は避けよう', '感想を聞くのもいいね'],
+  ['資料整理', '場所ごとに分けよう', '企画メモはこっち', '見出しをつけよう', '探しやすい順は？'],
+  ['紹介文', '仲間の魅力を伝えたいな', '得意な仕事は何かな', '話し方にも個性を', '短く紹介しよう'],
+].map(([role, ...lines]) => ({ role, lines: lines.map(line => role + '｜' + line) }));
 
 function free(f) {
   return f && !f.consulting && !f.battling && !f.notice && !f.taskLine && !f.tourLine &&
-    f.shotTime == null && !f.print && f.paperLevel == null;
+    !f.remoteShot && f.shotTime == null && !f.print && f.paperLevel == null;
 }
 
 export function createRoutine(figures, discussion) {
@@ -46,26 +65,29 @@ export function createRoutine(figures, discussion) {
   }
 
   function apply(poses, now, battle) {
-    let active = 0;
-    const max = Math.min(3, Math.ceil(order.length / 5));
-    for (const { id } of order) {
+    // 吹き出しだけは5秒ずつ交代で最大2人。実際の業務や打ち合わせがあれば手元の作業だけを続ける。
+    const ms = now - start, slot = Math.floor(ms / 5000);
+    const groups = Math.max(3, Math.ceil(order.length / 2));
+    const speak = !battle && ms % 5000 < 3600 && !order.some(p => !free(figures.get(p.id)));
+    for (let i = 0; i < order.length; i++) {
+      const { id } = order[i];
       const f = figures.get(id);
       if (!f) continue;
       const pose = poses.get(id);
-      if (battle || active >= max || !free(f) || pose?.state !== 'sit' || pose.hidden || pose.angry || pose.kaiju) {
+      if (battle || !free(f) || pose?.state !== 'sit' || pose.hidden || pose.angry || pose.kaiju) {
         f.routine = null;
         continue;
       }
-      const elapsed = (now - start + active * 5000) % TURN_MS;
-      const step = Math.floor(elapsed / 15000);
+      // 紙の描画を更新するタイミングは従来と同じ3通りに抑える。
+      const elapsed = (ms + ((id - 1) % 3) * 5000) % TURN_MS;
       const time = elapsed % 15000;
       const work = f.routine ??= {};
-      const lines = tasks[hash32(turn, id, 37) % tasks.length];
-      work.line = time < 3600 ? lines[step] : '';
+      const task = tasks[(turn + id - 1) % tasks.length];
+      work.role = task.role;
+      work.line = speak && Math.floor(i / 2) === slot % groups ? task.lines[Math.floor(slot / groups)] : '';
       work.papers = 0.15 + 0.64 * Math.min(1, elapsed / 42500, (TURN_MS - elapsed) / 14500);
       // 読み合わせの時にキーボードから手を離して資料に体を向ける。
       work.read = Math.max(0, Math.min(1, (time - 8300) / 850, (13200 - time) / 850));
-      active++;
     }
   }
   return { prepare, apply };

@@ -35,7 +35,8 @@ public class EventBus {
     void connectOffice(InstagramOfficeClient office) {
         if (office.enabled()) this.office = office;
     }
-    private static final Set<String> SOCIAL = Set.of("PHOTO", "CHECKING", "WRITING", "PREPARING", "PUBLISHING",
+    private static final Set<String> SOCIAL = Set.of("CAPTURING", "PHOTO", "CHECKING", "WRITING", "CODEX_DONE",
+            "PHOTO_USED", "DRAFT_USED", "PREPARING", "PUBLISHING",
             "PUBLISHED", "FAILED", "UNKNOWN", "ANALYZING", "MEASURED", "LIKES", "FOLLOWERS", "CODEX_ANALYZING");
     record Analysis(String avatar, Long seatId, String partnerAvatar, Long partnerSeatId, long startedAt) {}
 

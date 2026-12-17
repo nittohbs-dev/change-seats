@@ -55,8 +55,35 @@ class OfficeWorkJournalTests {
     }
 
     private void published(long at) {
-        journal.report(1L, "nukumo", at, "窓辺に仲間が2人", "前回好評だった書き出しを試す",
-                "公開されたキャプション", "仲間のしぐさに注目", PHOTO);
+        journal.report(new InstagramOffice.Report(1L, "nukumo", at, "窓辺に仲間が2人", "前回好評だった書き出しを試す",
+                "公開されたキャプション", "仲間のしぐさに注目", UUID.randomUUID()), PHOTO);
+    }
+
+    @Test
+    void 公開後は同じ写真を各担当から本人の履歴IDでのみ参照する() {
+        var a = new Account("staff3", "not-a-secret", false);
+        a.avatar = "ren";
+        accounts.save(a);
+        seats.save(new Seating(a.accountId, 3L, since));
+        var photo = new InstagramTeam.Member(2L, "nukumo");
+        var writer = new InstagramTeam.Member(3L, "ren");
+        var report = new InstagramOffice.Report(1L, "nukumo", System.currentTimeMillis(), "写った仲間", "方針",
+                "公開済み", "指示", UUID.randomUUID(), photo, writer);
+        assertThat(journal.report(report, PHOTO)).containsEntry(photo, "PHOTO_USED").containsEntry(writer, "DRAFT_USED");
+        assertThat(journal.report(report, PHOTO)).isEmpty();
+        assertThat(entries.findAll().stream().filter(e -> e.thumbnail != null)).hasSize(1);
+        var kinds = new String[] {"PUBLISHED", "PHOTO_USED", "DRAFT_USED"};
+        for (int i = 0; i < kinds.length; i++) {
+            long seat = i + 1L;
+            var items = journal.history(seat).items();
+            assertThat(items).hasSize(1);
+            var item = items.getFirst();
+            assertThat(item.kind()).isEqualTo(kinds[i]);
+            assertThat(item.caption()).isEqualTo("公開済み");
+            assertThat(item.photo()).isTrue();
+            assertThat(journal.photo(seat, item.id())).isEqualTo(PHOTO);
+            assertThatThrownBy(() -> journal.photo(seat % 3 + 1, item.id())).isInstanceOf(ApiException.class);
+        }
     }
 
     private static String photoUrl(long seatId, UUID id) {

@@ -419,7 +419,8 @@ export async function createOfficeView(container, opts = {}) {
     if (reducedMotion.matches) jumpTo(view);
     else flyTo(view);
     beforeTask = previous;
-    if (!member.tourLine) setTimeout(() => { if (beforeTask === previous) restoreTaskView(); }, 9000);
+    if (!member.tourLine) setTimeout(() => { if (beforeTask === previous) restoreTaskView(); },
+      member.remoteShot?.preview ? 12500 : 9000);
   }, member => photograph(member, capture), discussion, () => Date.now() + clockOffset);
   const people = new THREE.Group();    // 名前を描く時は、家具を含む部屋全体をたどらず分身だけをたどる
   office.scene.add(people);
@@ -619,9 +620,10 @@ export async function createOfficeView(container, opts = {}) {
     let key = null, text = '';
     // 喧嘩中：2人の吹き出しが重ならないよう、勝つ方 → 負ける方の順に言い合う（喧嘩ごとの番号 key と席IDから決めるので、全端末で同じ）
     const myTurn = pose?.state === 'fight' && (pose.role === 'win' ? pose.t >= 0.3 && pose.t < 2.3 : pose.t >= 2.3 && pose.t < FIGHT_PHASES.throw);
-    const job = f.consulting ? f.meetingLine : f.notice?.text || f.tourLine || f.taskLine || f.routine?.line;
+    const shot = f.remoteShot?.line;
+    const job = f.consulting ? f.meetingLine : shot || f.notice?.text || f.tourLine || f.taskLine || f.routine?.line;
     if (job && !pose?.kaiju && pose?.state !== 'fight' && !pose?.hidden && !pose?.angry) {
-      key = 'ig:' + (f.notice?.tone || 'work') + ':' + job;
+      key = (shot ? 'ig:shot:' : 'ig:') + (f.notice?.tone || 'work') + ':' + job;
       text = job;
     } else if (myTurn) {
       const i = hash32(pose.key, id) % FIGHT_LINES.length;
@@ -648,8 +650,9 @@ export async function createOfficeView(container, opts = {}) {
     if (key === f.said) return;
     f.said = key;
     const working = key?.startsWith('ig:') ?? false;
-    f.bubble.renderOrder = f.label.renderOrder = working ? 2 : 0;
+    f.bubble.renderOrder = f.label.renderOrder = working ? (shot ? 3 : 2) : 0;
     f.speech.classList.toggle('working', working);
+    f.speech.classList.toggle('photographing', working && !!shot);
     f.speech.classList.toggle('discussion', working && !!f.consulting);
     f.speech.classList.toggle('reaction', working && (f.notice?.tone === 'heart' || text.includes('♥')));
     f.speech.classList.toggle('warning', working && f.notice?.tone === 'warn');
@@ -1070,7 +1073,7 @@ export async function createOfficeView(container, opts = {}) {
       for (const [id, f] of figures) {
         const p = poses.get(id);
         if (p) applyPose(f, p, dt);
-        updateShot(f, shotNow);
+        updateShot(f, shotNow, p);
         applySpeech(f, id, nowMs, p);
       }
     }

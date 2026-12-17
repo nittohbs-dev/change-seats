@@ -36,6 +36,8 @@ public class OfficeWorkEntry {
     // 1台の投稿PCが同じ公開結果を再送しても保存は1回だけ。未公開原稿は保存しない。
     @Column(unique = true)
     public Long publishedAt;
+    // 撮影・執筆担当の履歴は公開担当が持つ成果物を参照し、本文や画像は複製しない。
+    public UUID reportItemId;
     @Column(length = 1200)
     public String observation;
     @Column(length = 2000)

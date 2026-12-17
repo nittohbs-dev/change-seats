@@ -148,6 +148,34 @@ class InstagramOfficeTests {
     }
 
     @Test
+    void 三人の業務通知と公開時の署名を照合し未公開の素材を進捗に含めない() {
+        var staff = List.of(worker(1, "ren", "suit"), worker(2, "ren", "none"), worker(3, "komugi", "none"));
+        when(seating.workers()).thenReturn(staff);
+        var photographer = new InstagramTeam.Member(1L, "ren");
+        var writer = new InstagramTeam.Member(2L, "ren");
+        var report = new InstagramOffice.Report(3L, "komugi", System.currentTimeMillis(), "窓辺に仲間", "方針",
+                "原稿", "指示", UUID.randomUUID(), photographer, writer);
+        when(journal.report(report, null)).thenReturn(java.util.Map.of(photographer, "PHOTO_USED", writer, "DRAFT_USED"));
+        bridge(EVENT);
+        bridge(EVENT);
+        bridge(REPORT);
+        client.send("ren", 1L, "CAPTURING", null, null, null, null);
+        client.send("ren", 2L, "CODEX_DONE", null, null, null, null);
+        client.report(report);
+        verify(events).social("ren", "CAPTURING", null, 1L);
+        verify(events).social("ren", "CODEX_DONE", null, 2L);
+        verify(events).social("komugi", "PUBLISHED", null, 3L);
+        verify(events).social("ren", "PHOTO_USED", null, 1L);
+        verify(events).social("ren", "DRAFT_USED", null, 2L);
+        assertThatThrownBy(() -> client.send("ren", 1L, "PHOTO_USED", null, null, null, null))
+                .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> client.report(new InstagramOffice.Report(3L, "komugi", System.currentTimeMillis(),
+                "窓辺に仲間", "方針", "原稿", "指示", UUID.randomUUID(), photographer, photographer)))
+                .isInstanceOf(IllegalStateException.class);
+        server.verify();
+    }
+
+    @Test
     void 業務記録は署名を確認して保存し通知には詳細を含めない() throws Exception {
         var id = UUID.randomUUID();
         var image = new java.awt.image.BufferedImage(1080, 1080, java.awt.image.BufferedImage.TYPE_INT_RGB);
@@ -163,8 +191,7 @@ class InstagramOfficeTests {
         client.report(report);
         var thumbnail = org.mockito.ArgumentCaptor.forClass(byte[].class);
         var order = org.mockito.Mockito.inOrder(journal, events);
-        order.verify(journal).report(eq(4L), eq("ren"), eq(now), eq(report.observation()), eq(report.guidance()),
-                eq(report.caption()), eq(report.instruction()), thumbnail.capture());
+        order.verify(journal).report(eq(report), thumbnail.capture());
         order.verify(events).social("ren", "PUBLISHED", null, 4L);
         var result = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(thumbnail.getValue()));
         assertThat(result.getWidth()).isEqualTo(384);

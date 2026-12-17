@@ -853,6 +853,56 @@ class InstagramServiceTests {
         return job;
     }
 
+    @Test
+    void 同じ時間の撮影と原稿と公開と二人の計測が全て別席になり公開は一回だけ(
+            @org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws IOException {
+        var office = weekOffice();
+        var roster = List.of(REPORTER, new InstagramOfficeClient.Worker(2L, "nukumo", "none"),
+                new InstagramOfficeClient.Worker(4L, "ren", "suit"), new InstagramOfficeClient.Worker(7L, "komugi", "none"),
+                new InstagramOfficeClient.Worker(8L, "momone", "none"));
+        var clock = Clock.fixed(FIRST_NINE, ZoneOffset.UTC);
+        var team = InstagramTeam.forSlot(roster.stream().map(InstagramTeam.Member::new).toList(), clock.millis());
+        var photo = team.photographer();
+        var author = team.writer();
+        var publisher = team.publisher();
+        when(office.workers()).thenReturn(roster.reversed()).thenReturn(roster);
+        var camera = mock(InstagramCamera.class);
+        var shooter = roster.stream().filter(w -> w.seatId().equals(photo.seatId())).findFirst().orElseThrow();
+        when(camera.capture(shooter, roster)).thenReturn(jpeg(320, 320).readAllBytes());
+        var generated = draft("テスト & +");
+        when(writer.writeForPhotographer(eq(photo.avatar()), eq(1), anyList(), eq(author), Mockito.any(byte[].class)))
+                .thenReturn(generated);
+        var due = firstWeek(clock);
+        var worker = new InstagramBackground(office, camera, due, service, "publish", clock, dir);
+        expectCounts(120);
+        expectAccount();
+        expectImage(InstagramService.RELAY.replace("{photo}", WEEK_RELAY.toString()));
+        expect(HttpMethod.GET, STATUS).andRespond(withSuccess("{\"status_code\":\"FINISHED\"}", MediaType.APPLICATION_JSON));
+        expectAccount();
+        expect(HttpMethod.POST, "/123/media_publish").andRespond(withSuccess("{\"id\":\"995\"}", MediaType.APPLICATION_JSON));
+        service.refreshDue(FIRST_NINE);
+        worker.tick();
+        worker.tick();
+        var analysis = new EventBus.Analysis(team.analyst().avatar(), team.analyst().seatId(), team.partner().avatar(),
+                team.partner().seatId(), clock.millis());
+        var steps = Mockito.inOrder(events, camera);
+        steps.verify(events).analysis(analysis, "ANALYZING", null);
+        steps.verify(events).analysis(analysis, "MEASURED", null);
+        steps.verify(events).social(photo.avatar(), "CAPTURING", null, photo.seatId());
+        steps.verify(camera).capture(shooter, roster);
+        steps.verify(events).social(photo.avatar(), "PHOTO", null, photo.seatId());
+        steps.verify(events).social(publisher.avatar(), "CHECKING", null, publisher.seatId());
+        steps.verify(events).social(author.avatar(), "WRITING", null, author.seatId());
+        steps.verify(events).social(author.avatar(), "CODEX_DONE", null, author.seatId());
+        steps.verify(events).social(publisher.avatar(), "PREPARING", null, publisher.seatId());
+        steps.verify(events).social(publisher.avatar(), "PUBLISHING", null, publisher.seatId());
+        steps.verify(events).published(new InstagramOffice.Report(publisher.seatId(), publisher.avatar(), clock.millis(),
+                generated.observation(), generated.guidance(), generated.caption(), generated.instruction(), WEEK_RELAY, photo, author));
+        Mockito.verifyNoMoreInteractions(events, camera);
+        assertThat(service.posts()).hasSize(1);
+        assertThat(service.posts().getFirst().avatar()).isEqualTo(photo.avatar());
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"公開失敗", "結果不明", "通知失敗", "送信対象外"})
     void 公開が確定した業務だけを通知し通知失敗でも再投稿しない(String mode) throws IOException {
@@ -876,8 +926,9 @@ class InstagramServiceTests {
         }
         if (mode.equals("通知失敗"))
             Mockito.doThrow(new IllegalStateException()).when(events).published(Mockito.any());
-        job.runBackgroundDue(openAt, () -> !mode.equals("公開失敗"));
-        job.runBackgroundDue(openAt, () -> true);
+        var team = InstagramTeam.forSlot(List.of(new InstagramTeam.Member(REPORTER)), FIRST_NINE.toEpochMilli());
+        job.runBackgroundDue(openAt, team, () -> !mode.equals("公開失敗"));
+        job.runBackgroundDue(openAt, team, () -> true);
         var expected = switch (mode) {
             case "公開失敗" -> InstagramPost.Stage.SKIPPED;
             case "結果不明" -> InstagramPost.Stage.UNKNOWN;
@@ -1006,7 +1057,7 @@ class InstagramServiceTests {
             invalid.firstWeekHours = config[3];
             assertThat(invalid.status().enabled()).as("運用設定 %s", String.join("/", config)).isFalse();
             invalid.runDue();
-            invalid.runBackgroundDue(openAt, () -> true);
+            invalid.runBackgroundDue(openAt, InstagramTeam.forSlot(List.of(new InstagramTeam.Member(REPORTER)), clock.millis()), () -> true);
         }
         assertThat(history.count()).isZero();
     }

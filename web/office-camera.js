@@ -117,11 +117,20 @@ export function createPhotographer(THREE, k, group) {
   }
 
   function pose(f, t, reduced, { body, glow }) {
-    const end = Math.min(t, DURATION - t);
+    const shot = f.remoteShot;
+    const end = Math.min(t, (shot?.end ?? DURATION) - t);
+    const offset = t - (shot ? shot.flash ?? Infinity : SHUTTER);
     const grip = reduced ? 1 : smooth(end / 0.43);
-    const raise = reduced ? 1 : smooth((end - 0.28) / 0.55);
+    const review = shot && !reduced ? smooth((offset - 0.6) / 1.2) * grip : 0;
+    const raise = reduced ? 1 : smooth((end - 0.28) / 0.55) * (1 - 0.85 * review);
     const scale = reduced ? 1 : smooth((end - 0.26) / 0.22);
     const seated = THREE.MathUtils.clamp(-f.torso.position.z / (0.05 * k), 0, 1);
+    if (shot && !reduced) {
+      // 見回して構図を探し、シャッター直前に静止。撮ったらカメラを下げて背面モニターを見る。
+      const scanning = smooth(Math.min(end, -offset) / 1.2);
+      f.pelvis.rotation.y += Math.sin(t * 1.24) * (0.4 - 0.17 * seated) * scanning;
+      f.torso.rotation.x += 0.13 * review;
+    }
     // 胸の前でまず両手を合わせる。着席中はノートPCの上を通す。
     const ren = !!f.sync;
     const low = 1.24 + (ren ? 0.34 : 0.41) * seated;
@@ -152,11 +161,11 @@ export function createPhotographer(THREE, k, group) {
     body.translateZ(0.018 * k);
     body.rotateX(0.13 + 0.26 * (1 - raise));
     body.scale.setScalar(k * scale);
-    const pulse = reduced ? 0 : smooth(1 - Math.abs(t - SHUTTER) / 0.19);
+    const pulse = reduced ? 0 : smooth(1 - Math.abs(offset) / (shot ? 0.34 : 0.19));
     glow.visible = pulse > 0;
     if (pulse) {
       glow.material.opacity = 0.86 * pulse;
-      glow.scale.setScalar(0.11 + 0.09 * pulse);
+      glow.scale.setScalar(0.11 + (shot ? 0.58 : 0.09) * pulse);
     }
   }
 
@@ -165,7 +174,7 @@ export function createPhotographer(THREE, k, group) {
     let count = 0;
     for (const f of figures.values()) {
       const t = f.shotTime;
-      if (!Number.isFinite(t) || t < 0 || t >= DURATION || !f.root.visible || f.battling ||
+      if (!Number.isFinite(t) || t < 0 || t >= (f.remoteShot?.end ?? DURATION) || !f.root.visible || f.battling ||
           f.lids?.visible || f.anger?.visible) continue;
       const rig = pool[count] ??= make();
       if (!rig.body.parent) group.add(rig.body);

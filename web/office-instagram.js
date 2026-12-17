@@ -1,8 +1,8 @@
 import { AVATARS } from '/static/office-avatar.js';
 import { analyzePost, draftPost } from '/static/office-social-copy.js';
 import { createOfficeActivity } from '/static/office-activity.js';
-import { createOfficeTour } from '/static/office-tour.js';
-import { beginShot, showPrint, clearPrint } from '/static/office-shutter.js';
+import { createOfficeTour, demoTeam, workerName } from '/static/office-tour.js';
+import { receiveShot, showPrint, clearPrint } from '/static/office-shutter.js';
 import { setupAutomation } from '/static/office-automation.js';
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -44,6 +44,7 @@ const layout = `
           <p class="ig-hint ig-muted"></p>
           <button class="ig-primary ig-create">${icon} 撮影テストを開始</button>
           <div class="ig-demos">
+            <button type="button" class="ig-shot-demo">撮影動作だけ見る <span>約12秒</span></button>
             <button class="ig-desk-demo">パネルなしで再生</button>
             <button class="ig-tour-start">7場面を詳しく見る</button>
           </div>
@@ -65,6 +66,7 @@ const layout = `
             <span class="ig-source"></span>
           </div>
           <p class="ig-line" role="status"></p>
+          <p class="ig-credits ig-muted" hidden></p>
           <div class="ig-progress" hidden><span></span></div>
           <img class="ig-photo" alt="" hidden>
         </div>
@@ -112,19 +114,19 @@ export function createInstagramTask(container, figures, account, focus, capture,
   let busy = false, battle = false, tab = 'board', selected = null, sequence = 0;
   let automation;
   const tour = createOfficeTour($('tour'), capture, focus);
-  const activity = createOfficeActivity(AVATARS, ({ actor, text, tone, at, kind }) => {
-    appendEvent(actor, text, tone, at, false);
+  const activity = createOfficeActivity(AVATARS, ({ actor, text, tone, at, kind, seatId }) => {
+    appendEvent(actor, text, tone, at, false, seatId);
     if (kind === 'MEASURED' || kind === 'PUBLISHED') automation?.refreshMetrics();
   });
 
-  function appendEvent(actor, text, tone, at, demo) {
+  function appendEvent(actor, text, tone, at, demo, seatId) {
     const list = $('events');
     if (!list.children.length) list.replaceChildren();
     const entry = document.createElement('div');
     entry.className = 'ig-event ' + tone;
     entry.innerHTML = '<i class="ig-avatar"></i><div><small></small><strong></strong></div>';
     avatar(entry.firstChild, actor);
-    entry.querySelector('small').textContent = actor.name + '　' + when(at) + (demo ? '　テスト' : '　Instagram');
+    entry.querySelector('small').textContent = workerName(actor, seatId) + '　' + when(at) + (demo ? '　テスト' : '　Instagram');
     entry.querySelector('strong').textContent = text;
     list.prepend(entry);
     if (list.children.length > 30) list.lastChild.remove();
@@ -164,6 +166,7 @@ export function createInstagramTask(container, figures, account, focus, capture,
     $('work').hidden = idx === -1;
     $('progress').hidden = idx === -1 || idx === 4;
     $('line').textContent = line;
+    $('credits').hidden = true;
     [...$('steps').children].forEach((step, i) => {
       step.classList.toggle('active', i === idx);
       step.classList.toggle('done', i < idx);
@@ -180,6 +183,7 @@ export function createInstagramTask(container, figures, account, focus, capture,
   });
   $('start').onclick = () => {
     if (discussion.testing()) { discussion.finish(); return; }
+    for (const member of figures.values()) if (member.remoteShot?.preview) member.remoteShot = null;
     stopRoutine();
     focus(null);
     $('start').hidden = true;
@@ -203,10 +207,22 @@ export function createInstagramTask(container, figures, account, focus, capture,
       drawer.hidden = true;
       $('start').hidden = false;
     }
-    tour.start(person, reset, deskOnly);
+    tour.start(demoTeam(person, allMembers().filter(ready)), reset, deskOnly);
   }
   $('tour-start').onclick = () => preview(false);
   $('desk-demo').onclick = () => preview(true);
+  // 実投稿の時刻を待たず、同じカメラ動作を一人だけで確認できる。画像の生成や通知は行わない。
+  $('shot-demo').onclick = () => {
+    const candidates = roster().filter(p => ready(p) && !p.member.notice && !p.member.remoteShot &&
+      p.member.shotTime == null && !p.member.taskLine && !p.member.tourLine);
+    const seated = candidates.filter(p => p.member.routine);
+    const pool = seated.length ? seated : candidates;
+    const person = pool[Math.floor(Math.random() * pool.length)];
+    if (!person) { notice('撮影できるメンバーを選ぶか、今の作業が終わるまでお待ちください。'); return; }
+    minimize();
+    person.member.remoteShot = { preview: true, ready: true, expires: performance.now() + 13000 };
+    focus(person.member);
+  };
   $('consult').onclick = () => {
     const pool = allMembers().filter(ready);
     const candidates = select.value && select.value !== 'random' ? pool.filter(p => p.key === select.value) : pool;
@@ -220,7 +236,8 @@ export function createInstagramTask(container, figures, account, focus, capture,
       $('start').querySelector('span').textContent = 'AI社員';
     });
     if (!started) { notice('2人が移動できる場所で、もう一度お試しください。'); return; }
-    appendEvent(lead.actor, second.actor.name + 'と' + $('room').selectedOptions[0].text + 'で分析', 'work', Date.now(), true);
+    appendEvent(lead.actor, workerName(second.actor, second.id) + 'と' + $('room').selectedOptions[0].text + 'で分析',
+      'work', Date.now(), true, lead.id);
     minimize();
     $('start').querySelector('span').textContent = '会議を終了';
   };
@@ -239,8 +256,12 @@ export function createInstagramTask(container, figures, account, focus, capture,
       members.find((p) => p.actor === a)).filter(Boolean);
   }
 
-  function ready({id, member}) {
-    return !battle && !box.hidden && figures.get(id) === member && member.root.visible &&
+  function seated({ id, member }) {
+    return figures.get(id) === member;
+  }
+  function ready(person) {
+    const { member } = person;
+    return !battle && !box.hidden && seated(person) && member.root.visible &&
       !member.consulting && !member.battling && !member.anger.visible && member.eyes.visible;
   }
 
@@ -254,15 +275,14 @@ export function createInstagramTask(container, figures, account, focus, capture,
       return item;
     }));
     $('hint').textContent = !lineup.length ? 'メンバーが出勤すると撮影できます。' :
-      select.value === 'random' ? '出勤中のメンバーから担当を1人選びます。' :
+      select.value === 'random' ? '撮影者を1人選び、原稿・投稿・分析は出勤中の仲間と分担します。' :
       lineup.length + '人の目線で各1枚。名前や吹き出しは写りません。';
     $('create').disabled = !lineup.length || busy;
-    $('desk-demo').disabled = $('tour-start').disabled = !lineup.length || busy;
+    $('shot-demo').disabled = $('desk-demo').disabled = $('tour-start').disabled = !lineup.length || busy;
     $('consult').disabled = figures.size < 2 || busy;
   }
   function refreshRoster() {
-    const person = tour.current();
-    if (person && figures.get(person.id) !== person.member) {
+    if (!tour.members().every(seated)) {
       reset();
       notice('担当が席を離れたため、見本を終了しました。');
       return;
@@ -318,9 +338,9 @@ export function createInstagramTask(container, figures, account, focus, capture,
     }
   }
 
-  function identity(actor, label, tag) {
+  function identity(actor, label, tag, name = actor.name + 'の視点') {
     avatar($('avatar'), actor);
-    $('name').textContent = actor.name + 'の視点';
+    $('name').textContent = name;
     $('role').textContent = label;
     $('source').textContent = tag;
   }
@@ -333,6 +353,8 @@ export function createInstagramTask(container, figures, account, focus, capture,
     stage(4, summary || (p.image ? '模擬投稿の結果' : 'Instagramに公開済み'));
     $('steps').hidden = !p.image;
     identity(actor, when(p.publishedAt), p.source || '公開済み');
+    $('credits').textContent = p.credits || '';
+    $('credits').hidden = !p.credits;
     photo.hidden = $('save').hidden = !p.image;
     $('again').hidden = !p.image;
     if (p.image) {
@@ -388,21 +410,36 @@ export function createInstagramTask(container, figures, account, focus, capture,
     $('new').disabled = $('feed-tab').disabled = $('auto-tab').disabled = $('create').disabled = true;
     notice();
     const skipped = [];
+    const roles = ['撮影', '原稿', '投稿', '分析'];
     for (const [idx, person] of lineup.entries()) {
-      const {actor, id, member} = person;
+      const { actor, member } = person;
       if (!ready(person)) { skipped.push(actor.name); continue; }
-      const progress = (step, line, speech) => {
-        stage(step, line);
-        $('progress').firstChild.style.width = ((idx + (step + 1) / 4) * 100 / lineup.length) + '%';
-        member.taskLine = 'テスト ｜ ' + speech;
-        member.paperLevel = [0.2, 0.55, 1, 0.7][step];
-        appendEvent(actor, speech, 'work', Date.now(), true);
+      const team = demoTeam(person, allMembers().filter(ready));
+      let working;
+      const release = () => {
+        if (!working) return;
+        clearPrint(working);
+        working.taskLine = '';
+        working.paperLevel = null;
       };
-      identity(actor, '撮影担当　/　席 ' + id, (idx + 1) + ' / ' + lineup.length);
+      const progress = (step, line, speech) => {
+        const next = team[step];
+        if (!team.every(seated) || !ready(next)) throw Error();
+        const moved = working !== next.member;
+        release();
+        working = next.member;
+        stage(step, line);
+        const label = roles[step] + '担当';
+        identity(next.actor, label + '　/　席 ' + next.id, (idx + 1) + ' / ' + lineup.length, next.actor.name);
+        $('progress').firstChild.style.width = ((idx + (step + 1) / 4) * 100 / lineup.length) + '%';
+        working.taskLine = 'テスト ｜ ' + label + '　' + speech;
+        working.paperLevel = [0.2, 0.55, 1, 0.7][step];
+        appendEvent(next.actor, label + '　' + speech, 'work', Date.now(), true, next.id);
+        if (moved && !drawer.hidden && tab === 'board') focus(working);
+      };
       photo.hidden = true;
-      if (!drawer.hidden) focus(member);
       try {
-        progress(0, '今いる場所から撮影中', '撮影担当です。撮ります！');
+        progress(0, '今いる場所から撮影中', 'はい、撮ります！');
         const blob = await capture(member);
         if (!ready(person)) throw Error();
         const image = URL.createObjectURL(blob);
@@ -411,26 +448,29 @@ export function createInstagramTask(container, figures, account, focus, capture,
         photo.hidden = false;
         showPrint(member, image, '撮った写真');
         try {
-          await wait(540);
+          await wait(1350);
           const previous = history[0];
           const analysis = previous && analyzePost(previous, history);
           progress(1, analysis ? '前回の分析を投稿文に反映中' : '写真に添える投稿文を作成中', '投稿文を考えています');
+          showPrint(working, image, '原稿を作成中');
           const [draft] = await Promise.all([draftPost({
             topic, actor: actor.name, detail: observations[actor.id], revision: sequence, analysis, previous: previous?.caption,
-          }), wait(650)]);
+          }), wait(2000)]);
           progress(2, 'この画面だけで模擬投稿中', 'この写真を模擬投稿中！');
-          showPrint(member, image, '模擬投稿中');
-          await wait(1250);
+          showPrint(working, image, '模擬投稿中');
+          await wait(1950);
           progress(3, 'サンプル値から次の方針を分析中', '反応を分析しています');
-          await wait(530);
+          await wait(1650);
+          if (!team.every(seated) || !ready(team[3])) throw Error();
           const publishedAt = Date.now();
           const [reach, follows, profileVisits, saved, shares, likes, comments] = samples[sequence++ % samples.length];
-          history.unshift({ ...draft, image, avatar: actor.id, publishedAt, mediaId: 'demo-' + sequence,
+          const credits = team.map((p, i) => roles[i] + ' ' + workerName(p.actor, p.id)).join('　');
+          history.unshift({ ...draft, image, credits, avatar: actor.id, publishedAt, mediaId: 'demo-' + sequence,
             measuredAt: publishedAt + 86400000, reach, follows, profileVisits, saved, shares, likes, comments });
           const reaction = '♥ いいね ' + likes + '件';
-          member.taskLine = 'テスト ｜ ' + reaction;
-          member.paperLevel = 0;
-          appendEvent(actor, reaction, 'heart', publishedAt, true);
+          working.taskLine = 'テスト ｜ ' + reaction;
+          working.paperLevel = 0;
+          appendEvent(team[3].actor, reaction, 'heart', publishedAt, true, team[3].id);
           await wait(1100);
           if (history.length > 20) URL.revokeObjectURL(history.pop().image);
         } catch (err) {
@@ -440,18 +480,17 @@ export function createInstagramTask(container, figures, account, focus, capture,
       } catch {
         skipped.push(actor.name);
       } finally {
-        clearPrint(member);
-        member.taskLine = '';
-        member.paperLevel = null;
+        release();
       }
     }
     busy = false;
+    focus(null, true);
     $('new').disabled = $('feed-tab').disabled = $('auto-tab').disabled = false;
     const done = lineup.length - skipped.length;
     feed();
     if (done) report(history[0], history, done + '件の模擬投稿と分析が完了しました');
     else reset();
-    if (skipped.length) notice(skipped.join('、') + 'の撮影を見送りました。オフィスで活動中にもう一度お試しください。');
+    if (skipped.length) notice(skipped.join('、') + 'の撮影テストを中止しました。担当者がオフィスで活動中にもう一度お試しください。');
   };
 
   // 撮影した管理画面だけで同じ写真を一時表示。写真自体は通知で配信しない。
@@ -471,8 +510,9 @@ export function createInstagramTask(container, figures, account, focus, capture,
     if (!activity.receive(event, now)) return;
     if (!battle && !busy && !box.hidden && tab !== 'tour') discussion.receive(event, now);
     const member = figures.get(event.seatId);
-    if (!member || member.character !== event.avatar || member.taskLine || member.tourLine) return;
-    if (event.kind === 'PHOTO' && !(performance.now() - member.shotStart < 5000)) beginShot(member);
+    if (!member || member.character !== event.avatar) return;
+    receiveShot(member, event.kind, now - event.at);
+    if (member.taskLine || member.tourLine) return;
     if (receipt?.member !== member) return;
     if (event.kind === 'PUBLISHING') showPrint(member, receipt.url, '投稿中');
     if (event.kind === 'PUBLISHED') showPrint(member, receipt.url, '投稿しました');

@@ -79,7 +79,7 @@ class InstagramBackgroundTests {
 
     private void noSubmission() {
         verify(automation, never()).receive(any(), any(), any(), any(), any());
-        verify(automation, never()).runBackgroundDue(anyLong(), any());
+        verify(automation, never()).runBackgroundDue(anyLong(), any(), any());
         verify(automation, never()).runDue();
         verify(instagram, never()).relayImage(any());
         verify(instagram, never()).publishPrepared(any());
@@ -99,10 +99,12 @@ class InstagramBackgroundTests {
 
         var image = ArgumentCaptor.forClass(InputStream.class);
         var current = ArgumentCaptor.forClass(BooleanSupplier.class);
-        var order = inOrder(camera, automation);
+        var order = inOrder(instagram, camera, automation);
+        order.verify(instagram).announce("nukumo", 7L, "CAPTURING");
         order.verify(camera).capture(ACTOR, STAFF);
         order.verify(automation).receive(eq("demo"), eq("nukumo"), eq(7L), eq(OPEN), image.capture());
-        order.verify(automation).runBackgroundDue(eq(OPEN), current.capture());
+        order.verify(automation).runBackgroundDue(eq(OPEN),
+                eq(InstagramTeam.forSlot(List.of(new InstagramTeam.Member(ACTOR)), NOON.toEpochMilli())), current.capture());
         assertThat(image.getValue().readAllBytes()).isEqualTo(photo);
         assertThat(current.getValue().getAsBoolean()).isTrue();
         when(office.workers()).thenReturn(List.of(new Worker(7L, "ren", "none")));
@@ -156,7 +158,7 @@ class InstagramBackgroundTests {
         doThrow(new ApiException(409, "IG-SLOT")).when(automation).receive(any(), any(), any(), any(), any());
         job("publish", NOON).tick();
         verify(automation).receive(eq("demo"), eq("nukumo"), eq(7L), eq(OPEN), any());
-        verify(automation, never()).runBackgroundDue(anyLong(), any());
+        verify(automation, never()).runBackgroundDue(anyLong(), any(), any());
     }
 
     @Test

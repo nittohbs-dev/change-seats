@@ -117,22 +117,28 @@ public class InstagramWriter {
     // 単体プレビューは公開せず、観察メモも返して写真との対応を確認できるようにする。
     PhotoDraft previewFromPhoto(String avatar, InputStream input) {
         if (!usesCodex() || avatar == null || !NAMES.containsKey(avatar) || input == null) throw failed();
-        return photoDraft(avatar, null, InstagramJpeg.read(input), "");
+        return photoDraft(avatar, new InstagramTeam.Member(null, avatar), InstagramJpeg.read(input), "");
     }
 
     // 受付時に検査・再エンコードした写真をそのまま使い、公開するJPEGと揃える。
     PhotoDraft writeFromPhoto(String avatar, int day, List<Post> history, Long seatId, byte[] jpeg) {
+        return writeForPhotographer(avatar, day, history, new InstagramTeam.Member(seatId, avatar), jpeg);
+    }
+
+    // 名乗りと視点は撮影者。CLIの進捗だけを執筆者の席に届け、席番号は原稿の指示に含めない。
+    PhotoDraft writeForPhotographer(String avatar, int day, List<Post> history, InstagramTeam.Member author, byte[] jpeg) {
         if (!usesCodex() || day < 1 || avatar == null || !NAMES.containsKey(avatar)
-                || seatId == null || seatId <= 0 || jpeg == null || jpeg.length == 0) throw failed();
+                || author == null || author.avatar() == null || !NAMES.containsKey(author.avatar())
+                || author.seatId() == null || author.seatId() <= 0 || jpeg == null || jpeg.length == 0) throw failed();
         var recent = history.stream().sorted(Comparator.comparingLong(Post::publishedAt).reversed()).toList();
         String guidance = "運用" + day + "日目。次の情報を参考にし、集計値は原稿に載せないでください。\n" + feedback(recent).prompt();
-        var draft = photoDraft(avatar, seatId, jpeg, guidance);
+        var draft = photoDraft(avatar, author, jpeg, guidance);
         String body = normalize(photoBody(draft.caption()));
         if (recent.stream().anyMatch(p -> normalize(photoBody(p.caption())).equals(body))) throw failed();
         return draft;
     }
 
-    private PhotoDraft photoDraft(String avatar, Long seatId, byte[] jpeg, String guidance) {
+    private PhotoDraft photoDraft(String avatar, InstagramTeam.Member author, byte[] jpeg, String guidance) {
         String name = NAMES.get(avatar);
         String schema = """
                 {"type":"object","additionalProperties":false,"required":["observation","body"],
@@ -154,7 +160,7 @@ public class InstagramWriter {
                 写真が見えない場合は両項目を空文字にしてください。
                 """.formatted(name);
         try {
-            JsonNode result = JSON.readTree(codex.describe(avatar, seatId, instruction + guidance, schema, jpeg));
+            JsonNode result = JSON.readTree(codex.describe(author.avatar(), author.seatId(), instruction + guidance, schema, jpeg));
             if (!result.isObject() || result.size() != 2 || !result.path("observation").isTextual()
                     || !result.path("body").isTextual()) throw failed();
             String note = result.get("observation").textValue().strip();

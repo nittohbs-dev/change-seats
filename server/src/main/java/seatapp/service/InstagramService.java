@@ -159,12 +159,11 @@ public class InstagramService {
     }
 
     // AWS連携時にPC内の座席へ切り替えない。取得できない場合も集計のみ継続する。
-    private record Actor(Long seatId, String avatar) {}
-    private List<Actor> workers() {
+    private List<InstagramTeam.Member> workers() {
         if (office == null)
-            return seating.workers().stream().map(w -> new Actor(w.getSeatId(), w.getAvatar())).toList();
+            return seating.workers().stream().map(w -> new InstagramTeam.Member(w.getSeatId(), w.getAvatar())).toList();
         try {
-            return office.workers().stream().map(w -> new Actor(w.seatId(), w.avatar())).toList();
+            return office.workers().stream().map(InstagramTeam.Member::new).toList();
         } catch (RuntimeException unavailable) {
             return List.of();
         }
@@ -202,6 +201,13 @@ public class InstagramService {
         if (workers.isEmpty()) {
             String avatar = latest == null || latest.avatar == null ? "nukumo" : latest.avatar;
             return new EventBus.Analysis(avatar, null, null, null, startedAt);
+        }
+        if (office != null) {
+            var team = InstagramTeam.forSlot(workers, startedAt);
+            var lead = team.analyst();
+            var partner = team.partner();
+            return new EventBus.Analysis(lead.avatar(), lead.seatId(), partner == null ? null : partner.avatar(),
+                    partner == null ? null : partner.seatId(), startedAt);
         }
         var lead = workers.get(random.nextInt(workers.size()));
         if (workers.size() > 1 && random.nextBoolean()) {

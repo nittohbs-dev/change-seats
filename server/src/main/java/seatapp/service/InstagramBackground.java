@@ -11,7 +11,6 @@ import java.time.ZoneId;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.ThreadLocalRandom;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -160,10 +159,12 @@ class InstagramBackground {
             return false;
         }
         waiting = false;
-        Worker actor = workers.get(ThreadLocalRandom.current().nextInt(workers.size()));
         long now = clock.millis();
+        var team = InstagramTeam.forSlot(workers.stream().map(InstagramTeam.Member::new).toList(), now);
+        Worker actor = workers.stream().filter(w -> w.seatId().equals(team.photographer().seatId())).findFirst().orElseThrow();
         long fromMs = openAt == null ? now : from(openAt, Set.copyOf(workers), now);
         observed = null;
+        if (openAt != null) instagram.announce(actor.avatar(), actor.seatId(), "CAPTURING");
         byte[] jpeg = fromMs < now ? camera.capture(actor, workers, fromMs, now) : camera.capture(actor, workers);
         if (!current(workers)) return false;
         if (openAt == null) {
@@ -173,7 +174,7 @@ class InstagramBackground {
         }
         automation.receive(instagram.preview().username(), actor.avatar(), actor.seatId(), openAt,
                 new ByteArrayInputStream(jpeg));
-        automation.runBackgroundDue(openAt, () -> current(workers));
+        automation.runBackgroundDue(openAt, team, () -> current(workers));
         return true;
     }
 

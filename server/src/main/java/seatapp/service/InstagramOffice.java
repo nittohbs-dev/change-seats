@@ -43,7 +43,7 @@ public class InstagramOffice {
             .disable(MapperFeature.ALLOW_COERCION_OF_SCALARS).build();
     static final byte[] EMPTY = "{}".getBytes(StandardCharsets.UTF_8);
     private static final int SKEW = 90;
-    private static final Set<String> POSTING = Set.of("PHOTO", "CHECKING", "WRITING", "CODEX_ANALYZING",
+    private static final Set<String> POSTING = Set.of("CAPTURING", "PHOTO", "CHECKING", "WRITING", "CODEX_ANALYZING", "CODEX_DONE",
             "PREPARING", "PUBLISHING", "PUBLISHED", "FAILED", "UNKNOWN");
     private static final Set<String> ANALYSIS = Set.of("ANALYZING", "MEASURED", "LIKES", "FOLLOWERS");
     private final Clock clock;
@@ -57,7 +57,16 @@ public class InstagramOffice {
     public record Headers(String time, String nonce, String signature) {}
     // CLIの標準出力や実行環境を受け取らない。画像は公開に使った一時配信IDから一度だけ縮小する。
     public record Report(Long seatId, String avatar, long publishedAt, String observation,
-                         String guidance, String caption, String instruction, UUID photoId) {
+                         String guidance, String caption, String instruction, UUID photoId,
+                         InstagramTeam.Member photographer, InstagramTeam.Member writer) {
+        // 旧PCおよび一人勤務では、公開担当だけで全工程を完了する。
+        Report(Long seatId, String avatar, long publishedAt, String observation,
+               String guidance, String caption, String instruction, UUID photoId) {
+            this(seatId, avatar, publishedAt, observation, guidance, caption, instruction, photoId, null, null);
+        }
+        private boolean contributor(InstagramTeam.Member member) {
+            return member == null || (workerId(member.seatId(), member.avatar()) && !member.seatId().equals(seatId));
+        }
         private static final Pattern UNSAFE = Pattern.compile(
                 "(?iu)[\\p{Cc}&&[^\\n\\r]]|[\\p{Cf}]|[@＠]|https?[:：]|www[.．]|BEGIN .*PRIVATE KEY|bearer\\s+|access_token[=:]");
         private static boolean field(String value, int max) {
@@ -65,6 +74,8 @@ public class InstagramOffice {
         }
         boolean valid(long now) {
             return workerId(seatId, avatar) && publishedAt >= now - 900_000 && publishedAt <= now + SKEW * 1000L
+                    && contributor(photographer) && contributor(writer)
+                    && (writer == null || photographer != null && !writer.seatId().equals(photographer.seatId()))
                     && photoId != null && field(observation, 600)
                     && !observation.matches("(?s).*(席番号|[0-9０-９]+番席).*") && field(guidance, 1000)
                     && field(caption, 600) && field(instruction, 2000);
@@ -197,11 +208,12 @@ public class InstagramOffice {
             throw denied();
         }
         if (report == null || !report.valid(clock.millis())) throw denied();
-        if (!present(current(), report.seatId(), report.avatar())) throw new ApiException(409, "IG-SLOT");
+        var workers = current();
+        if (!present(workers, report.seatId(), report.avatar())) throw new ApiException(409, "IG-SLOT");
         // 写真の一時URLは延長しない。ログイン後にのみ取得できる縮小版を履歴へ保存する。
         byte[] thumbnail = relay.photo(report.photoId()).map(InstagramJpeg::thumbnail).orElse(null);
-        journal.report(report.seatId(), report.avatar(), report.publishedAt(), report.observation(),
-                report.guidance(), report.caption(), report.instruction(), thumbnail);
+        var linked = journal.report(report, thumbnail);
         events.social(report.avatar(), "PUBLISHED", null, report.seatId());
+        linked.forEach((member, kind) -> events.social(member.avatar(), kind, null, member.seatId()));
     }
 }

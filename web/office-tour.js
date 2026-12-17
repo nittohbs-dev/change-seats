@@ -2,6 +2,25 @@
 import { messageFor } from '/static/office-activity.js';
 import { clearPrint, showPrint } from '/static/office-shutter.js';
 
+// 撮影者は選択どおり。別の席を優先し、見た目もできるだけ異なる分身で分担する。
+export function demoTeam(photographer, members) {
+  const assigned = [photographer];
+  while (assigned.length < 4) {
+    const rest = members.filter(p => !assigned.some(q => q.id === p.id));
+    if (!rest.length) break;
+    const different = rest.filter(p => !assigned.some(q => q.actor.id === p.actor.id));
+    const pool = different.length ? different : rest;
+    assigned.push(pool[Math.floor(Math.random() * pool.length)]);
+  }
+  // 2人なら撮影＋分析、執筆＋投稿。3人なら執筆と分析を兼務する。
+  const [photo, writer = photo, publisher = writer, analyst = assigned.length === 3 ? writer : photo] = assigned;
+  return [photo, writer, publisher, analyst];
+}
+
+export function workerName(actor, seatId) {
+  return actor.name + (seatId == null ? '' : '（席' + seatId + '）');
+}
+
 const scenes = [
   ['今日', '09:00', '集計', '昨日の投稿をチェック', 'ANALYZING',
     '朝の集計です。前回の投稿が何人に届き、どんな反応があったかを確認します。'],
@@ -34,7 +53,7 @@ export function createOfficeTour(panel, capture, focus) {
     <p class="ig-foot">時刻・文章・数値はサンプルです。<br>Codex CLIやInstagramには接続しません。</p>`;
   const get = s => panel.querySelector(s);
   const track = get('.ig-track'), detail = get('.ig-tour-detail');
-  let index, person, exit, timer, image, error, capturing = false, version = 0;
+  let index, person, team = [], exit, timer, image, error, shotStart, capturing = false, version = 0;
   const draft = '今日のオフィスを、私の目線で。';
   const revision = 'もしここで働くなら、どの席に座りたいですか？';
 
@@ -76,14 +95,14 @@ export function createOfficeTour(panel, capture, focus) {
       if (image) {
         const img = document.createElement('img');
         img.src = image;
-        img.alt = person.actor.name + 'の視点から撮影したオフィス';
+        img.alt = team[0].actor.name + 'の視点から撮影したオフィス';
         img.className = index === 1 ? 'large' : '';
         detail.append(img);
       } else {
         paragraph('撮影', error ? '写真を取得できませんでした。撮影できる場所で開き直してください。' : '準備中です…');
       }
       if (index !== 1) paragraph(index === 2 ? '投稿文の候補' : '模擬投稿の内容',
-        draft + '\n' + person.actor.name + 'です。席が変わると、見える景色も変わります。\n\n#バーチャルオフィス #職場の雰囲気', index === 3);
+        draft + '\n' + team[0].actor.name + 'です。席が変わると、見える景色も変わります。\n\n#バーチャルオフィス #職場の雰囲気', index === 3);
     } else if (index === 4 || index === 5) {
       const next = index === 5;
       card('♥ いいね', next ? '96件' : '72件', next ? '72件から ＋24件' : '今日の投稿');
@@ -98,30 +117,44 @@ export function createOfficeTour(panel, capture, focus) {
       paragraph('次に試す書き出し', revision, true);
     }
   }
+  function release() {
+    if (!person) return;
+    person.member.tourLine = '';
+    person.member.paperLevel = null;
+    clearPrint(person.member);
+    person = null;
+  }
   function render(i) {
+    release();
+    const [photographer, writer, publisher, analyst] = team;
+    person = [analyst, photographer, writer, publisher, analyst, analyst, writer][i];
     index = i;
     const [day, time, , title, kind, intro] = scenes[i];
     get('.ig-tour-head small').textContent = (i + 1) + ' / ' + scenes.length;
     [...track.children].forEach((el, n) => el.setAttribute('aria-pressed', String(i === n)));
     get('time').textContent = day + '　' + time;
-    get('.ig-tour-meta span').textContent = person.actor.name + ' 担当';
+    const role = ['分析', '撮影', '原稿', '投稿', '分析', '分析', '原稿'][i];
+    get('.ig-tour-meta span').textContent = role + '担当　' + workerName(person.actor, person.id);
     get('h3').textContent = title;
     get('.ig-tour-intro').textContent = intro;
     get('.ig-prev').disabled = i === 0;
     get('.ig-next').textContent = i === scenes.length - 1 ? '撮影依頼へ' : '次へ ›';
     const line = i === 6 ? '次は質問から書いてみます！'
       : kind === 'LIKES' ? '♥ いいね ＋24件　フォロワー ＋6人'
-      : kind === 'PHOTO' ? '撮影担当です。撮ります！'
-      : kind === 'PUBLISHING' ? 'この写真をInstagramに投稿中！' : messageFor(kind);
-    person.member.tourLine = '見本 ｜ ' + line;
+      : kind === 'PHOTO' ? 'はい、チーズ！'
+      : kind === 'CODEX_ANALYZING' ? '写真に添える言葉を考えています'
+      : kind === 'PUBLISHING' ? 'この写真を模擬投稿中！' : messageFor(kind);
+    person.member.tourLine = '見本 ｜ ' + role + '担当　' + line;
     person.member.paperLevel = [0.48, 0.22, 0.78, 1, 0.32, 0, 0.84][i];
-    clearPrint(person.member);
     if (image && i >= 1 && i <= 3) showPrint(person.member, image, i === 3 ? '模擬投稿中' : '撮った写真');
     fill();
     if (i >= 1 && i <= 3 && !image && !error && !capturing) {
       const current = version;
       capturing = true;
-      capture(person.member).then(blob => {
+      // 原稿や投稿に直接ジャンプしても、選択した撮影者の写真を1枚だけ共有する。
+      const request = capture(photographer.member);
+      shotStart = photographer.member.shotStart;
+      request.then(blob => {
         if (current !== version) return;
         image = URL.createObjectURL(blob);
         if (index >= 1 && index <= 3) showPrint(person.member, image, index === 3 ? '模擬投稿中' : '撮った写真');
@@ -151,22 +184,23 @@ export function createOfficeTour(panel, capture, focus) {
     pause();
     version++;
     capturing = false;
-    if (person) {
-      person.member.tourLine = '';
-      person.member.paperLevel = null;
-      person.member.shotStart = undefined;
-      clearPrint(person.member);
+    if (team.length) {
+      release();
+      const photographer = team[0].member;
+      if (photographer.shotStart === shotStart) photographer.shotStart = undefined;
+      team = [];
+      shotStart = undefined;
       focus(null, true);
     }
     if (image) URL.revokeObjectURL(image);
     detail.replaceChildren();
-    person = image = error = null;
+    image = error = null;
   }
   return {
-    current: () => person,
-    start(p, reset, autoplay) {
+    members: () => team,
+    start(crew, reset, autoplay) {
       stop();
-      person = p;
+      team = crew;
       exit = reset;
       render(0);
       if (autoplay) play();

@@ -116,6 +116,13 @@
 .speech.working, .speech.working::after { background: #07665f; color: white; border-color: #07665f; }
 .person-label.working { background: white; color: #07665f; border-color: #258f84; }
 .speech.working { max-width: min(350px, 86vw); padding: 9px 15px; font-size: 14px; }
+.speech.working.photographing, .speech.working.photographing::after { background: #6843a5; border-color: #6843a5; }
+.speech.working.photographing::before {
+  content: ''; display: inline-block; vertical-align: -.04em; margin-right: .55em;
+  width: 1.22em; height: .88em; border-radius: .16em;
+  background: radial-gradient(circle, transparent .22em, white .24em);
+  box-shadow: 0 -.4em 0 -.26em white;
+}
 .speech.working.reaction, .speech.working.reaction::after { background: #b62e60; border-color: #b62e60; }
 .speech.working.warning, .speech.working.warning::after { background: #994820; border-color: #994820; }
 .ig-print {
@@ -154,6 +161,8 @@
 .ig-auto [data-verification]:not(:empty) { padding-block: 10px; }
 .ig-demos { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin-top: 8px; }
 .ig-demos button { color: var(--teal); background: #eff9f6; border-color: #c5e7e0; padding: 9px 2px; }
+.ig-demos .ig-shot-demo { grid-column: 1 / -1; color: #593991; background: #f5f1fd; border-color: #ded4f5; }
+.ig-shot-demo span { margin-left: 5px; font-weight: 500; }
 .ig-pair { display: flex; gap: 6px; margin-top: 5px; }
 .ig-card .ig-room { min-width: 0; flex: 1; margin: 0; font-size: 12px; padding: 7px 5px; }
 .ig-pair button { color: var(--teal); background: #eff9f6; border-color: #c5e7e0; }

@@ -26,16 +26,19 @@ public interface OfficeWorkRepository extends JpaRepository<OfficeWorkEntry, Lon
 
     @Query("""
             select new seatapp.entity.OfficeWorkItem(e.itemId, e.occurredAt, e.kind, e.delta, e.partnerAvatar,
-                e.observation, e.guidance, e.caption, e.instruction,
-                case when e.thumbnail is null then false else true end)
-            from OfficeWorkEntry e where e.accountId = ?1 and e.avatar = ?2 and e.occurredAt >= ?3
+                r.observation, r.guidance, r.caption, r.instruction,
+                case when r.thumbnail is null then false else true end)
+            from OfficeWorkEntry e left join OfficeWorkEntry r
+                on r.itemId = coalesce(e.reportItemId, e.itemId) and r.publishedAt is not null and r.occurredAt >= ?3
+            where e.accountId = ?1 and e.avatar = ?2 and e.occurredAt >= ?3
             order by e.occurredAt desc, e.sequenceId desc
             """)
     List<OfficeWorkItem> recent(String accountId, String avatar, long since, Pageable page);
 
     @Query("""
-            select e.thumbnail from OfficeWorkEntry e where e.itemId = ?1 and e.accountId = ?2
-                and e.avatar = ?3 and e.occurredAt >= ?4 and e.publishedAt is not null
+            select r.thumbnail from OfficeWorkEntry e join OfficeWorkEntry r on r.itemId = coalesce(e.reportItemId, e.itemId)
+            where e.itemId = ?1 and e.accountId = ?2 and e.avatar = ?3 and e.occurredAt >= ?4
+                and r.occurredAt >= ?4 and r.publishedAt is not null
             """)
     Optional<byte[]> photo(UUID itemId, String accountId, String avatar, long since);
 

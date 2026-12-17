@@ -1,6 +1,6 @@
 // 机の上の書類。1段を薄い紙の束として扱い、全席の紙と付箋をそれぞれ一括描画する。
 const LEVEL = {
-  PHOTO: 0.18, CHECKING: 0.25, ANALYZING: 0.65, WRITING: 0.6,
+  PHOTO: 0.18, CHECKING: 0.25, ANALYZING: 0.65, WRITING: 0.6, CODEX_DONE: 1,
   CODEX_ANALYZING: 0.88, PREPARING: 0.9, PUBLISHING: 1,
 };
 const LAYERS = 12;
