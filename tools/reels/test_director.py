@@ -25,7 +25,7 @@ def bubble_plan():
                           pose=pose, moves=[move]))
     return dict(title="泡の惑星", lines=["シャボン玉に\n輪っかを足したら？", "輪の中で泡が光る。",
                 "空に浮かぶと\nまるで土星や！", "泡ごと宇宙へ\n飛び上がった！", "これで手洗い\n楽しくなるで！", "もう行列できてる。"],
-                theme="大まじめな遊び心", payoff="泡の惑星を手洗い場で試すと順番待ちができる。",
+                theme="大まじめな遊び心", payoff="泡の惑星を手洗い場で試すと順番待ちができる。", focus="冒頭の絵",
                 caption="いつもの手洗いで生まれた小さな泡。輪っかをつけたらどこまで行く？",
                 experiment="小さな物が変わる驚きでフォロー率を比較する。",
                 scene=dict(sky=["#182148", "#8B57C7"], floor="#5899AF", air="sparkles",
@@ -107,10 +107,12 @@ class DirectorTests(unittest.TestCase):
         self.assertEqual(context["lastMeasurement"], {})
         expected = bubble_plan()
         experiment = expected.pop("experiment")
+        focus = expected.pop("focus")
         theme, payoff = expected.pop("theme"), expected.pop("payoff")
         self.assertEqual(d.read(self.job / "story.json"), expected)
         direction = d.read(self.job / "direction.json")
         self.assertEqual(direction["experiment"], experiment)
+        self.assertEqual(direction["focus"], focus)
         self.assertEqual(direction["theme"], theme)
         self.assertEqual(direction["payoff"], payoff)
         self.assertEqual(direction["pastPosts"], 0)
@@ -133,9 +135,11 @@ class DirectorTests(unittest.TestCase):
     def test_only_confirmed_theme_is_reused_without_private_notes(self):
         job = self.history()
         note = self.root / "20261217-1030" / "direction.json"
-        d.write(note, dict(theme="できる方法を考える", payoff="企画メモ", **self.private))
+        d.write(note, dict(theme="できる方法を考える", focus="伏線の回収", payoff="企画メモ", **self.private))
         sample = d.signals(job)["samples"][0]
         self.assertEqual(sample["theme"], "できる方法を考える")
+        self.assertEqual(sample["focus"], "伏線の回収")
+        self.assertEqual(d.analysis_context({"samples": [sample]})["samples"][0]["focus"], sample["focus"])
         self.assertNotIn("payoff", sample)
         self.assertEqual(d.analysis_context({"samples": [sample]})["samples"][0]["theme"], sample["theme"])
         d.direct(self.job, self.cli, 1, None)
@@ -205,6 +209,80 @@ class DirectorTests(unittest.TestCase):
         self.assert_private()
         self.assertEqual(context["lastMeasurement"]["account"], evidence["account"])
         self.assertEqual(context["lastMeasurement"]["samples"], evidence["samples"])
+
+    def test_changes_use_latest_matching_snapshot_and_only_shared_counts(self):
+        first = self.history()
+        snapshot = d.signals(first)
+        self.assertNotIn("comparison", snapshot["samples"][0])
+        base = snapshot["samples"][0]
+        old = dict(base, views=11, comments=1, shares=0, profile_visits=5, **self.private)
+        d.write(first / "analysis.json", dict(snapshot, samples=[old]))
+        later = self.root / "20261217-1750"
+        d.write(later / "metrics.json", [
+            dict(episode=0, videoSHA256="A"*64, ageHours=7, views=91, reach=123,
+                 comments=1, saved=2, shares=1, likes=3, follows=0, profile_visits=8)])
+        result = d.signals(later)
+        expected = dict(previousJST=first.name, previousAgeHours=1,
+                        changes=dict(views=80, reach=43, saved=2, shares=1, likes=-1,
+                                     comments=0, follows=-2, profile_visits=3))
+        self.assertEqual(result["samples"][0]["comparison"], expected)
+        self.assertEqual(d.analysis_context(result)["samples"][0]["comparison"], expected)
+        job = self.slot("20261218-0900")
+        d.write(later / "analysis.json", result)
+        d.write(job / "metrics.json", [
+            dict(episode=0, videoSHA256="A"*64, ageHours=22, saved=0, shares=True,
+                 views=200, reach=-1, likes="3")])
+        recent = d.signals(job)["samples"][0]
+        self.assertEqual(recent["comparison"], dict(previousJST=later.name, previousAgeHours=7,
+                                                    changes=dict(saved=-2, views=109)))
+
+    def test_comparison_skips_other_stories_bad_ages_and_invalid_history(self):
+        first = self.history()
+        base = d.signals(first)["samples"][0]
+        for key, value in (("episode", 9), ("title", "別の題名"), ("hook", "別の始まり"),
+                           ("ending", "別の結末"), ("ageHours", 12), ("ageHours", -1),
+                           ("ageHours", None), ("ageHours", True)):
+            with self.subTest(field=key, value=value):
+                prior = dict(base, likes=0, ageHours=0)
+                if value is None:
+                    del prior[key]
+                else:
+                    prior[key] = value
+                d.write(self.root / "20261217-0900" / "analysis.json",
+                        dict(asOfJST="20261217-0900", samples=[prior]))
+                self.assertNotIn("comparison", d.signals(first)["samples"][0])
+        for folder in ("20261217-1750", "preview-fake", "20261217-10ab", first.name):
+            d.write(self.root / folder / "analysis.json", dict(asOfJST=folder, samples=[base]))
+        (self.root / "20261217-0900" / "analysis.json").write_text("{", encoding="utf-8")
+        self.assertNotIn("comparison", d.signals(first)["samples"][0])
+
+    def test_valid_older_snapshot_survives_a_broken_report_but_requires_current_age(self):
+        first = self.history()
+        d.write(first / "analysis.json", d.signals(first))
+        (self.root / "20261217-1750" / "analysis.json").write_text("{", encoding="utf-8")
+        today = self.slot("20261218-0900")
+        row = dict(episode=0, videoSHA256="A"*64, likes=8)
+        d.write(today / "metrics.json", [row])
+        self.assertNotIn("comparison", d.signals(today)["samples"][0])
+        d.write(today / "metrics.json", [dict(row, ageHours=22)])
+        self.assertEqual(d.signals(today)["samples"][0]["comparison"],
+                         dict(previousJST=first.name, previousAgeHours=1, changes=dict(likes=4)))
+
+    def test_changes_in_cached_analysis_do_not_leak_metadata_to_next_script(self):
+        job = self.history()
+        report = d.signals(job)
+        report["samples"][0]["focus"] = self.private["employeeName"]
+        report["samples"][0]["comparison"] = dict(
+            previousJST="20261217-0900", previousAgeHours=0,
+            changes=dict(views=True, shares={"private": self.private}, likes=-1,
+                         comments="3", saved=0, **self.private), **self.private)
+        d.write(job / "analysis.json", report)
+        d.direct(self.job, self.cli, 1, job / "analysis.json")
+        context = json.loads(self.ask.call_args.args[1].split(d.BRIEF, 1)[1])
+        actual = context["lastMeasurement"]["samples"][0]["comparison"]
+        self.assertEqual(actual, dict(previousJST="20261217-0900", previousAgeHours=0,
+                                      changes=dict(likes=-1, saved=0)))
+        self.assert_private()
 
     def test_unbound_rows_do_not_trigger_analysis(self):
         job = self.history()

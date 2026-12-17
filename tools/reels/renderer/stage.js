@@ -171,6 +171,18 @@ export async function start(spec) {
       landEffect(-1,0);
       const shot=spec.scene.shots[b];
       Object.assign(play,perform(shot,t,v,sign,variant));
+      // Stand behind stationary, desk-height surfaces. Otherwise the depth
+      // buffer can show just the end of an arm poking through a screen.
+      const frontSurface=shot.moves.find(m=>m.copies===1 && m.motion==='linear' &&
+        m.from.every((n,i)=>Math.abs(n-m.to[i])<.01) &&
+        Math.abs(m.from[0])<.92 && m.from[1]>.55 && m.from[1]<1.35 &&
+        m.from[2]>.05 && m.from[2]<.8 &&
+        spec.scene.objects[m.obj].parts.some(p=>p.shape==='box' &&
+          p.size[0]*m.scale[0]>.65 && p.size[2]*m.scale[0]>.35));
+      if(frontSurface && ['look','point','reach','surprise'].includes(shot.pose)){
+        play.z=-.64;
+        play.x-=.16*Math.sign(frontSurface.from[0]);
+      }
       focus=frameActor(camera,spec,shot,play,v,sign)-.09;
       blur=.009;
       rush=(b===3?.046:.019)*ease(v,.904,1)+.014*(1-ease(v,0,.094));

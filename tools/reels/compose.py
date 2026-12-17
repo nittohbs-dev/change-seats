@@ -45,9 +45,13 @@ def plan(job, prepared, episode):
             voice = np.frombuffer(f.readframes(f.getnframes()), "<i2").astype(float) / 32768
         if not 1.5 <= len(voice) / 24000 <= 4 or np.max(abs(voice)) < .03:
             raise ValueError("Empty or overlong line")
-        speech.append(np.interp(np.arange(len(voice) * 2) / 2, np.arange(len(voice)), voice))
+        # Keep Ren's voice distinct from the narrator. Adjust the shot length
+        # along with playback speed so the last syllable is never clipped.
+        speaker = cast[1 if i == 4 and len(cast) > 1 else 0]
+        speed = max(.82, len(voice) / (24000 * 4)) if i >= 4 and speaker["avatar"] == "ren" else 1.
+        speech.append(np.interp(np.arange(0, len(voice), speed / 2), np.arange(len(voice)), voice))
         pause = [.21, .18, .19, .36, .27, .52][i]
-        ticks.append(ticks[-1] + max(50, math.ceil((len(voice) / 24000 + pause) * FPS)))
+        ticks.append(ticks[-1] + max(50, math.ceil((len(speech[-1]) / RATE + pause) * FPS)))
     beats = [t / FPS for t in ticks]
     spec = dict(scene=script["scene"], seed=episode+1, cast=cast, height=H, width=W,
                 fps=FPS, beats=beats, ticks=ticks, lines=script["lines"])
