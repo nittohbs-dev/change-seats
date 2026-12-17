@@ -51,7 +51,7 @@ def plan(job, prepared, episode):
                 fps=FPS, beats=beats, ticks=ticks, lines=script["lines"])
     (job / "spec.json").write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
     first = script["lines"][0].replace("\n", "")
-    caption = f'{first}\n\n{script["caption"]}\n\nこのノリが、NBS。\n\n出演　{"・".join(names)}\n{CREDITS}\n\n#NBS #バーチャルオフィス #3Dアニメ'
+    caption = f'{first}\n\n{script["caption"]}\n\n一人の好奇心が会社を動かす。\nそれがNBS。\n\n出演　{"・".join(names)}\n{CREDITS}\n\n#NBS #バーチャルオフィス #3Dアニメ'
     (job / "caption.txt").write_text(caption, encoding="utf-8")
     soundtrack(job, speech, beats, episode)
 
@@ -133,7 +133,7 @@ def subtitle(text, beat):
         label = ImageFont.truetype(str(font_path), 49)
         label.set_variation_by_axes([850])
         draw.rounded_rectangle((286, 478, 765, 560), radius=22, fill="#15172eee")
-        draw.text((525, 516), "このノリが、NBS。", "white", font=label, anchor="mm")
+        draw.text((525, 516), "それがNBS。", "white", font=label, anchor="mm")
     return layer
 
 
