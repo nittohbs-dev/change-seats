@@ -45,6 +45,9 @@ public class InstagramOffice {
     private static final int SKEW = 90;
     private static final Set<String> POSTING = Set.of("CAPTURING", "PHOTO", "CHECKING", "WRITING", "CODEX_ANALYZING", "CODEX_DONE",
             "PREPARING", "PUBLISHING", "PUBLISHED", "FAILED", "UNKNOWN");
+    static final Set<String> REEL_STEPS = Set.of("REEL_SCRIPT", "REEL_CREATING", "REEL_EDITING",
+            "REEL_PUBLISHING", "REEL_ANALYZING");
+    static final Set<String> REEL_RESULTS = Set.of("REEL_PUBLISHED", "REEL_FAILED", "REEL_STOPPED", "REEL_ANALYZED");
     private static final Set<String> ANALYSIS = Set.of("ANALYZING", "MEASURED", "LIKES", "FOLLOWERS");
     private final Clock clock;
     private final PublicKey key;
@@ -85,7 +88,7 @@ public class InstagramOffice {
                     Long partnerSeatId, String partnerAvatar, Long analysisStartedAt) {
         boolean valid(long now) {
             if (!workerId(seatId, avatar) || kind == null) return false;
-            if (POSTING.contains(kind))
+            if (POSTING.contains(kind) || REEL_STEPS.contains(kind) || REEL_RESULTS.contains(kind))
                 return delta == null && partnerSeatId == null && partnerAvatar == null && analysisStartedAt == null;
             if (!ANALYSIS.contains(kind) || analysisStartedAt == null
                     || analysisStartedAt < now - 900_000L || analysisStartedAt > now + SKEW * 1000L) return false;

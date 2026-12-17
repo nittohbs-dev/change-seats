@@ -531,6 +531,7 @@ export function createInstagramTask(container, figures, account, focus, capture,
 
   return {
     minimize, refreshRoster, receive,
+    reelFor: activity.reelFor, clearReel: activity.clearReel,
     canMeet: () => drawer.hidden && !busy && tab !== 'tour' && !battle && !box.hidden,
     updateActivity(now) { activity.update(figures, now); },
     update(inOffice, inBattle) {

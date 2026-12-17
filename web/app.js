@@ -88,6 +88,8 @@ function watchSeatMap(refresh, viewReady) {
     if (mode === 'server') {
       const es = new EventSource('/api/events');   // 切れたらブラウザが自動で再接続し、再接続のたびに最新を取り直す
       es.addEventListener('changed', soon);
+      // 切断中に終了したリールの表示を残さない。進行中の工程は接続時に同じSSEで届く。
+      if (viewReady) es.addEventListener('open', async () => (await viewReady).clearReel?.());
       // 座席の再取得はせず、同じ接続で担当キャラに進捗だけを渡す。
       if (viewReady) es.addEventListener('office-social', async (event) => {
         let data;

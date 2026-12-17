@@ -272,7 +272,8 @@ class InstagramWriterTests {
         var directory = new AtomicReference<Path>();
         var codex = cli(command -> {
             var args = command.command();
-            assertThat(args).containsOnlyOnce("--image").doesNotContain("-i");
+            assertThat(args).containsOnlyOnce("--image", "--model").doesNotContain("-i")
+                    .containsSequence("--ignore-user-config", "--model", "gpt-6.3-astra", "-c", "model_reasoning_effort=\"medium\"");
             Path path = Path.of(args.get(args.indexOf("--image") + 1));
             attachment.set(path);
             directory.set(command.directory().toPath().getParent());
@@ -368,7 +369,9 @@ class InstagramWriterTests {
             var args = command.command();
             assertThat(args.getFirst()).isIn("codex", "codex.exe");
             assertThat(args).containsSubsequence("exec", "--json", "--ephemeral", "--skip-git-repo-check",
-                    "--ignore-user-config", "--sandbox", "read-only", "--output-schema")
+                    "--ignore-user-config", "--model", "gpt-6.3-astra", "-c", "model_reasoning_effort=\"medium\"",
+                    "--sandbox", "read-only", "--output-schema")
+                    .containsOnlyOnce("--model")
                     .contains("shell_tool", "apps", "plugins", "hooks", "web_search='disabled'", "mcp_servers={}")
                     .doesNotContain("--trust", "--dangerously-bypass-approvals-and-sandbox", "--cloud", "--remote",
                             "--image", "-i");

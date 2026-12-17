@@ -1,5 +1,5 @@
 import { AVATARS } from './office-avatar.js';
-import { messageFor } from './office-activity.js';
+import { isWarning, messageFor } from './office-activity.js';
 
 // InstancedMesh の instanceId は着席者の入れ替わりやポーズで変わる。
 // 押した瞬間だけ、表示中の各部品の行列と共有メッシュを組み合わせて判定する。
@@ -83,6 +83,11 @@ const starts = {
   CHECKING: '投稿先の確認を開始', WRITING: '投稿文の作成を開始', CODEX_ANALYZING: 'Codexが写真の分析を開始',
   PREPARING: '写真の準備を開始', PUBLISHING: 'Instagramへの投稿を開始', ANALYZING: '投稿への反応の分析を開始',
 };
+const reelStarts = {
+  REEL_SCRIPT: 'リールの台本作りを開始', REEL_CREATING: 'リールの作成を開始',
+  REEL_EDITING: 'リールの編集を開始', REEL_PUBLISHING: 'リールの投稿を開始',
+  REEL_ANALYZING: 'リールの反応の分析を開始',
+};
 
 export function workEventFor(event, member) {
   return !!event && ((event.seatId === member.deskId && event.avatar === member.character) ||
@@ -131,7 +136,7 @@ function profile(p) {
 }
 
 // 実運用のログだけを表示。撮影テスト、模擬投稿や画面上の当番の演出は履歴に混ぜない。
-export function openOfficePanel(panel, member, { fetchWork, fetchPerson }, close, now) {
+export function openOfficePanel(panel, member, { fetchWork, fetchPerson }, close, now, reelFor) {
   const { deskId } = member;
   const who = actor(member.character);
   const exit = button('close', '×', close);
@@ -139,6 +144,8 @@ export function openOfficePanel(panel, member, { fetchWork, fetchPerson }, close
   const main = el('div', 'ow-main');
   const notice = el('div', 'ow-notice');
   notice.setAttribute('role', 'status');
+  const reel = el('div', 'ow-reel');
+  reel.setAttribute('role', 'status');
   const history = button('', '業務履歴', () => select(true));
   const person = button('', 'プロフィール', () => select(false));
   const refresh = button('ow-refresh', '更新', () => load());
@@ -152,11 +159,19 @@ export function openOfficePanel(panel, member, { fetchWork, fetchPerson }, close
     title.append(el('b', '', who.name), el('small', '', 'Instagram 運用'));
     head.append(avatar, title, exit);
     tabs.append(history, person, refresh);
-    panel.replaceChildren(head, tabs, notice, main);
+    panel.replaceChildren(head, tabs, reel, notice, main);
   } else panel.replaceChildren(exit, notice, main);
 
-  let request, updateTimer, statusTimer, disposed = false;
+  let request, updateTimer, statusTimer, reelTimer, disposed = false;
   let showingWork;
+  // 前の担当者の履歴には次の人の工程は入らない。現在の担当だけはSSEの状態に合わせる。
+  function refreshReel() {
+    clearTimeout(reelTimer);
+    const current = showingWork && reelFor?.(member, now());
+    const text = current?.text || '';
+    if (reel.textContent !== text) reel.textContent = text;
+    if (current) reelTimer = setTimeout(refreshReel, Math.max(1, current.until - now()));
+  }
   function timeline(items) {
     clearTimeout(statusTimer);
     if (!items.length) {
@@ -180,15 +195,15 @@ export function openOfficePanel(panel, member, { fetchWork, fetchPerson }, close
         date = d;
       }
       const entry = el('div', 'ow-entry');
-      const label = starts[item.kind] || messageFor(item.kind, item.delta);
+      const label = starts[item.kind] || reelStarts[item.kind] || messageFor(item.kind, item.delta);
       const text = el('div', 'ow-text', label);
       const shared = item.kind === 'PHOTO_USED' || item.kind === 'DRAFT_USED';
       if (item.partnerAvatar && actor(item.partnerAvatar))
         text.append(el('small', 'ow-muted', shared ? '投稿担当　' + actor(item.partnerAvatar).name :
           actor(item.partnerAvatar).name + 'と共同で担当'));
       entry.append(el('time', '', time.format(item.at)), text);
-      if (item.kind === 'FAILED' || item.kind === 'UNKNOWN') entry.classList.add('warning');
-      const expires = item.at + ({ CAPTURING: 30000, CHECKING: 10000 }[item.kind] ?? 120000) - now();
+      if (isWarning(item.kind)) entry.classList.add('warning');
+      const expires = item.at + ({ CAPTURING: 30000, CHECKING: 10000, WRITING: 185000, CODEX_ANALYZING: 185000 }[item.kind] ?? 120000) - now();
       if (item === items[0] && starts[item.kind] && expires > 0) {
         entry.classList.add('active');
         text.firstChild.textContent = messageFor(item.kind, item.delta);
@@ -227,6 +242,7 @@ export function openOfficePanel(panel, member, { fetchWork, fetchPerson }, close
   function select(work) {
     if (showingWork === work) return;
     showingWork = work;
+    refreshReel();
     clearTimeout(updateTimer);
     clearTimeout(statusTimer);
     refresh.hidden = !work;
@@ -275,7 +291,9 @@ export function openOfficePanel(panel, member, { fetchWork, fetchPerson }, close
   }
   if (fetchWork) document.addEventListener('visibilitychange', refreshHistory);
   return {
+    refreshReel,
     notify(event) {
+      refreshReel();
       if (workEventFor(event, member)) refreshHistory();
     },
     dispose() {
@@ -284,6 +302,7 @@ export function openOfficePanel(panel, member, { fetchWork, fetchPerson }, close
       request?.abort();
       clearTimeout(updateTimer);
       clearTimeout(statusTimer);
+      clearTimeout(reelTimer);
     },
   };
 }

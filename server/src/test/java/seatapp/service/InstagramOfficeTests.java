@@ -48,10 +48,12 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.client.RestClient;
 import seatapp.config.AppPaths;
 import seatapp.config.SecurityConfig;
 import seatapp.controller.InstagramOfficeController;
+import seatapp.controller.EventsController;
 import seatapp.repository.SeatingRepository;
 import seatapp.service.InstagramOfficeClient.Worker;
 
@@ -173,6 +175,70 @@ class InstagramOfficeTests {
                 "窓辺に仲間", "方針", "原稿", "指示", UUID.randomUUID(), photographer, photographer)))
                 .isInstanceOf(IllegalStateException.class);
         server.verify();
+    }
+
+    @Test
+    void リール制作は各工程の担当者と定型通知だけを記録して配信する() throws Exception {
+        var staff = List.of(worker(1, "ren", "suit"), worker(2, "ren", "suit"));
+        when(seating.workers()).thenReturn(staff);
+        long seat = 1;
+        for (String kind : List.of("REEL_SCRIPT", "REEL_CREATING", "REEL_EDITING", "REEL_PUBLISHING",
+                "REEL_PUBLISHED", "REEL_FAILED", "REEL_STOPPED", "REEL_ANALYZING", "REEL_ANALYZED")) {
+            var json = "{\"avatar\":\"ren\",\"seatId\":" + seat + ",\"kind\":\"" + kind + "\"}";
+            mvc.perform(signed(EVENT, json, 0, KEYS)).andExpect(status().isNoContent());
+            verify(journal).record(new InstagramOffice.Progress("ren", seat, kind, null, null, null, null));
+            verify(events).social("ren", kind, null, seat);
+            seat = 3 - seat;
+        }
+        verifyNoInteractions(relay);
+    }
+
+    @Test
+    void リールの任意の原稿や計測値や相棒や未着席の担当は受け付けない() throws Exception {
+        var staff = List.of(worker(1, "ren", "suit"));
+        when(seating.workers()).thenReturn(staff);
+        var actor = "{\"avatar\":\"ren\",\"seatId\":1,";
+        for (String bad : List.of("\"kind\":\"REEL_RAW\"}", "\"kind\":\"REEL_SCRIPT\",\"caption\":\"未公開\"}",
+                "\"kind\":\"REEL_FAILED\",\"delta\":2}", "\"kind\":\"REEL_EDITING\",\"partnerSeatId\":2}",
+                "\"kind\":\"REEL_CREATING\",\"analysisStartedAt\":" + System.currentTimeMillis() + "}")) {
+            mvc.perform(signed(EVENT, actor + bad, 0, KEYS)).andExpect(status().isForbidden());
+        }
+        mvc.perform(signed(EVENT, actor.replace("ren", "nukumo") + "\"kind\":\"REEL_CREATING\"}", 0, KEYS))
+                .andExpect(status().isConflict());
+        verifyNoInteractions(journal, events, relay);
+    }
+
+    @Test
+    void リールの途中で接続した社員には現在の一工程だけを再送し終了後は再送しない() throws Exception {
+        var bus = new EventBus();
+        try {
+            var stream = MockMvcBuilders.standaloneSetup(new EventsController(bus)).build();
+            bus.social("ren", "REEL_SCRIPT", null, 1L);
+            bus.social("ren", "REEL_CREATING", null, 2L);
+            bus.social("ren", "REEL_EDITING");  // 席なしは無視
+            bus.social("ren", "REEL_PUBLISHED", 1L, 2L);
+            bus.social("ren", "WRITING", null, 1L);
+            var data = stream.perform(get("/api/events")).andReturn().getResponse().getContentAsString();
+            assertThat(data).contains("office-social", "REEL_CREATING", "\"seatId\":2")
+                    .doesNotContain("REEL_SCRIPT", "WRITING", "caption", "partnerAvatar", "analysisStartedAt");
+        } finally {
+            bus.close();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"REEL_PUBLISHED", "REEL_FAILED", "REEL_STOPPED", "UNKNOWN", "REEL_ANALYZED"})
+    void リールの終了後は工程を再送しない(String result) throws Exception {
+        var bus = new EventBus();
+        try {
+            var stream = MockMvcBuilders.standaloneSetup(new EventsController(bus)).build();
+            bus.social("ren", result.equals("REEL_ANALYZED") ? "REEL_ANALYZING" : "REEL_PUBLISHING", null, 2L);
+            bus.social("ren", result, null, 2L);
+            var after = stream.perform(get("/api/events")).andReturn().getResponse().getContentAsString();
+            assertThat(after).doesNotContain("office-social");
+        } finally {
+            bus.close();
+        }
     }
 
     @Test

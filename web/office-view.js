@@ -335,7 +335,7 @@ export async function createOfficeView(container, opts = {}) {
     panelSeat = seatId;
     member.label.element.classList.add('selected');
     panel.hidden = false;
-    openPanel = openOfficePanel(panel, member, opts, closeProfile, () => Date.now() + clockOffset);
+    openPanel = openOfficePanel(panel, member, opts, closeProfile, () => Date.now() + clockOffset, instagram.reelFor);
     // 押した人に視点を寄せる
     const at = member.root.position;
     const off = camera.position.clone().sub(controls.target);
@@ -620,10 +620,11 @@ export async function createOfficeView(container, opts = {}) {
     let key = null, text = '';
     // 喧嘩中：2人の吹き出しが重ならないよう、勝つ方 → 負ける方の順に言い合う（喧嘩ごとの番号 key と席IDから決めるので、全端末で同じ）
     const myTurn = pose?.state === 'fight' && (pose.role === 'win' ? pose.t >= 0.3 && pose.t < 2.3 : pose.t >= 2.3 && pose.t < FIGHT_PHASES.throw);
-    const shot = f.remoteShot?.line;
-    const job = f.consulting ? f.meetingLine : shot || f.notice?.text || f.tourLine || f.taskLine || f.routine?.line;
+    const film = f.notice?.film;
+    const shot = !film && f.remoteShot?.line;
+    const job = film ? f.notice.text : f.consulting ? f.meetingLine : shot || f.notice?.text || f.tourLine || f.taskLine || f.routine?.line;
     if (job && !pose?.kaiju && pose?.state !== 'fight' && !pose?.hidden && !pose?.angry) {
-      key = (shot ? 'ig:shot:' : 'ig:') + (f.notice?.tone || 'work') + ':' + job;
+      key = (film ? 'ig:film:' : shot ? 'ig:shot:' : 'ig:') + (f.notice?.tone || 'work') + ':' + job;
       text = job;
     } else if (myTurn) {
       const i = hash32(pose.key, id) % FIGHT_LINES.length;
@@ -650,10 +651,12 @@ export async function createOfficeView(container, opts = {}) {
     if (key === f.said) return;
     f.said = key;
     const working = key?.startsWith('ig:') ?? false;
-    f.bubble.renderOrder = f.label.renderOrder = working ? (shot ? 3 : 2) : 0;
+    f.bubble.renderOrder = f.label.renderOrder = working ? (film ? 4 : shot ? 3 : 2) : 0;
     f.speech.classList.toggle('working', working);
+    f.speech.classList.toggle('reel', working && !!film);
+    f.speech.classList.toggle('recording', working && !!film && f.notice.ongoing);
     f.speech.classList.toggle('photographing', working && !!shot);
-    f.speech.classList.toggle('discussion', working && !!f.consulting);
+    f.speech.classList.toggle('discussion', working && !film && !!f.consulting);
     f.speech.classList.toggle('reaction', working && (f.notice?.tone === 'heart' || text.includes('♥')));
     f.speech.classList.toggle('warning', working && f.notice?.tone === 'warn');
     f.label.element.classList.toggle('working', working);
@@ -1073,6 +1076,11 @@ export async function createOfficeView(container, opts = {}) {
       for (const [id, f] of figures) {
         const p = poses.get(id);
         if (p) applyPose(f, p, dt);
+        const editing = f.notice?.kind === 'REEL_CREATING' || f.notice?.kind === 'REEL_EDITING';
+        if (f.editing !== editing) {
+          laptops.editing(f.laptop, editing);
+          f.editing = editing;
+        }
         updateShot(f, shotNow, p);
         applySpeech(f, id, nowMs, p);
       }
@@ -1086,6 +1094,10 @@ export async function createOfficeView(container, opts = {}) {
   controls.addEventListener('start', () => { flight = priorView = beforeTask = null; });
 
   return { update, openProfile, closeProfile, switchRoom, seatCount: seats.size, nav,
+    clearReel() {
+      instagram.clearReel();
+      openPanel?.refreshReel();
+    },
     socialActivity(event) {
       instagram.receive(event, Date.now() + clockOffset);
       openPanel?.notify(event);

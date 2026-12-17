@@ -55,6 +55,8 @@ export function createLaptops(model, seats, k) {
   const metal = new THREE.MeshStandardMaterial({ color: 0xb9bdc5, roughness: 0.35, metalness: 0.6 });
   const keys = new THREE.MeshStandardMaterial({ color: 0x2b2e35, roughness: 0.85 });
   const screen = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0xffffff, emissiveMap: screenTexture(), emissiveIntensity: 0.85, roughness: 0.4 });
+  const monitors = new WeakMap();
+  let editor;
   const geo = {
     base: new THREE.BoxGeometry(W * k, 0.016 * k, D * k),
     keyboard: new THREE.PlaneGeometry(W * 0.84 * k, D * 0.48 * k),
@@ -72,6 +74,16 @@ export function createLaptops(model, seats, k) {
 
   return {
     spot: (id) => spots.get(id) ?? null,
+    // 担当のPCだけ編集画面に切り替える。素材や原稿は表示せず、1枚の絵を全席で共有する。
+    editing(laptop, active) {
+      const display = monitors.get(laptop);
+      if (!display) return;
+      if (active && !editor) {
+        editor = screen.clone();
+        editor.emissiveMap = editorTexture();
+      }
+      display.material = active ? editor : screen;
+    },
 
     /** ノートパソコン：手前（-z）にキーボード、奥（+z）の蝶番から画面を開く */
     make(id) {
@@ -89,7 +101,9 @@ export function createLaptops(model, seats, k) {
       g.add(hinge);
       part(hinge, geo.lid, metal, 0, 0.005, -D / 2);
       // 画面は、閉じた時に下を向く面。開くと、座っている人の方を向いて読める向きになる
-      part(hinge, geo.display, screen, 0, -0.0005, -D / 2).rotation.set(Math.PI / 2, 0, Math.PI);
+      const display = part(hinge, geo.display, screen, 0, -0.0005, -D / 2);
+      display.rotation.set(Math.PI / 2, 0, Math.PI);
+      monitors.set(g, display);
       return g;
     },
 
@@ -115,6 +129,34 @@ export function createLaptops(model, seats, k) {
       return out;
     },
   };
+}
+
+function editorTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256; canvas.height = 176;
+  const g = canvas.getContext('2d');
+  const rect = (color, ...bounds) => { g.fillStyle = color; g.fillRect(...bounds); };
+  rect('#181931', 0, 0, 256, 176);
+  rect('#3c3c5f', 0, 0, 256, 14);
+  const colors = ['#14c4ad', '#fd935f', '#b396ff'];
+  colors.forEach((c, i) => {
+    rect(c, 9 + i * 11, 4, 6, 6);
+    rect(c, 10, 24 + i * 26, 36, 21);
+    rect(c, 10 + i * 79, 118, 75, 24);
+    rect(c, 194, 26 + i * 19, 33 + 7 * i, 6);
+  });
+  rect('#8075db', 99, 20, 51, 90);
+  g.fillStyle = '#fff';
+  g.beginPath(); g.moveTo(117, 53); g.lineTo(136, 65); g.lineTo(117, 77); g.fill();
+  for (let i = 0; i < 59; i++) {
+    const h = 3 + Math.abs(Math.cos(i * 1.9) * Math.sin(i * 0.54)) * 18;
+    rect('#b2ffe8', 10 + 4 * i, 157 - h / 2, 3, h);
+  }
+  rect('#ffdb6d', 132, 113, 3, 60);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
 }
 
 /** 画面の中身：資料とコードが並んだ、仕事中の画面（絵として1回だけ描く） */

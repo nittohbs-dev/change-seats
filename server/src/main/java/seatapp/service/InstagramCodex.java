@@ -33,7 +33,7 @@ final class InstagramCodex {
     private final Duration timeout;
 
     InstagramCodex(EventBus events) {
-        this(events, InstagramCodex::start, Duration.ofSeconds(60));
+        this(events, InstagramCodex::start, Duration.ofMinutes(3));
     }
 
     InstagramCodex(EventBus events, Launcher launcher, Duration timeout) {
@@ -73,7 +73,8 @@ final class InstagramCodex {
             Files.createDirectory(work);
             Files.writeString(format, schema);
             var builder = new ProcessBuilder(BINARY, "exec", "--json", "--ephemeral", "--skip-git-repo-check",
-                    "--ignore-user-config", "--sandbox", "read-only", "--output-schema", format.toString(),
+                    "--ignore-user-config", "--model", "gpt-6.3-astra", "-c", "model_reasoning_effort=\"medium\"",
+                    "--sandbox", "read-only", "--output-schema", format.toString(),
                     "--disable", "shell_tool", "--disable", "shell_snapshot", "--disable", "apps",
                     "--disable", "plugins", "--disable", "hooks", "--disable", "multi_agent",
                     "--disable", "view_image", "--disable", "image_generation",

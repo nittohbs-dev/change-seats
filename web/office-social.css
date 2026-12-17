@@ -123,6 +123,28 @@
   background: radial-gradient(circle, transparent .22em, white .24em);
   box-shadow: 0 -.4em 0 -.26em white;
 }
+/* 担当者の頭上に小さなカチンコ。作業中だけ傾けて動かす。 */
+.speech.working.reel, .speech.working.reel::after { background: #353063; border-color: #353063; }
+.speech.working.reel { box-shadow: 0 0 0 2px #fff, 0 4px 14px #20103952; }
+.ow-reel:not(:empty) {
+  flex: none; padding: 9px 16px; background: #353063; color: white; font-weight: 700;
+}
+.speech.working.reel::before, .ow-reel:not(:empty)::before {
+  content: ''; display: inline-block; width: 1.25em; height: 1.05em; margin-right: .55em; vertical-align: -.12em;
+  border-radius: .16em; transform-origin: 20% 90%;
+  background:
+    repeating-linear-gradient(120deg, white 0 .24em, #262541 .24em .48em) top / 100% .3em no-repeat,
+    linear-gradient(transparent 40%, #ffc867 40%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .speech.working.reel.recording::before, .ow-reel:not(:empty)::before {
+    animation: reel-clap 2.6s ease-in-out infinite;
+  }
+  @keyframes reel-clap {
+    0%, 15%, 100% { transform: rotate(0); }
+    7% { transform: rotate(-13deg); }
+  }
+}
 .speech.working.reaction, .speech.working.reaction::after { background: #b62e60; border-color: #b62e60; }
 .speech.working.warning, .speech.working.warning::after { background: #994820; border-color: #994820; }
 .ig-print {
