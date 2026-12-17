@@ -19,7 +19,7 @@ function group(others, distance) {
 /** 同じ名簿を観測した期間だけを再生。人物や出来事は追加せず、最後に現在の自席からの撮影も試せるようにする。 */
 export function photoMoments(nav, seatedList, { seatId, fromMs, nowMs }) {
   const list = seatedList.map(({ id, since }) => ({ id, since: since ?? 0 })).sort((a, b) => a.id - b.id);
-  const seats = new Set(list.map(p => p.id));
+  const seats = new Map(list.map(p => [p.id, p]));
   if (!seats.has(seatId) || !Number.isSafeInteger(nowMs)) return [];
   const desk = { at: nowMs, poses: nav.sitting(list), kind: 'desk', pair: [] };
   if (list.length < 2 || !Number.isSafeInteger(fromMs) || fromMs >= nowMs) return [desk];
@@ -27,7 +27,7 @@ export function photoMoments(nav, seatedList, { seatId, fromMs, nowMs }) {
   // デスク当番の除外を通常の画面と共通にする。会議は実際の開始を確認できないため、そのターン全体を使わない。
   const routine = createRoutine(seats, null);
   const since = Math.max(fromMs, nowMs - 3600000, ...list.map(p => p.since));
-  const seed = hash32(Math.floor(nowMs / TURN_MS), seatId, ...seats);
+  const seed = hash32(Math.floor(nowMs / TURN_MS), seatId, ...seats.keys());
   const pushing = new Map(), falling = new Map(), visits = new Map(), groups = new Map();
   function keep(bucket, key, moment, priority = 0) {
     const rank = priority * 0x100000000 + hash32(seed, moment.at, ...moment.pair);

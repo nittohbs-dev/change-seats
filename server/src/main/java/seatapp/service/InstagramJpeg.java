@@ -17,19 +17,30 @@ final class InstagramJpeg {
     private InstagramJpeg() {}
 
     static byte[] read(InputStream input) {
+        return read(input, false);
+    }
+
+    // リールの縦長サムネイルも検査する。元の投稿写真の寸法条件は変えない。
+    static byte[] forTv(byte[] jpeg) {
+        return read(new ByteArrayInputStream(jpeg), true);
+    }
+
+    private static byte[] read(InputStream input, boolean forTv) {
+        int limit = forTv ? 100 * 1024 : MAX;
         var reader = ImageIO.getImageReadersByFormatName("jpeg").next();
         try {
-            byte[] raw = input.readNBytes(MAX + 1);
-            if (raw.length > MAX) throw invalid();
+            byte[] raw = input.readNBytes(limit + 1);
+            if (raw.length > limit) throw invalid();
             try (var source = new MemoryCacheImageInputStream(new ByteArrayInputStream(raw));
                  var bytes = new ByteArrayOutputStream();
                  var target = new MemoryCacheImageOutputStream(bytes)) {
                 reader.setInput(source, true, true);
                 reader.addIIOReadWarningListener((r, warning) -> { throw invalid(); });
                 int w = reader.getWidth(0), h = reader.getHeight(0);
-                if (w < 320 || h < 320 || w > 1440 || h > 1440 || w * 100 < h * 80 || w * 100 > h * 191)
+                if (forTv ? w < 32 || h < 32 || w > 640 || h > 640
+                        : w < 320 || h < 320 || w > 1440 || h > 1440 || w * 100 < h * 80 || w * 100 > h * 191)
                     throw invalid();
-                if (!ImageIO.write(reader.read(0), "jpeg", target) || bytes.size() > MAX) throw invalid();
+                if (!ImageIO.write(reader.read(0), "jpeg", target) || bytes.size() > limit) throw invalid();
                 return bytes.toByteArray();
             }
         } catch (IOException | RuntimeException e) {

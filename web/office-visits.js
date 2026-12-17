@@ -57,6 +57,7 @@ export function visitPose(f, p, k) {
       // 机に両手を添えてうなずく。
       f.armL.rotation.x = f.armR.rotation.x = -1.25 * sit;
       f.torso.rotation.x = gesture * (0.08 + 0.07 * Math.sin(p.t * 4));
+      if (p.tvSide) reviewTV(f, p, gesture);
     } else {
       // 机の端に立ち、モニターの方へ手を振って説明する。
       f.armR.rotation.x = -gesture * (1.8 + 0.36 * Math.sin(p.t * 3));
@@ -65,6 +66,22 @@ export function visitPose(f, p, k) {
       f.torso.rotation.x = 0.06 * Math.sin(p.t * 2) * gesture;
     }
   }
+}
+
+// 画面の中心は x=-9、高さ9.47、机の中央寄り。4秒ごとに話す人を交代する。
+// 前半は2人で数値を見て、後半は相手の顔に向き直る。1人なら手元のメモを確認。
+function reviewTV(f, p, gesture) {
+  const t = Math.max(0, p.tvTime), beat = Math.floor(t / 4);
+  const local = t % 4;
+  const speaking = p.tvSolo || (beat % 2 === 0 ? -1 : 1) === p.tvSide;
+  const screen = 1 - smooth((local - 1.6) / 0.7) + smooth((local - 3.4) / 0.6);
+  const point = speaking && beat < 6 ? gesture * smooth(local / 0.5) * smooth((2.3 - local) / 0.5) : 0;
+  f.pelvis.rotation.y = p.tvSide * 0.39 * gesture * screen;
+  f.torso.rotation.x = gesture * (-0.26 * screen + (1 - screen) *
+    ((p.tvSolo ? 0.19 : 0.03) + 0.075 * Math.sin(local * (speaking ? 4 : 7))));
+  const arm = p.tvSide === 1 ? f.armR : f.armL;
+  arm.rotation.x -= point * (0.74 + 0.09 * Math.sin(t * 5));
+  arm.rotation.z = p.tvSide * 0.13 * point;
 }
 
 function telecubeVisit(f, p, k, edge) {

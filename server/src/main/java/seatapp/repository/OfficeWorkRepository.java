@@ -44,6 +44,9 @@ public interface OfficeWorkRepository extends JpaRepository<OfficeWorkEntry, Lon
 
     boolean existsByPublishedAt(long publishedAt);
 
+    @Query("select e.thumbnail from OfficeWorkEntry e where e.kind = 'PUBLISHED' and e.publishedAt = ?1 and e.thumbnail is not null")
+    Optional<byte[]> publishedThumbnail(long publishedAt);
+
     @Modifying
     @Query("delete from OfficeWorkEntry e where e.occurredAt < ?1")
     void deleteExpired(long cutoff);

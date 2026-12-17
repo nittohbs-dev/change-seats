@@ -45,8 +45,75 @@ function makeReport(THREE, k, scene) {
   return root;
 }
 
-export function createDiscussion({ THREE, k, scene, nav, figures, posesAt, camera }) {
-  let current, report;
+const reviewKinds = new Set(['ANALYZING', 'MEASURED', 'LIKES', 'FOLLOWERS', 'REEL_ANALYZING', 'REEL_ANALYZED']);
+const proposals = {
+  nukumo: '次、誰の挑戦を撮ろか？',
+  komugi: '仲間のツッコミも見せたいな',
+  momone: '次は表情のアップからどう？',
+  shizuku: '最初の一言、短くしてみよか',
+  ren: '冒頭を変えて比べましょう',
+};
+const count = n => Number.isSafeInteger(n) && n >= 0;
+const number = n => n.toLocaleString('ja-JP');
+
+// 古い投稿の数字を今回の増加数と混同しない。会話にはテレビで読める数値か、
+// 実際の計測イベントで通知された差分だけを使う。
+function reviewLine(group, beat, results) {
+  const post = results?.post ?? results?.posts?.[0];
+  const kind = post?.kind === 'REEL' ? 'リール' : '写真';
+  const solo = group.ids.length === 1;
+  switch (beat) {
+    case 0: return solo ? 'テレビで反応を確認しよ' : 'テレビの集計、一緒に見よか';
+    case 1: return count(post?.views) ? kind + 'の閲覧は' + number(post.views) + '回' : '何回見てもらえたかな？';
+    case 2:
+      if (group.likes) return '♥ 写真のいいねが' + number(group.likes) + '件増えたよ';
+      if (count(post?.saved)) return kind + 'の保存は' + number(post.saved) + '件';
+      if (count(post?.likes)) return kind + 'にいいね' + number(post.likes) + '件';
+      return '保存やシェアも見とこ';
+    case 3:
+      if (group.followers) return 'フォロワー＋' + number(group.followers) + '人！';
+      if (count(results?.followers)) return 'フォロワーは' + number(results.followers) + '人';
+      return 'フォローの推移も追いたいな';
+    case 4: return proposals[group.members[0].character] ?? '次は何を試そう？';
+    case 5: return solo ? '次の企画にメモしとこ' :
+      group.members[1].character === 'ren' ? '次の反応と比較しましょう' : 'ええやん、次も比べよ！';
+  }
+}
+
+function occupied(member) {
+  return member.battling || member.taskLine || member.tourLine || member.remoteShot || member.shotTime != null ||
+    member.print || (member.notice && !reviewKinds.has(member.notice.kind));
+}
+
+// 操作するのは会議机の両側にある8脚だけ。使う側の通路だけ開け、
+// 行き帰りが終わるたびにモデル本来の位置へ戻す。座席レイアウトは変更しない。
+function conferenceChairs(model) {
+  const rows = [[17, 16, 15, 19], [12, 13, 14, 18]].map(ids => ids.map((id, index) => {
+    const pos = model?.getObjectByName('mat_chair_' + id)?.position;
+    return pos && { pos, x: pos.x, z: pos.z, sideStep: index === 1 ? 1.8 : 0 };
+  }).filter(Boolean));
+  let last = [0, 0];
+  return (poses) => {
+    const amounts = [0, 0];
+    if (poses) for (const pose of poses.values()) {
+      if (pose.aisle) amounts[pose.tvSide === -1 ? 0 : 1] = pose.aisle;
+    }
+    for (const [i, n] of amounts.entries()) {
+      if (n === last[i]) continue;
+      const t = n * n * (3 - 2 * n);
+      for (const { pos, x, z, sideStep } of rows[i]) {
+        pos.x = x + t * sideStep;
+        pos.z = z + (i === 0 ? 2.35 : -2.35) * t;
+      }
+    }
+    last = amounts;
+  };
+}
+
+export function createDiscussion({ THREE, k, scene, model, nav, figures, posesAt, camera, tvResults }) {
+  let current, report, pending, lastReview = -Infinity;
+  let shownPoses, shownAt;
+  const chairs = conferenceChairs(model);
   const returning = new Map();
 
   // 自席から向かう途中で相談を中断したら、歩いてきた道を引き返す。
@@ -77,8 +144,10 @@ export function createDiscussion({ THREE, k, scene, nav, figures, posesAt, camer
       });
     }
     current = null;
+    chairs();
     for (const member of members) {
       member.consulting = false;
+      member.tvMeeting = false;
       member.meetingLine = '';
     }
     if (report) report.visible = false;
@@ -88,16 +157,19 @@ export function createDiscussion({ THREE, k, scene, nav, figures, posesAt, camer
   function busy(member) {
     return member.battling || member.taskLine || member.tourLine || member.notice || member.shotTime != null || member.print;
   }
-  function start(ids, room, started, demo, onEnd, routine = false) {
-    if (current && (routine || !current.topic)) return false;
-    if (!Array.isArray(ids) || ids.length !== 2 || ids[0] === ids[1] || !Number.isFinite(started)) return false;
+  function start(ids, room, started, { demo = false, onEnd, routine = false, tv = false }) {
+    if ((current && (routine || !current.topic)) || (pending && routine)) return false;
+    if (!Array.isArray(ids) || (ids.length !== 2 && !(tv && ids.length === 1)) ||
+        ids[0] === ids[1] || !Number.isFinite(started)) return false;
     const members = ids.map(id => figures.get(id));
     if (members.some(m => !m || m.battling || m.tourLine || m.taskLine)) return false;
     if (routine && members.some(m => busy(m) || m.root?.visible === false || m.anger?.visible || m.lids?.visible)) return false;
-    const initial = new Map(posesAt(started));
+    // 自席の当番は nav.poses の通常の散歩ルートから外れている。
+    // 招集直前に表示していた姿があれば、そこから立ち上がる。
+    const initial = new Map(tv && Math.abs(started - shownAt) < 500 ? shownPoses : posesAt(started));
     for (const id of ids) {
       const p = initial.get(id);
-      if (routine && (p?.kaiju || p?.angry || p?.hidden || p?.state === 'fight')) return false;
+      if ((routine || tv) && (p?.kaiju || p?.angry || p?.hidden || p?.state === 'fight')) return false;
       const home = returning.get(id);
       if (home && home.member === figures.get(id) && started < home.until) {
         if (routine) return false;
@@ -105,29 +177,66 @@ export function createDiscussion({ THREE, k, scene, nav, figures, posesAt, camer
       }
       if (current?.ids.includes(id)) initial.set(id, current.plan.pose(id, (started - current.started) / 1000));
     }
-    const plan = createMeeting(nav, ids[0], ids[1], k, room, initial);
+    const plan = createMeeting(nav, ids[0], ids[1], k, room, initial, tv);
     if (!plan) return false;
     if (current) finish(started);
     for (const id of ids) returning.delete(id);
     const until = Math.ceil((started + plan.duration * 1000) / TURN_MS) * TURN_MS;
     const topic = routine ? topics[hash32(started, ...ids) % topics.length] : null;
-    current = { ids, members, plan, room, started, demo, onEnd, topic, last: started, until, phase: '',
+    current = { ids, members, plan, room, started, demo, onEnd, topic, tv, last: started, until, phase: '',
       likes: demo ? 24 : 0, followers: demo ? 6 : 0 };
     return true;
   }
+  // 写真とリールの集計は独立して届く。同じ枠の最初の一報で1回だけ招集し、
+  // 写真側の担当ペアが届くのを少し待つ。競合中は本人の撮影・投稿や戦闘を優先。
+  function gather(now) {
+    if (!pending || now < pending.ready || current) return;
+    if (now > pending.at + 90000) { pending = null; return; }
+    const { at, lead, partner, likes, followers, ready } = pending;
+    pending.ready = now + 500;
+    const analyst = figures.get(lead);
+    if (!analyst || analyst.character !== pending.avatar || analyst.since > at) return;
+    const available = [...figures.keys()].filter(id => {
+      const m = figures.get(id);
+      return !(m.since > at || m.root?.visible === false || m.anger?.visible || m.lids?.visible || occupied(m));
+    });
+    if (!available.length || (available.length === 1 && figures.size > 1 && now - at < 12000)) return;
+    const rank = id => id === lead ? -2 :
+      id === partner && figures.get(id).character === pending.partnerAvatar ? -1 : hash32(at, id);
+    const ids = available.sort((a, b) => rank(a) - rank(b) || a - b).slice(0, 2);
+    if (!start(ids, 0, ready, { tv: true })) return;
+    lastReview = at;
+    current.likes = likes;
+    current.followers = followers;
+    pending = null;
+  }
   function receive(event, now) {
-    const { seatId, avatar, partnerSeatId, partnerAvatar, analysisStartedAt: at, kind, delta } = event;
-    // 呼び出し側の activity.receive が検証した実通知を優先。単独の撮影・投稿・分析でも会話を止める。
+    const { seatId, avatar, partnerSeatId, partnerAvatar, kind, delta } = event;
+    const at = kind === 'REEL_ANALYZING' ? event.at : event.analysisStartedAt;
     if (current?.topic) finish(now);
-    if (!Number.isSafeInteger(at) || !Number.isSafeInteger(partnerSeatId) || !Number.isSafeInteger(seatId)
-        || figures.get(seatId)?.character !== avatar || figures.get(partnerSeatId)?.character !== partnerAvatar
-        || !['ANALYZING', 'MEASURED', 'LIKES', 'FOLLOWERS'].includes(kind)) return;
-    if (!current && kind === 'ANALYZING' && Math.abs(now - at) < 5000) {
-      start([seatId, partnerSeatId], hash32(at, seatId, partnerSeatId) % 3, at, false);
+    if (!Number.isSafeInteger(at) || !Number.isSafeInteger(seatId) || !reviewKinds.has(kind)) return;
+    if (figures.size && figures.get(seatId)?.character !== avatar) return;
+    if (partnerSeatId != null && (!Number.isSafeInteger(partnerSeatId) || partnerSeatId === seatId ||
+        (figures.size && figures.get(partnerSeatId)?.character !== partnerAvatar))) return;
+    if (kind === 'ANALYZING' || kind === 'REEL_ANALYZING') {
+      if (Math.abs(now - at) > 45000 || at - lastReview < 300000 || current?.demo) return;
+      if (!pending || at - pending.at >= 300000) {
+        pending = { at, lead: seatId, avatar, ready: at + 2000, likes: 0, followers: 0 };
+      }
+      if (kind === 'ANALYZING') {
+        pending.lead = seatId;
+        pending.avatar = avatar;
+        pending.partner = partnerSeatId;
+        pending.partnerAvatar = partnerAvatar;
+        if (partnerSeatId != null) pending.ready = at;
+      }
+      gather(now);
+      return;
     }
-    if (!current || current.demo || current.started !== at || current.ids[0] !== seatId || current.ids[1] !== partnerSeatId) return;
-    if (kind === 'LIKES') current.likes = delta;
-    if (kind === 'FOLLOWERS') current.followers = delta;
+    const group = current?.tv ? current : pending;
+    if (!group || Math.abs(at - (current?.tv ? lastReview : pending.at)) > 300000 || !count(delta)) return;
+    if (kind === 'LIKES') group.likes = delta;
+    if (kind === 'FOLLOWERS') group.followers = delta;
   }
 
   function valid(group) {
@@ -137,17 +246,23 @@ export function createDiscussion({ THREE, k, scene, nav, figures, posesAt, camer
   // 参加者は次の通常ターンまで散歩・喧嘩の候補から外す。怪獣戦の参加者は元の出勤名簿で決める。
   function participants(list, now, battle) {
     if (battle) {
+      pending = null;
       finish(now, false);
+      chairs();
       returning.clear();
       return list;
     }
     if (current && (!valid(current) || now >= current.started + current.plan.duration * 1000 ||
-        (current.topic && current.members.some(busy)))) {
-      finish(now, !!current.topic || valid(current));
+        (current.topic && current.members.some(busy)) || (current.tv && current.members.some(occupied)))) {
+      finish(now, !!current.topic || current.tv || valid(current));
     }
     for (const [id, home] of returning) {
-      if (now >= home.until || figures.get(id) !== home.member) returning.delete(id);
+      if (now >= home.until || figures.get(id) !== home.member) {
+        returning.delete(id);
+        if (!returning.size) chairs();
+      }
     }
+    if (pending) gather(now);
     if (!current && !returning.size) return list;
     return list.map(item => {
       const until = current?.ids.includes(item.id) ? current.until : returning.get(item.id)?.until;
@@ -156,14 +271,20 @@ export function createDiscussion({ THREE, k, scene, nav, figures, posesAt, camer
   }
 
   function apply(poses, now) {
+    shownPoses = poses;
+    shownAt = now;
     for (const id of returning.keys()) {
       if (poses.has(id)) poses.set(id, returningPose(id, now));
     }
-    if (!current) return;
+    if (!current) {
+      if (returning.size) chairs(poses);
+      return;
+    }
     current.last = now;
     const { members, plan, room, started, demo, topic, likes, followers } = current;
     const time = Math.max(0, (now - started) / 1000);
     for (const [id, pose] of poses) poses.set(id, plan.pose(id, time, pose) ?? pose);
+    if (current.tv || returning.size) chairs(poses);
     const talking = time >= plan.arrive && time < plan.leave;
     const phase = time < plan.arrive - 1.3 ? 'out' : time < plan.leave + 0.6 ? 'talk' : 'back';
     if (phase !== current.phase) {
@@ -180,7 +301,20 @@ export function createDiscussion({ THREE, k, scene, nav, figures, posesAt, camer
     const prefix = demo ? '見本 ｜ ' : '';
     const roomName = room ? 'テレキューブ' : '会議室';
     let speaker = 0, line = '';
-    if (talking) {
+    if (current.tv) {
+      if (talking) {
+        const beat = Math.floor((time - plan.arrive) / 4);
+        speaker = beat % members.length;
+        if (current.beat !== beat) {
+          current.beat = beat;
+          current.comment = reviewLine(current, beat, tvResults?.());
+        }
+        line = current.comment;
+      } else if (time < plan.arrive) {
+        speaker = time < 3 || members.length === 1 ? 0 : 1;
+        line = speaker ? 'テレビの前に集合や！' : '会議室で投稿を分析しよ';
+      } else if (time < plan.leave + 2.8) line = '次の投稿に活かそう！';
+    } else if (talking) {
       const part = Math.floor(4 * (time - plan.arrive) / (plan.leave - plan.arrive));
       speaker = part % 2;
       line = topic ? topic.lines[part] : [
@@ -195,13 +329,14 @@ export function createDiscussion({ THREE, k, scene, nav, figures, posesAt, camer
     } else if (time < plan.leave + 2.8) line = topic?.closing ?? '分析おつかれさま！';
     members.forEach((member, i) => {
       member.consulting = true;
+      member.tvMeeting = current.tv;
       member.meetingLine = speaker === i && line ? prefix + line : '';
     });
   }
 
   return {
-    startDemo: (ids, room, now, onEnd) => start(ids, room, now, true, onEnd),
-    startRoutine: (ids, room, now) => start(ids, room, now, false, undefined, true),
+    startDemo: (ids, room, now, onEnd) => start(ids, room, now, { demo: true, onEnd }),
+    startRoutine: (ids, room, now) => start(ids, room, now, { routine: true }),
     routine: () => !!current?.topic,
     active: () => !!current,
     testing: () => !!current?.demo,

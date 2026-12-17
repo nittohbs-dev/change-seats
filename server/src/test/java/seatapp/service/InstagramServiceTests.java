@@ -1229,6 +1229,39 @@ class InstagramServiceTests {
         assertThat(photos.count()).isZero();
     }
 
+    @Test
+    void tvUsesOnlyConfirmedPhotosInPresenceAtMeasurementTimes() {
+        service = new InstagramService(true, "instagram", "123", "nbstest_y", IMAGE, "mock-token",
+                history, observations, events, seating, () -> builder);
+        var client = mock(InstagramOfficeClient.class);
+        when(client.enabled()).thenReturn(true);
+        when(client.workers()).thenReturn(List.of(new InstagramOfficeClient.Worker(1L, "ren", "none")));
+        service.connectOffice(client);
+        var row = storedPost("123", "789", 0);
+        row.stage = InstagramPost.Stage.PUBLISHED;
+        var draft = storedPost("123", "790", 0);
+        draft.stage = InstagramPost.Stage.UNKNOWN;
+        draft.publishedAt = row.publishedAt - 12000;
+        expect(HttpMethod.GET, ME + ",followers_count").andRespond(withSuccess(
+                """
+                {"user_id":"123","username":"nbstest_y","followers_count":7}
+                """, MediaType.APPLICATION_JSON));
+        expect(HttpMethod.GET, "/789?fields=id,owner,username,like_count").andRespond(withSuccess("""
+                {"id":"789","owner":{"id":"123"},"username":"nbstest_y","like_count":0}
+                """, MediaType.APPLICATION_JSON));
+        expect(HttpMethod.GET, "/789/insights?metric=views,reach,likes,comments,saved,shares").andRespond(withSuccess("""
+                {"data":[{"name":"views","values":[{"value":18}]},{"name":"reach","total_value":{"value":10}}]}
+                """, MediaType.APPLICATION_JSON));
+        Mockito.doThrow(new IllegalStateException()).when(client).updateTv(Mockito.any());
+        service.refreshDue(NOON.minusSeconds(60));
+        service.refreshDue(NOON);
+        service.refreshDue(NOON.plusSeconds(2));
+        Mockito.verify(client).updateTv(new OfficeTv.Batch("nbstest_y", NOON.toEpochMilli(), 7L, List.of(
+                new OfficeTv.Post("PHOTO", row.publishedAt, "レンのオフィス写真", null, 18L, 10L, 0L, null, null, null))));
+        assertThat(row.measuredAt).isNull();
+        assertThat(service.metrics().followers()).isEqualTo(7L);
+    }
+
     private InstagramPost storedPost(String owner, String mediaId, int daysAgo) {
         var post = new InstagramPost(UUID.randomUUID(), owner);
         post.mediaId = mediaId;

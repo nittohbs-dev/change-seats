@@ -8,6 +8,7 @@ param(
 . "$PSScriptRoot/Schedule.ps1"
 . "$PSScriptRoot/OfficeReel.ps1"
 . "$PSScriptRoot/Measure.ps1"
+. "$PSScriptRoot/ReelTv.ps1"
 $planFile=(Resolve-Path -LiteralPath $Plan).Path
 $planRoot=Split-Path -Parent $planFile
 $reelPlan=Get-Content -LiteralPath $planFile -Encoding utf8 -Raw | ConvertFrom-Json
@@ -59,12 +60,15 @@ function Assert-WorkerReady {
         (Get-FileHash -LiteralPath $workerFile).Hash -ne $workerHash) { throw 'Config changed' }
 }
 
-function Invoke-ReelOffice([string]$Kind,$Person=$null) {
+function Invoke-ReelOffice([string]$Kind,$Person=$null,[string]$TvBody='') {
     $secure=ConvertTo-SecureString -String ([IO.File]::ReadAllText($settings.officeKey))
     try {
         $params=@('--use-system-ca',"$PSScriptRoot/office.cjs",$Kind)
         if ($Person) { $params+=@([string]$Person.seatId,[string]$Person.avatar) }
-        $reply=[Net.NetworkCredential]::new('', $secure).Password | & $reelPlan.node @params
+        $lines=@([Net.NetworkCredential]::new('', $secure).Password)
+        if ($Kind -ceq 'tv') { $lines+=$TvBody }
+        $OutputEncoding=[Text.UTF8Encoding]::new($false)
+        $reply=$lines | & $reelPlan.node @params
         if ($LASTEXITCODE) { throw 'Office unavailable' }
         if ($Kind -ceq 'workers') { $reply | ConvertFrom-Json }
     } finally { $secure.Dispose() }
@@ -161,9 +165,11 @@ function Measure-ReelResults($Task,$Team) {
     $person=$Team[0]
     Send-ReelProgress $Task 'REEL_ANALYZING' $person
     $Task.Stage='METRICS'
-    $rows=@(Get-ReelMeasurements $settings $state $history)
+    $sources=@{}
+    $rows=@(Get-ReelMeasurements $settings $state $history $sources)
     if (!$rows.Count) { Send-ReelProgress $Task 'REEL_STOPPED' $person; return }
     ConvertTo-Json -InputObject $rows | Set-Content -LiteralPath "$job/metrics.json"
+    Send-ReelTv $Task $rows $sources $history $reelPlan.ffmpeg
     Invoke-ReelStep $Task 'ANALYSIS' $reelPlan.python @('-I',"$PSScriptRoot/director.py",'analyse','--job',$job,'--cli',$settings.codex) 165
     [IO.File]::Copy("$job/analysis.json",$analysis,$true)
     Send-ReelProgress $Task 'REEL_ANALYZED' $person

@@ -104,3 +104,39 @@ test('出勤者不足・存在しない席と部屋・通路の閉鎖時は通�
   blocked.route = () => null;
   assert.equal(createMeeting(blocked, 1, 2, k), null);
 });
+
+test('テレビ前の2席へ全24席から往復。机を横切らず両側の通路を歩く。単独でも着席できる', () => {
+  for (const a of nav.seats.keys()) for (const b of [undefined, ...nav.seats.keys()]) {
+    if (a === b) continue;
+    const m = createMeeting(nav, a, b, k, 0, null, true);
+    assert.ok(m.arrive <= 16.1 && m.duration < 58);
+    assert.ok(Math.abs(m.leave - m.arrive - 24) < 0.01);
+    for (const id of b ? [a, b] : [a]) {
+      const p = m.pose(id, m.arrive + 2);
+      assert.equal(p.activity, 'meeting');
+      assert.deepEqual(p.seat, id === a ? [-5.8, 36.9, 2.58] : [-5.8, 21.2, 2.58]);
+      assert.equal(p.tvSide, id === a ? -1 : 1);
+      assert.equal(p.tvSolo, !b);
+      assert.equal(p.aisle, 0);
+      assert.deepEqual(m.pose(id, m.duration), m.pose(id, 0));
+    }
+    let out = false, back = false;
+    for (let t = 0; t < m.duration; t += 0.1) {
+      const p = m.pose(a, t), q = b && m.pose(b, t);
+      if (q) {
+        const x = position(p), y = position(q);
+        assert.ok(Math.hypot(x.x - y.x, x.y - y.y) > 2.6);
+      }
+      for (const move of q ? [p, q] : [p]) {
+        if (move.state !== 'walk' || move.x < -9.5 || move.x > 14.8 || move.y <= 18 || move.y >= 41) continue;
+        assert.equal(move.aisle, 1);
+        assert.ok(move.y < 22 || move.y > 36);
+        assert.equal(move.tvSide, move.y < 22 ? 1 : -1);
+        if (t < m.arrive) out = true;
+        if (t > m.leave) back = true;
+      }
+    }
+    assert.ok(out && back);
+  }
+  assert.equal(createMeeting(nav, 1, 2, k, 1, null, true), null);
+});

@@ -14,8 +14,8 @@ function Get-ReelReceipts([string]$Account,[string]$State,[string]$History) {
         foreach ($slot in Get-ChildItem -LiteralPath $History -Directory) {
             if ($slot.LinkType -or $slot.Name -cnotmatch '\A[0-9]{8}-[0-9]{4}\z') { continue }
             $receipt=Join-Path $slot.FullName 'confirmed.json'
-            if (!(Test-Path -LiteralPath $receipt -PathType Leaf)) { continue }
             try {
+                if (!(Test-Path -LiteralPath $receipt -PathType Leaf) -or (Get-Item -LiteralPath $receipt).LinkType) { continue }
                 $r=Get-Content -Raw -LiteralPath $receipt -Encoding utf8 | ConvertFrom-Json -AsHashtable
                 $hash=[string]$r['videoSHA256']
                 $ep=$r['episode']
@@ -27,7 +27,7 @@ function Get-ReelReceipts([string]$Account,[string]$State,[string]$History) {
                 $hash=$hash.ToUpperInvariant()
                 # Do not guess a story if a hash occurs in more than one release slot.
                 if ($episodes.ContainsKey($hash)) { $episodes[$hash]=$null; continue }
-                $episodes[$hash]=@{episode=[int]$ep;videoSHA256=$hash}
+                $episodes[$hash]=@{episode=[int]$ep;videoSHA256=$hash;slot=$slot.Name}
                 if ($r.Contains('mediaId')) { $episodes[$hash].media=[string]$r['mediaId'] }
             } catch { continue }
         }
@@ -48,7 +48,10 @@ function Get-ReelReceipts([string]$Account,[string]$State,[string]$History) {
                 ($slot.ContainsKey('media') -and $slot.media -cne $media) -or
                 ($entry.Contains('episode') -and $entry['episode'] -ne $slot.episode)) {
                 $known[$media]=$null
-            } else { $known[$media]=$slot }
+            } else {
+                $slot.captionSHA256=[string]$entry['captionSHA256']
+                $known[$media]=$slot
+            }
             if ($seen.ContainsKey($hash)) {
                 $known[$seen[$hash]]=$null
                 $known[$media]=$null
@@ -167,10 +170,14 @@ function Read-ReelMeasurements($Api,[hashtable]$Known) {
     if (!$hasSamples -and $newest -and $null -ne $followers) { $newest }
 }
 
-function Get-ReelMeasurements($Settings,[string]$State,[string]$History) {
+function Get-ReelMeasurements($Settings,[string]$State,[string]$History,[hashtable]$Sources=$null) {
     Assert-ReelTarget $Settings
     $known=Get-ReelReceipts $Settings.accountId $State $History
     if (!$known.Count) { return }
+    # Keep local filenames and receipt details out of the metrics passed to Codex.
+    if ($null -ne $Sources) {
+        foreach ($record in $known.Values) { $Sources[$record.videoSHA256]=$record }
+    }
     $handler=[Net.Http.HttpClientHandler]::new()
     $handler.AllowAutoRedirect=$false
     $handler.UseCookies=$false

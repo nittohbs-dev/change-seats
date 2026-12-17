@@ -13,15 +13,24 @@ function validMember({ avatar, seatId }) {
 
 async function request(kind, seatId, avatar) {
   const list = kind === 'workers';
-  if (!list && (!events.has(kind) || !validMember({ avatar, seatId }))) throw Error();
-  const url = '/api/instagram/office/' + (list ? 'workers' : 'event');
-  const body = list ? '{}' : JSON.stringify({ avatar, seatId, kind });
+  const tv = kind === 'tv';
+  if (!list && !tv && (!events.has(kind) || !validMember({ avatar, seatId }))) throw Error();
+  const [secret, bodyLine, extra] = readFileSync(0, 'utf8').trim().split(/\r?\n/);
+  if (!secret || extra !== undefined || tv !== !!bodyLine) throw Error();
+  const url = '/api/instagram/office/' + (list ? 'workers' : tv ? 'tv' : 'event');
+  const body = list ? '{}' : tv ? bodyLine : JSON.stringify({ avatar, seatId, kind });
+  if (tv) {
+    if (Buffer.byteLength(body) > 1024 * 1024) throw Error();
+    const data = JSON.parse(body);
+    if (data.account !== 'nbstest_y' || !Array.isArray(data.posts) || !data.posts.length ||
+        data.posts.length > 3 || data.posts.some(p => p.kind !== 'REEL')) throw Error();
+  }
   const nonce = randomUUID(), time = String(Math.floor(Date.now()/1000));
-  const key = createPrivateKey({ key: Buffer.from(readFileSync(0, 'utf8').trim(), 'base64'), format: 'der', type: 'pkcs8' });
+  const key = createPrivateKey({ key: Buffer.from(secret, 'base64'), format: 'der', type: 'pkcs8' });
   const message = ['office-scene-v1', 'POST', url, time, nonce, body].join('\n');
   const signature = sign(null, Buffer.from(message), key).toString('base64');
   const response = await fetch('https://seats.nittohbs.com' + url, {
-    method: 'POST', body, redirect: 'error', signal: AbortSignal.timeout(12000),
+    method: 'POST', body, redirect: 'error', signal: AbortSignal.timeout(tv ? 6500 : 12000),
     headers: { 'Content-Type':'application/json', 'Cache-Control':'no-cache', 'X-Office-Time':time,
       'X-Office-Nonce':nonce, 'X-Office-Signature':signature }
   });

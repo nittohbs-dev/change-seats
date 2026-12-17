@@ -42,7 +42,7 @@ public class InstagramOfficeController {
                 .header("X-Office-Nonce", headers.nonce()).build();
     }
 
-    private static InstagramOffice.Headers headers(HttpServletRequest request) {
+    static InstagramOffice.Headers headers(HttpServletRequest request) {
         if (request.getQueryString() != null) throw new ApiException(403, "FORBIDDEN");
         String type = request.getContentType();
         if (type == null || !MediaType.APPLICATION_JSON_VALUE.equalsIgnoreCase(type.split(";", 2)[0].trim()))

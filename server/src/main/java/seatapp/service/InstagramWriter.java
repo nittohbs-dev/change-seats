@@ -29,6 +29,10 @@ import seatapp.service.InstagramService.Post;
 public class InstagramWriter {
     private static final Map<String, String> NAMES = Map.of(
             "nukumo", "ぬくも", "komugi", "こむぎ", "shizuku", "しずく", "momone", "ももね", "ren", "レン");
+    static String photoTitle(String avatar) {
+        return avatar != null && NAMES.containsKey(avatar) ? NAMES.get(avatar) + "のオフィス写真" : "オフィスの一枚";
+    }
+
     private static final List<String> OPENINGS = List.of(
             "バーチャルオフィス、どこから見てみたい？",
             "いつもは上から眺めているフロア。中に入ってみると？",

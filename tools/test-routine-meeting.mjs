@@ -22,11 +22,11 @@ class MockObject {
 }
 const THREE = Object.fromEntries(['Group', 'Mesh', 'BoxGeometry', 'MeshStandardMaterial', 'CanvasTexture'].map(n => [n, MockObject]));
 
-function setup() {
+function setup(options = {}) {
   const figures = new Map(list.map(({ id }) => [id, { character: 'nukumo', root: { visible: true } }]));
   const cameras = [], reports = [];
   const d = createDiscussion({ THREE, k, nav, figures, scene: { add: report => reports.push(report) },
-    posesAt: () => nav.sitting(list), camera: phase => cameras.push(phase) });
+    posesAt: () => nav.sitting(list), camera: phase => cameras.push(phase), ...options });
   function frame(t) {
     const poses = nav.sitting(d.participants(list, t, false));
     d.apply(poses, t);
@@ -134,4 +134,114 @@ test('自動の相談は撮影、通知、喧嘩、他の依頼中の人を選�
     assert.equal(d.startRoutine([1, 4], 0, now), false);
     assert.equal(d.active(), false);
   }
+});
+
+const photo = { seatId: 1, avatar: 'nukumo', partnerSeatId: 4, partnerAvatar: 'komugi',
+  kind: 'ANALYZING', at: now, analysisStartedAt: now };
+const reel = { seatId: 5, avatar: 'nukumo', kind: 'REEL_ANALYZING', at: now };
+
+test('同じ時間帯の写真とリールは1回だけ会議。実数を交互に読み上げ、カメラは動かさない', () => {
+  for (const events of [[photo, reel], [reel, photo]]) {
+    const results = { followers: 924, post: { kind: 'REEL', views: 5612, saved: 0 } };
+    const { d, figures, cameras, reports, frame, lines } = setup({ tvResults: () => results });
+    figures.get(4).character = 'komugi';
+    for (const e of events) d.receive(e, now);
+    d.receive({ ...photo, kind: 'MEASURED' }, now + 300);
+    d.receive({ ...reel, kind: 'REEL_ANALYZED' }, now + 500);
+    figures.get(1).notice = { kind: 'MEASURED' };
+    figures.get(4).notice = { kind: 'REEL_ANALYZED' };
+    const heard = new Set(), speakers = new Set();
+    for (let dt = 1000; dt < 60000; dt += 250) {
+      const poses = frame(now + dt);
+      assert.ok(lines().length <= 1);
+      for (const [id, f] of figures) if (f.meetingLine) speakers.add(id);
+      for (const s of lines()) heard.add(s);
+      if (dt === 20000) {
+        assert.equal(poses.get(1).tvSide, -1);
+        assert.equal(poses.get(4).tvSide, 1);
+        assert.ok(figures.get(1).tvMeeting && figures.get(4).tvMeeting);
+        assert.ok(reports[0].visible);
+      }
+    }
+    assert.deepEqual(speakers, new Set([1, 4]));
+    const text = [...heard].join(' ');
+    assert.match(text, /リールの閲覧は5,612回/);
+    assert.match(text, /保存は0件/);
+    assert.match(text, /フォロワーは924人/);
+    assert.match(text, /誰の挑戦/);
+    assert.doesNotMatch(text, /見本/);
+    assert.ok(!d.active() && !reports[0].visible && !figures.get(1).tvMeeting);
+    d.receive({ ...reel, at: now + 61000 }, now + 61000);
+    frame(now + 68000);
+    assert.ok(!d.active());
+    assert.deepEqual(cameras, []);
+  }
+});
+
+test('リール単独の遅延通知でも合流し、1人ならメモを確認。欠測時は数値を作らない', () => {
+  const { d, figures, frame, lines } = setup();
+  figures.delete(1);
+  figures.delete(4);
+  figures.get(5).notice = { kind: 'REEL_ANALYZING' };
+  d.receive(reel, now + 18000);
+  const p = frame(now + 20000).get(5);
+  assert.equal(p.tvSolo, true);
+  assert.ok(figures.get(5).tvMeeting);
+  const seen = new Set();
+  for (let t = 20000; t < 60000; t += 250) {
+    frame(now + t);
+    for (const line of lines()) seen.add(line);
+  }
+  assert.doesNotMatch([...seen].join(' '), /見本|[0-9]|2人/);
+  assert.ok([...seen].some(l => l.includes('メモ')));
+  assert.ok(!d.active());
+});
+
+test('撮影・投稿・喧嘩中の人は呼ばず、待機中に合流できたら開始。別席・古い通知やデモには割り込まない', () => {
+  const { d, figures, frame } = setup();
+  figures.get(4).character = 'komugi';
+  d.receive({ ...photo, avatar: 'momone' }, now);
+  d.receive({ ...reel, at: now - 58000 }, now);
+  frame(now);
+  assert.ok(!d.active());
+  figures.get(1).remoteShot = {};
+  figures.get(4).notice = { kind: 'PUBLISHING' };
+  figures.get(5).anger = { visible: true };
+  d.receive(photo, now);
+  frame(now + 3000);
+  assert.ok(!d.active());
+  figures.get(1).remoteShot = null;
+  figures.get(5).anger = null;
+  frame(now + 4000);
+  assert.ok(d.active() && figures.get(1).tvMeeting && figures.get(5).tvMeeting);
+  assert.ok(!figures.get(4).tvMeeting);
+  figures.get(5).notice = { kind: 'CAPTURING' };
+  frame(now + 6000);
+  assert.ok(!d.active() && !figures.get(1).consulting && !figures.get(5).consulting);
+  const demo = setup();
+  assert.ok(demo.d.startDemo([1, 5], 1, now));
+  demo.d.receive(reel, now);
+  demo.frame(now + 3000);
+  assert.ok(demo.d.testing());
+});
+
+test('テレビ前への通路を一時的に開け、着席・怪獣戦・帰席で椅子を元に戻す', () => {
+  const objects = new Map(Array.from({ length: 8 }, (_, i) => ['mat_chair_' + (12 + i), { position: { x: i, z: -i } }]));
+  const before = structuredClone(objects);
+  const { d, figures, frame } = setup({ model: { getObjectByName: name => objects.get(name) } });
+  figures.get(4).character = 'komugi';
+  d.receive(photo, now);
+  const chairsMoved = () => [...objects].some(([key, { position: p }]) => p.z !== before.get(key).position.z);
+  let moved = false;
+  for (let t = 0; t < 20000; t += 100) { frame(now + t); moved ||= chairsMoved(); }
+  assert.ok(moved);
+  assert.deepEqual(objects, before);
+  for (let t = 20000; t < 60000; t += 100) {
+    frame(now + t);
+    if (chairsMoved()) break;
+  }
+  assert.ok(chairsMoved());
+  d.participants(list, now + 42000, true);
+  assert.deepEqual(objects, before);
+  assert.ok(!d.active());
 });

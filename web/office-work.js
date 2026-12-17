@@ -3,7 +3,7 @@ import { isWarning, messageFor } from './office-activity.js';
 
 // InstancedMesh の instanceId は着席者の入れ替わりやポーズで変わる。
 // 押した瞬間だけ、表示中の各部品の行列と共有メッシュを組み合わせて判定する。
-export function onAvatarClick(THREE, canvas, camera, figures, obstacles, open, enabled) {
+export function onAvatarClick(THREE, canvas, camera, figures, obstacles, open, enabled, tv = null) {
   const ray = new THREE.Raycaster();
   const mesh = new THREE.Mesh();
   let tap, hit;
@@ -32,11 +32,19 @@ export function onAvatarClick(THREE, canvas, camera, figures, obstacles, open, e
       }
       hits.length = 0;
     }
+    if (tv?.screen.visible) {
+      tv.screen.raycast(ray, hits);
+      if (hits.length && hits[0].distance < ray.far) {
+        ray.far = hits[0].distance;
+        seat = 'tv';
+      }
+      hits.length = 0;
+    }
     if (!seat) return;
     // 壁や机の向こうを誤って選択しない。透明なガラス越しなら選べる。
     for (const root of obstacles) {
       root.traverseVisible(o => {
-        if (o.isMesh && !(o.material.transparent && o.material.opacity < 0.5)) o.raycast(ray, hits);
+        if (o !== tv?.screen && o.isMesh && !(o.material.transparent && o.material.opacity < 0.5)) o.raycast(ray, hits);
       });
       if (hits.length) return;
     }
@@ -57,7 +65,8 @@ export function onAvatarClick(THREE, canvas, camera, figures, obstacles, open, e
     tap = null;
     if (!enabled()) return;
     hit = pick(e.clientX, e.clientY);
-    if (hit) open(hit);
+    if (hit === 'tv') tv.open();
+    else if (hit) open(hit);
   });
   canvas.addEventListener('dblclick', e => { if (hit) e.stopImmediatePropagation(); }, true);
 }

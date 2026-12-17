@@ -81,6 +81,12 @@ public class EventBus {
         broadcast(SseEmitter.event().name("changed").data(v));
     }
 
+    // 表示中の社員だけが更新分を読み直す。画像・投稿本文・集計値はイベントに含めない。
+    void television(long measuredAt) {
+        if (!clients.isEmpty()) notifications.execute(() -> broadcast(
+                SseEmitter.event().name("instagram-tv").data(Map.of("measuredAt", measuredAt), MediaType.APPLICATION_JSON)));
+    }
+
     public void social(String avatar, String kind) {
         social(avatar, kind, null);
     }

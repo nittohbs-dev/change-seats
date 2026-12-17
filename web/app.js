@@ -89,7 +89,16 @@ function watchSeatMap(refresh, viewReady) {
       const es = new EventSource('/api/events');   // 切れたらブラウザが自動で再接続し、再接続のたびに最新を取り直す
       es.addEventListener('changed', soon);
       // 切断中に終了したリールの表示を残さない。進行中の工程は接続時に同じSSEで届く。
-      if (viewReady) es.addEventListener('open', async () => (await viewReady).clearReel?.());
+      if (viewReady) {
+        let opened = false;
+        es.addEventListener('open', async () => {
+          const view = await viewReady;
+          view.clearReel?.();
+          if (opened) view.refreshTv?.();
+          opened = true;
+        });
+        es.addEventListener('instagram-tv', async () => (await viewReady).refreshTv?.());
+      }
       // 座席の再取得はせず、同じ接続で担当キャラに進捗だけを渡す。
       if (viewReady) es.addEventListener('office-social', async (event) => {
         let data;
@@ -157,6 +166,7 @@ async function createSeatMap(container, { admin = false } = {}) {
       } : null,
       fetchPerson: (id, signal) => api(`/seats/${id}/person`, { signal }),
       fetchWork: server ? (id, signal) => api(`/seats/${id}/work`, { signal }) : null,
+      fetchTv: server ? signal => api('/office/tv', { signal }) : null,
       startKaiju: () => api('/kaiju', { method: 'POST' }),   // 怪獣ボタン（押せる人にだけ、ボタンが出る）
     });
   } catch (e) {

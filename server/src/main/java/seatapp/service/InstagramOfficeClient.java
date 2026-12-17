@@ -107,6 +107,14 @@ public class InstagramOfficeClient {
         }
     }
 
+    void updateTv(OfficeTv.Batch snapshot) {
+        try {
+            post(InstagramOffice.TV, InstagramOffice.JSON.writeValueAsBytes(snapshot));
+        } catch (IOException | GeneralSecurityException | RuntimeException e) {
+            throw failed();
+        }
+    }
+
     private byte[] post(String path, byte[] body) throws GeneralSecurityException {
         if (!enabled()) throw failed();
         String time = Long.toString(clock.instant().getEpochSecond());
@@ -124,7 +132,8 @@ public class InstagramOfficeClient {
                     if (!nonce.equals(headers.getFirst("X-Office-Nonce"))
                             || !headers.getValuesAsList(HttpHeaders.CACHE_CONTROL).contains("no-store")) throw failed();
                     int status = response.getStatusCode().value();
-                    if (path.equals(InstagramOffice.EVENT) || path.equals(InstagramOffice.REPORT)) {
+                    if (path.equals(InstagramOffice.EVENT) || path.equals(InstagramOffice.REPORT)
+                            || path.equals(InstagramOffice.TV)) {
                         if (status != 204) throw failed();
                         return new byte[0];
                     }

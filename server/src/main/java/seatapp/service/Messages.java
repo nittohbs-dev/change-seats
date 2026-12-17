@@ -27,6 +27,7 @@ public final class Messages {
             Map.entry("IG-FAILED", "投稿を確認できませんでした。再送する前にInstagramで投稿状況を確認してください"),
             Map.entry("IG-INSIGHTS", "投稿の反応を取得できませんでした。認証期限と分析権限を確認してください"),
             Map.entry("IG-PENDING", "まだ集計されていません。時間をおいてもう一度お試しください"),
+            Map.entry("IG-TV", "会議室のテレビ用の集計値または縮小画像を確認してください"),
             Map.entry("IG-NOT-FOUND", "このアカウントの公開履歴にない投稿です"),
             Map.entry("AUTH", "ログインしてください"),
             Map.entry("CSRF", "画面の有効期限が切れました。ページを読み込み直してください"));

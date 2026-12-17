@@ -35,6 +35,8 @@ public class InstagramOffice {
     public static final String WORKERS = "/api/instagram/office/workers";
     public static final String EVENT = "/api/instagram/office/event";
     public static final String REPORT = "/api/instagram/office/report";
+    public static final String TV = "/api/instagram/office/tv";
+    static final int TV_LIMIT = 1024 * 1024;
     static final int REPORT_LIMIT = 16 * 1024;
     static final JsonMapper JSON = JsonMapper.builder()
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
@@ -139,7 +141,7 @@ public class InstagramOffice {
         long time = Long.parseLong(h.time());
         if (Math.abs(clock.instant().getEpochSecond() - time) > SKEW) throw denied();
         try {
-            int limit = REPORT.equals(path) ? REPORT_LIMIT : 512;
+            int limit = TV.equals(path) ? TV_LIMIT : REPORT.equals(path) ? REPORT_LIMIT : 512;
             byte[] body = in.readNBytes(limit + 1);
             if (body.length > limit) throw denied();
             var verifier = Signature.getInstance("Ed25519");
@@ -200,6 +202,14 @@ public class InstagramOffice {
         } else {
             events.analysis(new EventBus.Analysis(p.avatar(), p.seatId(), p.partnerAvatar(),
                     p.partnerSeatId(), p.analysisStartedAt()), p.kind(), p.delta());
+        }
+    }
+
+    public OfficeTv.Batch tv(Headers headers, InputStream body) {
+        try {
+            return JSON.readValue(verify(TV, headers, body), OfficeTv.Batch.class);
+        } catch (IOException e) {
+            throw denied();
         }
     }
 

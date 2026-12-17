@@ -50,11 +50,11 @@ public class SecurityConfig {
                 new RequestAttributeSecurityContextRepository(), new HttpSessionSecurityContextRepository());
     }
 
-    // PC用の4経路だけはセッションを使わず、各サービスで本体の署名・時刻・nonceを照合する。
+    // PC用の経路だけはセッションを使わず、各サービスで本体の署名・時刻・nonceを照合する。
     @Bean
     @Order(1)
     SecurityFilterChain relayUpload(HttpSecurity http) throws Exception {
-        return http.securityMatcher(new RegexRequestMatcher("/api/instagram/(?:relay|office/(?:workers|event|report))", "POST"))
+        return http.securityMatcher(new RegexRequestMatcher("/api/instagram/(?:relay|office/(?:workers|event|report|tv))", "POST"))
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .csrf(AbstractHttpConfigurer::disable)
                 .requestCache(AbstractHttpConfigurer::disable)
@@ -79,7 +79,7 @@ public class SecurityConfig {
                 .requestMatchers(new RegexRequestMatcher(relayPhoto, "GET"),
                         new RegexRequestMatcher(relayPhoto, "HEAD")).permitAll()
                 .requestMatchers("/api/admin/**").hasRole("ADMIN")
-                .requestMatchers("/api/events").hasAnyRole("USER", "ADMIN")
+                .requestMatchers("/api/events", "/api/office/tv", "/api/office/tv/**").hasAnyRole("USER", "ADMIN")
                 .requestMatchers("/api/**").authenticated()
                 .anyRequest().permitAll())                                                         // 画面と /static/**
             .exceptionHandling((e) -> e

@@ -395,6 +395,47 @@ public class InstagramService {
         if (office != null) log.info("Instagram定時計測 {}", measured ? "完了" : "未取得");
         if (newLikes > 0) announce(team, "LIKES", newLikes);
         if (newFollowers > 0) announce(team, "FOLLOWERS", newFollowers);
+        if (office != null && team.seatId() != null && "nbstest_y".equals(preview.username())) {
+            try {
+                shareTvSnapshot(now, followers, latest, likes);
+            } catch (RuntimeException unavailable) {
+                log.warn("会議室テレビの写真集計を送信できませんでした");
+            }
+        }
+    }
+
+    // 3つの既存の集計枠だけで更新する。日次・週次の比較用データは上書きしない。
+    private void shareTvSnapshot(long now, Long followers, InstagramPost latest, Long latestLikes) {
+        var posts = new java.util.ArrayList<OfficeTv.Post>();
+        var recent = history.findTop50ByIgUserIdAndPublishedAtIsNotNullOrderByPublishedAtDesc(userId)
+                .stream().filter(p -> p.stage == InstagramPost.Stage.PUBLISHED && p.publishedAt <= now
+                        && p.publishedAt > now - 7 * DAY && p.mediaId != null && p.mediaId.matches("[0-9]{1,32}"))
+                .limit(3).toList();
+        for (var row : recent) {
+            var counts = new HashMap<String, Long>();
+            boolean justMeasured = Long.valueOf(now).equals(row.measuredAt);
+            try {
+                readMetrics(row.mediaId, justMeasured ? "views" : "views,reach,likes,comments,saved,shares", counts);
+            } catch (RestClientException | ApiException ignored) {
+                // 未対応の指標は補完しない。取得できた最新のいいね等だけを利用する。
+            }
+            if (justMeasured) {
+                counts.put("reach", row.reach);
+                counts.put("likes", row.likes);
+                counts.put("comments", row.comments);
+                counts.put("saved", row.saved);
+                counts.put("shares", row.shares);
+            }
+            if (latest != null && row.mediaId.equals(latest.mediaId) && latestLikes != null)
+                counts.put("likes", latestLikes);
+            if (counts.values().stream().noneMatch(java.util.Objects::nonNull)) continue;
+            // 投稿時のAWS側の縮小画像を再利用し、本文やMetaの識別子は送信しない。
+            posts.add(new OfficeTv.Post("PHOTO", row.publishedAt, InstagramWriter.photoTitle(row.avatar), null,
+                    counts.get("views"), counts.get("reach"), counts.get("likes"), counts.get("comments"),
+                    counts.get("saved"), counts.get("shares")));
+        }
+        if (followers != null || !posts.isEmpty())
+            office.updateTv(new OfficeTv.Batch(preview.username(), now, followers, posts));
     }
 
     private Long readLikes(String mediaId) {

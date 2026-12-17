@@ -28,6 +28,7 @@ import { createRoutine } from '/static/office-routine.js';
 import { createWindowView, windowView } from '/static/office-himeji.js';
 import { createInstagramTask } from '/static/office-instagram.js';
 import { openOfficePanel, onAvatarClick } from '/static/office-work.js';
+import { createOfficeTv } from '/static/office-tv.js';
 
 // 家具の色（モデルにマテリアルがないので、名前の種類で塗り分ける）
 const COLORS = {
@@ -172,8 +173,8 @@ export async function createOfficeView(container, opts = {}) {
   toolbar.append(
     button('＋', 'ズームイン', () => zoom(0.7)),
     button('－', 'ズームアウト', () => zoom(1.4)),
-    button('上', '真上から見る', () => { leaveWindow(); flyTo(topView()); }),
-    button('⟲', '最初の視点に戻す', () => { leaveWindow(); flyTo(homeView()); }),
+    button('上', '真上から見る', () => { leaveWindow(); leaveMeeting(); flyTo(topView()); }),
+    button('⟲', '最初の視点に戻す', () => { leaveWindow(); leaveMeeting(); flyTo(homeView()); }),
   );
   const pad = el('div', 'office-pad');
   for (const [label, title, dx, dz, area] of [
@@ -189,6 +190,47 @@ export async function createOfficeView(container, opts = {}) {
   const roomBar = el('div', 'office-rooms');
   // 通常のカメラ操作でも外窓の景色は見える。窓際ボタンは城が正面に来る位置への近道。
   let beforeWindow = null;
+  let beforeMeeting = null;
+  const meetingBtn = button('会議室へ', '会議室のテレビを見る', toggleMeeting, 'office-room-btn tv-room');
+  const zoomTvBtn = button('TVを拡大', 'Instagramの運用結果を拡大', () => tv?.open(), 'office-room-btn tv-room');
+  zoomTvBtn.hidden = true;
+  function meetingLens() {
+    camera.zoom = beforeMeeting ? Math.min(1, camera.aspect / 1.76) : 1;
+    camera.updateProjectionMatrix();
+  }
+  function leaveMeeting() {
+    if (!beforeMeeting) return;
+    beforeMeeting = null;
+    meetingLens();
+    roomName.textContent = room.label;
+    meetingBtn.textContent = '会議室へ';
+    meetingBtn.setAttribute('aria-label', meetingBtn.title = '会議室のテレビを見る');
+    zoomTvBtn.hidden = true;
+    container.classList.remove('at-meeting');
+  }
+  function toggleMeeting() {
+    if (!result.hidden || switching || room !== office) return;
+    closeProfile();
+    instagram.minimize();
+    let destination = beforeMeeting;
+    if (destination) leaveMeeting();
+    else {
+      beforeMeeting = beforeWindow ?? beforeTask ?? { target: controls.target.clone(), position: camera.position.clone() };
+      leaveWindow();
+      // テレビの正面、会議に使う両端の椅子と机が画角に入る位置。
+      const distance = 18.3;
+      destination = { target: new THREE.Vector3(-9, 7.45, -28.86),
+        position: new THREE.Vector3(-9 + distance, 7.45 + distance * .1, -28.2) };
+      meetingBtn.textContent = '戻る';
+      meetingBtn.setAttribute('aria-label', meetingBtn.title = '会議室に来る前の視点に戻す');
+      zoomTvBtn.hidden = false;
+      container.classList.add('at-meeting');
+      roomName.textContent = '会議室';
+      meetingLens();
+    }
+    if (reducedMotion.matches) { beforeTask = priorView = null; jumpTo(destination); invalidate(); }
+    else flyTo(destination, 850);
+  }
   const windowTitle = '6階の窓から姫路城を見る（イメージ）';
   const windowBtn = button('窓際へ', windowTitle, toggleWindow, 'office-window-btn');
   function leaveWindow() {
@@ -203,6 +245,7 @@ export async function createOfficeView(container, opts = {}) {
   }
   function toggleWindow() {
     closeProfile();
+    leaveMeeting();
     const destination = beforeWindow ?? windowView(k);
     if (beforeWindow) leaveWindow();
     else {
@@ -251,12 +294,18 @@ export async function createOfficeView(container, opts = {}) {
     if (room === office) {
       windowBtn.disabled = false;
       roomBar.append(windowBtn);
+      if (opts.fetchTv) {
+        meetingBtn.disabled = zoomTvBtn.disabled = false;
+        roomBar.append(meetingBtn, zoomTvBtn);
+      }
     }
   }
 
   let switching = false;
   async function switchRoom(id) {
     if (switching || id === room.id) return;
+    leaveMeeting();
+    tv?.close();
     switching = true;
     roomBar.querySelectorAll('button').forEach((b) => { b.disabled = true; });
     try {
@@ -330,6 +379,7 @@ export async function createOfficeView(container, opts = {}) {
     const member = figures.get(seatId);
     if (!member || room !== office || switching) return;
     instagram.minimize();
+    leaveMeeting();
     leaveWindow();
     closeProfile();
     panelSeat = seatId;
@@ -368,6 +418,7 @@ export async function createOfficeView(container, opts = {}) {
   const figures = new Map();           // 席ID → 分身
   // 会議のカメラ移動は手元のデモに限定。実際の通知で閲覧者の視点を動かさない。
   const discussion = createDiscussion({
+    model: officeModel, tvResults: () => tv?.results(),
     THREE, k, scene: office.scene, nav, figures, posesAt: now => nav.poses(now, seatedList, kaijuAt),
     camera(phase, center, place) {
       if (phase === 'restore') return restoreTaskView();
@@ -461,11 +512,14 @@ export async function createOfficeView(container, opts = {}) {
       colorSpace: THREE.SRGBColorSpace, samples: Math.min(4, renderer.capabilities.maxSamples),
     });
     const previous = renderer.getRenderTarget(), propsVisible = cameraProps.visible;
+    // 社内の運用実績が公開写真に写り込まないよう、撮影中だけ表示面を外す。
+    const tvVisible = tv?.screen.visible;
     const pixels = new Uint8Array(size * size * 4);
     try {
       // GPUの読み出しを待つ前に本人と窓景を戻す。名前・吹き出し・操作UIは描かない。
       try {
         member.root.visible = false;
+        if (tv) tv.screen.visible = false;
         cameraProps.visible = false;
         windows.update(lens);
         renderer.setRenderTarget(target);
@@ -473,6 +527,7 @@ export async function createOfficeView(container, opts = {}) {
         renderer.render(office.scene, lens);
       } finally {
         member.root.visible = true;
+        if (tv) tv.screen.visible = tvVisible;
         cameraProps.visible = propsVisible;
         renderer.setRenderTarget(previous);
         windows.update(camera);
@@ -620,7 +675,7 @@ export async function createOfficeView(container, opts = {}) {
     let key = null, text = '';
     // 喧嘩中：2人の吹き出しが重ならないよう、勝つ方 → 負ける方の順に言い合う（喧嘩ごとの番号 key と席IDから決めるので、全端末で同じ）
     const myTurn = pose?.state === 'fight' && (pose.role === 'win' ? pose.t >= 0.3 && pose.t < 2.3 : pose.t >= 2.3 && pose.t < FIGHT_PHASES.throw);
-    const film = f.notice?.film;
+    const film = f.notice?.film && !f.tvMeeting;
     const shot = !film && f.remoteShot?.line;
     const job = film ? f.notice.text : f.consulting ? f.meetingLine : shot || f.notice?.text || f.tourLine || f.taskLine || f.routine?.line;
     if (job && !pose?.kaiju && pose?.state !== 'fight' && !pose?.hidden && !pose?.angry) {
@@ -886,7 +941,7 @@ export async function createOfficeView(container, opts = {}) {
     syncLoop();
     if (!hasSize) return;
     camera.aspect = w / h;
-    camera.updateProjectionMatrix();
+    meetingLens();
     // 高精細ディスプレイで全画面にしても、3Dの描画は約250万画素まで。名前は常に等倍。
     const ratio = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(2500000 / (w * h)));
     renderer.setDrawingBufferSize(w, h, ratio);
@@ -916,8 +971,13 @@ export async function createOfficeView(container, opts = {}) {
     return capture(member, shot);
   }
   jumpTo({ target: office.center.clone(), position: office.center.clone().add(new THREE.Vector3(0, office.span, -office.span)) });
+  const tv = createOfficeTv({
+    THREE, model: officeModel, container, fetchTv: opts.fetchTv, invalidate, reducedMotion,
+    beforeOpen() { closeProfile(); instagram.minimize(); },
+    active: () => room === office && !switching && result.hidden,
+  });
   onAvatarClick(THREE, renderer.domElement, camera, figures, [officeModel, laptopGroup], openProfile,
-    () => room === office && !switching && result.hidden);
+    () => room === office && !switching && result.hidden, tv);
   new ResizeObserver(resize).observe(container);
   new IntersectionObserver((entries) => {
     inView = entries.at(-1).isIntersecting;
@@ -1003,6 +1063,7 @@ export async function createOfficeView(container, opts = {}) {
       invalidate();
     }
     laptopGroup.visible = !wrecked;
+    if (!result.hidden) { tv?.close(); leaveMeeting(); }
     const active = t != null && t >= 0 && t < KAIJU.RETURN_S;
     if (active && framedAt !== kaijuAt) {
       framedAt = kaijuAt;
@@ -1076,6 +1137,11 @@ export async function createOfficeView(container, opts = {}) {
       for (const [id, f] of figures) {
         const p = poses.get(id);
         if (p) applyPose(f, p, dt);
+        // 壁の向こうにいる人の名前・セリフでテレビを覆わない。
+        if (beforeMeeting && p && (p.x < -9.5 || p.x > 18.8 || p.y < 17 || p.y > 41)) {
+          f.label.visible = false;
+          f.bubble.visible = false;
+        } else f.bubble.visible = true;
         const editing = f.notice?.kind === 'REEL_CREATING' || f.notice?.kind === 'REEL_EDITING';
         if (f.editing !== editing) {
           laptops.editing(f.laptop, editing);
@@ -1094,6 +1160,7 @@ export async function createOfficeView(container, opts = {}) {
   controls.addEventListener('start', () => { flight = priorView = beforeTask = null; });
 
   return { update, openProfile, closeProfile, switchRoom, seatCount: seats.size, nav,
+    refreshTv() { tv?.notify(); },
     clearReel() {
       instagram.clearReel();
       openPanel?.refreshReel();
