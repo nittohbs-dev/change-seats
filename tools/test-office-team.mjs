@@ -53,6 +53,33 @@ async function open(t) {
   return page;
 }
 
+test('プロフィールを開いたまま選んだ分身のMBTIだけを更新できる', async t => {
+  const page = await open(t);
+  const result = await page.evaluate(async () => {
+    const { openOfficePanel } = await import('/static/office-work.js');
+    const { personalityOf } = await import('/static/office-mbti.js');
+    const panel = document.createElement('div');
+    const member = demo.figures.get(2);
+    demo.figures.get(1).personality = personalityOf('INTJ', 'T');
+    member.personality = personalityOf('ENFP', 'A');
+    const requests = [];
+    const view = openOfficePanel(panel, member, {
+      fetchPerson: async id => { requests.push(id); return { name: 'あおい', issue: '発表' }; },
+    });
+    await Promise.resolve();
+    const read = () => panel.querySelector('.ow-mbti b').textContent;
+    const values = [read()];
+    for (const next of [personalityOf('ENFP', 'T'), personalityOf('ENFP'), undefined]) {
+      member.personality = next;
+      view.refreshMbti();
+      values.push(read());
+    }
+    view.dispose();
+    return { requests, values, issue: panel.querySelector('dd').textContent };
+  });
+  assert.deepEqual(result, { requests: [2], values: ['ENFP-A', 'ENFP-T', 'ENFP', '未設定'], issue: '発表' });
+});
+
 test('撮影動作だけの見本は選んだ1席で12秒間。撮影も投稿も通知も行わない', async t => {
   const page = await open(t);
   const result = await page.evaluate(async () => {
