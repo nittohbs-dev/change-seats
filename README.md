@@ -4,13 +4,13 @@
 
 ## LINE WORKS でログインする
 
-本番では管理者も含め全員が「LINE WORKSでログイン」から入ります。ID・パスワードのログイン、新規登録、パスワード管理者の追加はできません。席替え専用の Client App を使用し、ポータルとは別のセッションで動作します。
+本番では管理者も含め全員が「LINE WORKSでログイン」から入ります。ID・パスワードのログイン、新規登録、パスワード管理者の追加はできません。NBSProject のポータルと Client App を共用し、セッションは個別に管理します。
 
 - 自社の有効なメンバーで、代表組織の職級が NBS または BP の人だけが対象です。ログイン時と保護 API の利用時に在籍状況を確認します。ログインの有効期間は最長8時間です。
 - 初回のログイン時に LINE WORKS の氏名を名前欄に入れます。以降は同じテナント・ユーザー ID で座席や編集済みプロフィールを引き継ぎます。従来のアカウントとそのデータは残りますが、氏名や ID が似ていても自動で統合しません。
 - `PORTAL_LW_ADMIN_IDS` にある人は管理画面から「自分の座席へ」で入室できます。対象者はオフィス起動時の設定で決まります。ポータルの管理画面で個別に付与・解除した権限は同期しません。
 
-[本番用 Compose](infra/compose.production.yml) では `SEAT_ORIGIN` の既定値を `https://seats.nittohbs.com` にしています。AWS で URL を設定する必要はありません。席替え専用の Client App の Redirect URL に `https://seats.nittohbs.com/api/auth/lineworks/callback` を追加します。[本番の認証設定](docs/ci-cd.md#line-works-ログインの有効化)を確認してください。
+[本番用 Compose](infra/compose.production.yml) では `SEAT_ORIGIN` の既定値を `https://seats.nittohbs.com` にしています。共用する Client App の Redirect URL に `https://seats.nittohbs.com/api/auth/lineworks/callback` を追加します。席替え用の AWS の `.env` への転記は不要です。[本番の認証設定](docs/ci-cd.md#line-works-ログインの有効化)を確認してください。
 
 ### Windows で専用の設定ファイルを使う
 
