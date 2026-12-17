@@ -6,6 +6,7 @@ services:
     ports:
       - '127.0.0.1:8084:8081'
     environment:
+      SEAT_ORIGIN: ${SEAT_ORIGIN:-}
       DB_URL: jdbc:postgresql://db:5432/seatapp
       DB_USER: seatapp
       DB_PASSWORD: ${DB_PASSWORD:?Existing host .env is required}
