@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.Optional;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -13,6 +14,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 import seatapp.config.AppPaths;
 import seatapp.service.AppUser;
+import seatapp.service.LineWorksClient;
 import seatapp.service.SeatingService;
 
 /**
@@ -26,10 +28,12 @@ public class PageController {
             "/account", "account.html", "/office", "office.html", "/admin", "admin.html");
     private final AppPaths paths;
     private final SeatingService seating;
+    private final boolean lineWorksEnabled;
 
-    public PageController(AppPaths paths, SeatingService seating) {
+    public PageController(AppPaths paths, SeatingService seating, Optional<LineWorksClient> lineWorks) {
         this.paths = paths;
         this.seating = seating;
+        this.lineWorksEnabled = lineWorks.isPresent();
     }
 
     @GetMapping({"/", "/register", "/seat-change", "/seat", "/account", "/office", "/admin"})
@@ -37,16 +41,19 @@ public class PageController {
         String path = req.getRequestURI();
         boolean loggedIn = user != null;
         boolean admin = loggedIn && user.admin();
-        boolean seated = loggedIn && !admin && seating.isSeated(user.accountId());
+        boolean canSit = loggedIn && (!admin || user.lineWorksId() != null);
+        boolean seated = canSit && seating.isSeated(user.accountId());
         boolean allowed = switch (path) {
-            case "/", "/register" -> !loggedIn;
-            case "/seat-change", "/account" -> loggedIn && !admin;
-            case "/seat", "/office" -> loggedIn && !admin && seated;
+            case "/" -> !loggedIn;
+            case "/register" -> !loggedIn && !lineWorksEnabled;
+            case "/seat-change", "/account" -> canSit;
+            case "/seat", "/office" -> seated;
             case "/admin" -> admin;
             default -> false;
         };
         if (!allowed) {
-            String to = homeOf(user, seated);
+            String to = canSit && !seated && (path.equals("/seat") || path.equals("/office"))
+                    ? "/seat-change" : homeOf(user, seated);
             return ResponseEntity.status(302).header(HttpHeaders.LOCATION, to).cacheControl(CacheControl.noStore()).build();
         }
         Path file = paths.webDir.resolve(FILES.get(path));

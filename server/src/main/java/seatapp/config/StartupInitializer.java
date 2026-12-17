@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.security.SecureRandom;
+import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -16,6 +17,7 @@ import seatapp.repository.AccountRepository;
 import seatapp.repository.SeatRepository;
 import seatapp.service.AccountService;
 import seatapp.service.DailyResetJob;
+import seatapp.service.LineWorksClient;
 import seatapp.service.TopicService;
 
 /**
@@ -40,9 +42,10 @@ public class StartupInitializer implements ApplicationRunner {
     private final DailyResetJob daily;
     private final String adminId;
     private final String adminPassword;
+    private final boolean lineWorksEnabled;
 
     public StartupInitializer(AppPaths paths, ObjectMapper json, SeatRepository seats, AccountRepository accountRepo,
-                              AccountService accounts, TopicService topics, DailyResetJob daily,
+                              AccountService accounts, TopicService topics, DailyResetJob daily, Optional<LineWorksClient> lineWorks,
                               @Value("${app.admin.id:admin}") String adminId, @Value("${app.admin.password:}") String adminPassword) {
         this.paths = paths;
         this.json = json;
@@ -53,12 +56,13 @@ public class StartupInitializer implements ApplicationRunner {
         this.daily = daily;
         this.adminId = adminId;
         this.adminPassword = adminPassword;
+        this.lineWorksEnabled = lineWorks.isPresent();
     }
 
     @Override
     public void run(ApplicationArguments args) throws IOException {
         seedSeats();
-        seedAdmin();
+        if (!lineWorksEnabled) seedAdmin();
         topics.seedIfEmpty();
         if (!topics.hasToday()) {
             log.info("今日のお題がまだないので、0時の処理を行う（強制帰社＋今日のお題）");

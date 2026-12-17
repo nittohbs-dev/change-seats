@@ -7,16 +7,22 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.Optional;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
+import org.springframework.core.env.Environment;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.security.web.authentication.www.BasicAuthenticationFilter;
 import org.springframework.security.web.context.DelegatingSecurityContextRepository;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
@@ -28,11 +34,13 @@ import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
 import org.springframework.security.web.util.matcher.RegexRequestMatcher;
 import org.springframework.web.filter.OncePerRequestFilter;
+import seatapp.service.AppUser;
+import seatapp.service.LineWorksClient;
 import seatapp.service.Messages;
 
 /**
  * ログインと権限・CSRF 対策。
- * - ログインは自前の API（/api/login）。ログイン状態はセッションに入れる（AuthApiController が SecurityContextRepository で保存）。
+ * - SEAT_ORIGIN 設定時は全員 LINE WORKS 認証。セッションは AuthApiController が SecurityContextRepository で保存。
  * - 画面（HTML）は誰でも取りに来られる。出し分けは PageController が行う。
  * - API は、登録・ログイン・ping と有効期限付きの投稿写真以外はログインが必要。/api/admin/** は管理者だけ。
  * - CSRF：サーバーが Cookie（XSRF-TOKEN、JS から読める）に入れたトークンを、画面が書き込みのたびに X-XSRF-TOKEN ヘッダーで返す。
@@ -40,6 +48,12 @@ import seatapp.service.Messages;
  */
 @Configuration
 public class SecurityConfig {
+
+    @Bean
+    LineWorksClient lineWorksClient(Environment env) {
+        // 有効化後の不足・誤設定は起動エラーとし、ID・パスワード認証に戻さない。
+        return env.getProperty("SEAT_ORIGIN", "").isBlank() ? null : LineWorksClient.create(env);
+    }
 
     @Bean
     PasswordEncoder passwordEncoder() { return new BCryptPasswordEncoder(); }
@@ -63,13 +77,23 @@ public class SecurityConfig {
     }
 
     @Bean
-    SecurityFilterChain filterChain(HttpSecurity http, SecurityContextRepository contextRepository) throws Exception {
+    SecurityFilterChain filterChain(HttpSecurity http, SecurityContextRepository contextRepository,
+                                    Optional<LineWorksClient> lineWorks) throws Exception {
+        var csrfCookies = CookieCsrfTokenRepository.withHttpOnlyFalse();
+        if (lineWorks.isPresent()) {
+            var client = lineWorks.get();
+            if (client.secure()) csrfCookies.setCookieCustomizer(cookie -> cookie.secure(true));
+            http.authorizeHttpRequests(a -> a
+                    .requestMatchers("/api/login", "/api/register", "/api/admin/admins", "/static/register.html").denyAll()
+                    .requestMatchers(HttpMethod.GET, "/api/auth/lineworks/start", "/api/auth/lineworks/callback").permitAll());
+            http.addFilterAfter(new MemberFilter(client), AuthorizationFilter.class);
+        }
         CsrfTokenRequestAttributeHandler csrfHandler = new CsrfTokenRequestAttributeHandler();
         String relayPhoto = "/api/instagram/relay/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\\.jpg";
         csrfHandler.setCsrfRequestAttributeName(null);   // トークンを毎回読み込む（Cookie を必ず出す）
         http
             .securityContext((c) -> c.securityContextRepository(contextRepository))
-            .csrf((c) -> c.csrfTokenRepository(CookieCsrfTokenRepository.withHttpOnlyFalse()).csrfTokenRequestHandler(csrfHandler))
+            .csrf((c) -> c.csrfTokenRepository(csrfCookies).csrfTokenRequestHandler(csrfHandler))
             .addFilterAfter(new CsrfCookieFilter(), BasicAuthenticationFilter.class)
             .authorizeHttpRequests((a) -> a
                 .dispatcherTypeMatchers(DispatcherType.ASYNC, DispatcherType.ERROR).permitAll()   // SSE の続き・エラー画面
@@ -90,6 +114,44 @@ public class SecurityConfig {
             .logout(AbstractHttpConfigurer::disable)          // ログアウトは /api/logout（自前）
             .requestCache(AbstractHttpConfigurer::disable);
         return http.build();
+    }
+
+    /** ポータルと同じく、保護 API の利用時にも有効なメンバーか確認する。 */
+    static final class MemberFilter extends OncePerRequestFilter {
+        private final LineWorksClient client;
+        MemberFilter(LineWorksClient client) { this.client = client; }
+
+        @Override
+        protected boolean shouldNotFilter(HttpServletRequest req) {
+            String path = req.getRequestURI();
+            return !path.startsWith("/api/") || path.equals("/api/ping") || path.equals("/api/logout")
+                    || path.startsWith("/api/auth/lineworks/") || path.startsWith("/api/instagram/photo/")
+                    || path.startsWith("/api/instagram/relay/");
+        }
+
+        @Override
+        protected void doFilterInternal(HttpServletRequest req, HttpServletResponse res, FilterChain chain)
+                throws ServletException, IOException {
+            var auth = SecurityContextHolder.getContext().getAuthentication();
+            boolean active = false;
+            if (auth != null && auth.getPrincipal() instanceof AppUser user && user.lineWorksId() != null
+                    && Instant.now().isBefore(user.expiresAt())) {
+                try {
+                    active = client.profile(user.lineWorksId()) != null;
+                } catch (RuntimeException unavailable) {
+                    json(res, 503, "LW-UNAVAILABLE");
+                    return;
+                }
+            }
+            if (!active) {
+                var session = req.getSession(false);
+                if (session != null) session.invalidate();
+                SecurityContextHolder.clearContext();
+                json(res, 401, "AUTH");
+                return;
+            }
+            chain.doFilter(req, res);
+        }
     }
 
     private static void json(HttpServletResponse res, int status, String code) throws IOException {

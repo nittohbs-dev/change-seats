@@ -44,6 +44,31 @@ Environment を追加すると OIDC の subject が変わるため、信頼ポ�
 リリース後に以前のホスト直下で `docker compose up --build` を実行すると CI/CD 外のイメージに戻るため、通常の更新は main へのマージで行ってください。
 S3・ECR・CodePipeline など新しいサービスは作成しません。GitHub Actions の実行・artifact 保存と既存 AWS の通信は、それぞれの利用枠・従量料金の対象です。
 
+## LINE WORKS ログインの有効化
+
+本番では管理者も含めて全員が LINE WORKS でログインします。[infra/compose.production.yml](../infra/compose.production.yml) では `SEAT_ORIGIN` の既定値を `https://seats.nittohbs.com` にしています。EC2 の `/home/ec2-user/change-seats/.env` に `SEAT_ORIGIN` が設定済みなら、その値を優先します。URL の追記は不要です。
+
+1. 席替え専用の LINE WORKS Client App の Redirect URL に `https://seats.nittohbs.com/api/auth/lineworks/callback` を追加します。`openid` とサービスアカウントの `user.read` が必要です。
+2. 共有リバースプロキシの `seats.nittohbs.com` で、`/api/auth/lineworks/*` のクエリ文字列がアクセスログ・エラーログに残らないよう設定してください。コールバックには認可コードと `state` が含まれます。
+3. EC2 の `/home/ec2-user/change-seats/.env` に専用 Client App の次の4項目がそろっていることを確認します。変数名は `SEAT_LW_*` を優先し、4項目とも未指定の場合は同じ席替え用ファイルの `PORTAL_LW_*` を使用します。2種類の設定を混ぜないでください。
+
+   | 用途 | 席替え専用の設定 |
+   | --- | --- |
+   | 本人認証 | `SEAT_LW_CLIENT_ID`、`SEAT_LW_CLIENT_SECRET` |
+   | メンバー照会 | `SEAT_LW_SERVICE_ACCOUNT`、`SEAT_LW_PRIVATE_KEY`（同じ Client App の RSA 秘密鍵、PKCS#8） |
+
+   以下の5項目は席替え用ファイルの `SEAT_LW_*`、同ファイルの `PORTAL_LW_*`、`/home/ec2-user/nbs-portal/shared/portal.env` の `PORTAL_LW_*` の順に参照します。管理者にはログイン条件を満たすメンバーの LINE WORKS ユーザー ID を指定します。
+
+   | 用途 | ID の設定 |
+   | --- | --- |
+   | 所属 | `SEAT_LW_TENANT_ID`、`SEAT_LW_DOMAIN_ID` |
+   | 対象職級 | `SEAT_LW_EMPLOYEE_LEVEL_ID`、`SEAT_LW_BP_LEVEL_ID` |
+   | 管理者 | `SEAT_LW_ADMIN_IDS` |
+
+4. 変更を `main` に反映すると、テスト成功後に自動配備されます。公開画面で一般ユーザーと管理者のログイン・ログアウトを確認します。
+
+配備スクリプトはログイン用の 9 項目をアプリ内の `PORTAL_LW_*` に渡します。ポータルの Client App の認証情報は使用しません。不足があれば稼働中のアプリを入れ替える前に停止します。鍵や管理者一覧を変更した場合も、オフィスを再配備して反映します。確認時は秘密情報が表示される `docker compose config` や `docker inspect` の出力をログやチャットに残さないでください。
+
 ## 失敗時と復旧
 
 - 転送・チェックサム・バックアップの失敗時はアプリの更新前に停止します。
@@ -51,7 +76,7 @@ S3・ECR・CodePipeline など新しいサービスは作成しません。GitHu
 - DB は現在 Hibernate の `ddl-auto: update` を使用しています。自動復旧はアプリだけです。互換性のないスキーマ変更には別途移行計画が必要で、DB バックアップの復元は自動実行しません。
 - 再試行は Actions の `Run workflow` から最新 main を実行します。署名 URL が期限切れになった場合も新しい実行で発行し直します。
 - キャンセル・タイムアウト後も SSM が動作中の可能性があります。Actions Summary の Command ID を確認してから再試行してください。
-- 古いリリースを手動復旧する場合は以下を実行します。DB や volume は削除しません。
+- 以下の手動復旧コマンドは従来の認証用です。LINE WORKS を有効にしたまま復旧する場合は修正を main に反映し、配備スクリプトを通して再配備してください。DB や volume は削除しません。
 
 ```sh
 sudo -i  # SSM などで既に root の場合は不要

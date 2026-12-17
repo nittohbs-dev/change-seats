@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>座席管理 ホーム</title>
+  <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body class="login">
@@ -40,34 +41,61 @@
 </div>
 <main class="card">
   <h1>座席管理</h1>
-  <form id="form">
-    <label for="id">アカウントID</label>
-    <input type="text" id="id" name="id" placeholder="ID" autocomplete="username">
-    <label for="password">パスワード</label>
-    <input type="password" id="password" name="password" placeholder="パスワード" autocomplete="current-password">
-    <p id="msg" class="msg error"></p>
-    <button type="submit" class="btn-block btn-primary">ログイン</button>
-  </form>
-  <div class="right">
-    <a href="/register"><button type="button" class="btn-small">アカウント作成</button></a>
+  <p id="login-status" role="status" class="note">ログイン方法を確認しています…</p>
+  <div id="lineworks-login" hidden>
+    <a class="btn-block lineworks-btn" href="/api/auth/lineworks/start">LINE WORKSでログイン</a>
   </div>
-  <div class="test-hint">
-    はじめての方は、右下の「アカウント作成」から登録してください。<br>
-    登録したアカウントは保存され、次回からもそのIDとパスワードで入れます。
+  <div id="local-login" hidden>
+    <form id="form" method="post">
+      <label for="id">アカウントID</label>
+      <input type="text" id="id" name="id" placeholder="ID" autocomplete="username">
+      <label for="password">パスワード</label>
+      <input type="password" id="password" name="password" placeholder="パスワード" autocomplete="current-password">
+      <p id="msg" class="msg error" role="status"></p>
+      <button type="submit" class="btn-block btn-primary">ログイン</button>
+    </form>
+    <div class="right">
+      <a href="/register"><button type="button" class="btn-small">アカウント作成</button></a>
+    </div>
+    <div class="test-hint">
+      はじめての方は、右下の「アカウント作成」から登録してください。<br>
+      登録したアカウントは保存され、次回からもそのIDとパスワードで入れます。
+    </div>
   </div>
 </main>
 <script src="/static/app.js"></script>
 <script>
-  const msg = document.getElementById('msg');
-  if (new URLSearchParams(location.search).get('registered')) showMsg(msg, 'アカウントを作成しました。ログインしてください', 'success');
-  document.getElementById('form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    showMsg(msg, '');
-    try {
-      const r = await api('/login', { method: 'POST', data: new FormData(e.target) });
-      location.href = r.redirect;
-    } catch (err) { fail(msg)(err); }
-  });
+  const loginStatus = document.getElementById('login-status');
+  const params = new URLSearchParams(location.search);
+  backendReady.then(({ lineWorksEnabled }) => {
+    if (lineWorksEnabled) {
+      document.getElementById('local-login').remove();
+      document.getElementById('lineworks-login').hidden = false;
+      if (params.has('lineworks')) {
+        const errors = new Map([
+          ['denied', 'このアカウントではログインできません。NBS・BPの登録状況を管理者にご確認ください。'],
+          ['cancelled', 'LINE WORKSでのログインをキャンセルしました。'],
+          ['expired', '認証の有効期限が切れました。もう一度ログインしてください。'],
+        ]);
+        return showMsg(loginStatus, errors.get(params.get('lineworks')) ??
+          'LINE WORKSでログインできませんでした。もう一度お試しください。');
+      }
+    } else {
+      document.getElementById('lineworks-login').remove();
+      document.getElementById('local-login').hidden = false;
+      const msg = document.getElementById('msg');
+      if (params.get('registered')) showMsg(msg, 'アカウントを作成しました。ログインしてください', 'success');
+      document.getElementById('form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        showMsg(msg, '');
+        try {
+          const r = await api('/login', { method: 'POST', data: new FormData(e.target) });
+          location.href = r.redirect;
+        } catch (err) { fail(msg)(err); }
+      });
+    }
+    loginStatus.hidden = true;
+  }).catch(fail(loginStatus));
 </script>
 </body>
 </html>

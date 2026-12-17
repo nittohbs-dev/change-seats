@@ -4,10 +4,12 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Locale;
 import java.util.Set;
+import java.util.UUID;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -47,11 +49,31 @@ public class AccountService {
         return a;
     }
 
-    /** ログインの確認。違えば E-01。連続して失敗するとロックし、ロック中は E-09。存在しないIDも同じ E-01。 */
+    /** 本人の識別にはテナントとユーザーIDのみを使用。初回だけ氏名を設定し、再ログインでは編集結果を維持する。 */
+    public Account lineWorksAccount(LineWorksClient.Member member) {
+        String subject = member.tenantId() + ":" + member.userId();
+        return accounts.findByLineWorksSubject(subject).orElseGet(() -> {
+            // 通常の登録では使えない接頭辞。内部IDは既存の座席テーブルと同じ20文字以内にする。
+            String id = "lw_" + UUID.randomUUID().toString().replace("-", "").substring(0, 17);
+            Account account = new Account(id, "!", false);
+            account.lineWorksSubject = subject;
+            String name = member.name();
+            account.name = name.substring(0, name.offsetByCodePoints(0,
+                    Math.min(Validators.NAME_MAX, name.codePointCount(0, name.length()))));
+            try {
+                return accounts.saveAndFlush(account);
+            } catch (DataIntegrityViolationException duplicate) {
+                // 別端末からの同時初回ログインは、一意制約で先に作られた行を採用する。
+                return accounts.findByLineWorksSubject(subject).orElseThrow(() -> duplicate);
+            }
+        });
+    }
+
+    /** ログインの確認。対象外のアカウントも存在しないIDと同じ E-01。 */
     @Transactional(noRollbackFor = ApiException.class)
     public Account authenticate(String id, String password) {
         Account a = id == null ? null : accounts.findById(id).orElse(null);
-        if (a == null) {
+        if (a == null || a.lineWorksSubject != null) {
             encoder.matches(password == null ? "" : password, dummyHash);
             log.warn("ログイン失敗（IDなし）");
             throw new ApiException(401, "E-01");

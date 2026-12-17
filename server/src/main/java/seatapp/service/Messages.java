@@ -33,6 +33,7 @@ public final class Messages {
             Map.entry("IG-TV", "会議室のテレビ用の集計値または縮小画像を確認してください"),
             Map.entry("IG-NOT-FOUND", "このアカウントの公開履歴にない投稿です"),
             Map.entry("AUTH", "ログインしてください"),
+            Map.entry("LW-UNAVAILABLE", "LINE WORKSに接続できません。時間をおいてお試しください。"),
             Map.entry("CSRF", "画面の有効期限が切れました。ページを読み込み直してください"));
 
     private Messages() { }

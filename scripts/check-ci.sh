@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+node --test tools/test-login.mjs
 compose=(docker compose -p virtual-office-ci -f infra/compose.ci.yml)
 cleanup() {
   "${compose[@]}" logs --tail 60

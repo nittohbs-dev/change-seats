@@ -25,6 +25,8 @@ replay_pid*
 
 # Docker の設定（パスワード）。見本は .env.example
 .env
+.env.*
+!.env.example
 *.dpapi
 tools/node_modules/
 
