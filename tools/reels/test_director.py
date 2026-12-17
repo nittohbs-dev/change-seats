@@ -24,7 +24,8 @@ def bubble_plan():
         shots.append(dict(camera=[0, 1.5, 5], endCamera=[.3, 1.7, 4.7], target=[.3, 1.45, 0],
                           pose=pose, moves=[move]))
     return dict(title="泡の惑星", lines=["シャボン玉に\n輪っかを足したら？", "輪の中で泡が光る。",
-                "空に浮かぶと\nまるで土星や！", "泡ごと宇宙へ\n飛び上がった！", "で、土星はどこに？", "手洗い場で割れたわ。"],
+                "空に浮かぶと\nまるで土星や！", "泡ごと宇宙へ\n飛び上がった！", "これで手洗い\n楽しくなるで！", "もう行列できてる。"],
+                theme="大まじめな遊び心", payoff="泡の惑星を手洗い場で試すと順番待ちができる。",
                 caption="いつもの手洗いで生まれた小さな泡。輪っかをつけたらどこまで行く？",
                 experiment="小さな物が変わる驚きでフォロー率を比較する。",
                 scene=dict(sky=["#182148", "#8B57C7"], floor="#5899AF", air="sparkles",
@@ -93,6 +94,12 @@ class DirectorTests(unittest.TestCase):
         self.ask.assert_called_once()
         _, prompt, schema = self.ask.call_args.args
         self.assertEqual(schema, d.PLAN)
+        self.assertIn("兵庫県姫路市", prompt)
+        self.assertIn("ヌクモの会社", prompt)
+        self.assertEqual(len(d.VALUES), 7)
+        for name, action in d.VALUES.items():
+            self.assertIn(action, prompt)
+            self.assertIn(name, schema["properties"]["theme"]["enum"])
         context = json.loads(prompt.split(d.BRIEF, 1)[1])
         self.assertEqual(context["hero"], "ぬくも")
         self.assertIsNone(context["coworker"])
@@ -100,11 +107,63 @@ class DirectorTests(unittest.TestCase):
         self.assertEqual(context["lastMeasurement"], {})
         expected = bubble_plan()
         experiment = expected.pop("experiment")
+        theme, payoff = expected.pop("theme"), expected.pop("payoff")
         self.assertEqual(d.read(self.job / "story.json"), expected)
         direction = d.read(self.job / "direction.json")
         self.assertEqual(direction["experiment"], experiment)
+        self.assertEqual(direction["theme"], theme)
+        self.assertEqual(direction["payoff"], payoff)
         self.assertEqual(direction["pastPosts"], 0)
         self.assert_private()
+
+    def test_each_slot_calls_cli_and_failure_has_no_story_fallback(self):
+        d.direct(self.job, self.cli, 1, None)
+        later = self.slot("20261217-1630")
+        d.write(later / "cast.json", [dict(avatar="komugi", costume="ninja")])
+        self.ask.side_effect = ValueError("Codex unavailable")
+        with self.assertRaisesRegex(ValueError, "Codex unavailable"):
+            d.direct(later, self.cli, 2, None)
+        self.assertEqual(self.ask.call_count, 2)
+        context = json.loads(self.ask.call_args.args[1].split(d.BRIEF, 1)[1])
+        self.assertEqual(context["hero"], "こむぎ")
+        self.assertEqual(context["published"], [])
+        self.assertFalse((later / "story.json").exists())
+        self.assertFalse((later / "direction.json").exists())
+
+    def test_only_confirmed_theme_is_reused_without_private_notes(self):
+        job = self.history()
+        note = self.root / "20261217-1030" / "direction.json"
+        d.write(note, dict(theme="できる方法を考える", payoff="企画メモ", **self.private))
+        sample = d.signals(job)["samples"][0]
+        self.assertEqual(sample["theme"], "できる方法を考える")
+        self.assertNotIn("payoff", sample)
+        self.assertEqual(d.analysis_context({"samples": [sample]})["samples"][0]["theme"], sample["theme"])
+        d.direct(self.job, self.cli, 1, None)
+        prompt = self.ask.call_args.args[1]
+        self.assertNotIn("企画メモ", prompt)
+        self.assert_private()
+        note.write_text("{", encoding="utf-8")
+        self.assertNotIn("theme", d.signals(job)["samples"][0])
+
+    def test_dialogue_trims_orphan_quote_and_preserves_balanced_quotes(self):
+        plan = bubble_plan()
+        plan["lines"][-1] += "」"
+        plan["lines"][1] = "「土星や！」"
+        self.ask.side_effect = [plan]
+        d.direct(self.job, self.cli, 1, None)
+        lines = d.read(self.job / "story.json")["lines"]
+        self.assertEqual(lines[-1], bubble_plan()["lines"][-1])
+        self.assertEqual(lines[1], "「土星や！」")
+
+    def test_reject_unusable_directing_notes_or_quotes(self):
+        for key, value in [("theme", "その他"), ("payoff", " "), ("caption", "「閉じ忘れ")]:
+            with self.subTest(key=key):
+                plan = bubble_plan()
+                plan[key] = value
+                self.ask.side_effect = [plan]
+                with self.assertRaises(ValueError):
+                    d.direct(self.job, self.cli, 1, None)
+                self.assertFalse((self.job / "story.json").exists())
 
     def test_only_attributable_metrics_guide_the_next_plan(self):
         measured = self.history()

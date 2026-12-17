@@ -15,11 +15,13 @@ from PIL import Image, ImageDraw, ImageFont
 # the shared story contract from the installed scripts, never from the job.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from voices.make import read_story
+from director import SETTING
 
 FPS, RATE = 30, 48000
 W, H = 1080, 1920
 NAMES = dict(komugi="こむぎ", nukumo="ぬくも", momone="ももね", shizuku="しずく", ren="レン")
 CREDITS = "音声　VOICEVOX:四国めたん / VOICEVOX:九州そら / VOICEVOX:ずんだもん"
+SIGNATURE = "これが、うちの会社。"
 
 
 def read(path):
@@ -51,7 +53,7 @@ def plan(job, prepared, episode):
                 fps=FPS, beats=beats, ticks=ticks, lines=script["lines"])
     (job / "spec.json").write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
     first = script["lines"][0].replace("\n", "")
-    caption = f'{first}\n\n{script["caption"]}\n\n一人の好奇心が会社を動かす。\nそれがNBS。\n\n出演　{"・".join(names)}\n{CREDITS}\n\n#NBS #バーチャルオフィス #3Dアニメ'
+    caption = f'{first}\n\n{script["caption"]}\n\n{SIGNATURE}\n\n舞台　{SETTING}\n出演　{"・".join(names)}\n{CREDITS}\n\n#姫路 #バーチャルオフィス #3Dアニメ'
     (job / "caption.txt").write_text(caption, encoding="utf-8")
     soundtrack(job, speech, beats, episode)
 
@@ -129,11 +131,13 @@ def subtitle(text, beat):
         for dy, width, col in [(8, size//9, "#060721bf"), (0, size//11, "#0d112a")]:
             draw.text((525, y+dy), line, anchor="mm", font=font, fill=color,
                       stroke_width=width, stroke_fill=col)
-    if beat == 5:
-        label = ImageFont.truetype(str(font_path), 49)
+    if beat in (4, 5):
+        text = SETTING if beat == 4 else SIGNATURE
+        label = ImageFont.truetype(str(font_path), 45 if beat == 4 else 49)
         label.set_variation_by_axes([850])
-        draw.rounded_rectangle((286, 478, 765, 560), radius=22, fill="#15172eee")
-        draw.text((525, 516), "それがNBS。", "white", font=label, anchor="mm")
+        half = max(230, math.ceil(draw.textlength(text, font=label)/2)+42)
+        draw.rounded_rectangle((525-half, 490, 525+half, 572), radius=22, fill="#15172eee")
+        draw.text((525, 528), text, "white", font=label, anchor="mm")
     return layer
 
 
