@@ -5,10 +5,15 @@ const POLL_MS = 30000;
 // サーバー（Java版）があればそこへ、なければ（Vercelなど）ブラウザ内のデモ版バックエンドで動く。
 // 判定は /api/ping で行い、結果が出るまで api() は待つ。
 const backendReady = (async () => {
+  // 通信障害のときにデモ用パスワード画面を表示しない。静的配信の 404 のみデモ扱い。
   try {
-    const r = await fetch('/api/ping');
-    if ((await r.json()).ok) return 'server';
-  } catch { /* サーバーなし */ }
+    const r = await fetch('/api/ping', { cache: 'no-store' });
+    if (r.status !== 404) {
+      const info = await r.json();
+      if (!r.ok || !info.ok) throw new Error();
+      return { server: true, lineWorksEnabled: info.lineWorksEnabled === true };
+    }
+  } catch { throw new Error(E06); }
   await new Promise((resolve, reject) => {
     const s = document.createElement('script');
     s.src = '/static/demo-backend.js';
@@ -20,12 +25,12 @@ const backendReady = (async () => {
   // 権限のない画面なら移動する。移動が終わるまで、この画面の処理は止めておく。
   if (window.demoBackend.guard()) await new Promise(() => {});
   window.demoBackend.decorate();
-  return 'demo';
+  return { server: false, lineWorksEnabled: false };
 })();
 
 /** APIを呼ぶ。失敗時は {error, message} を持つ例外を投げる。 */
 async function api(url, opts = {}) {
-  return (await backendReady) === 'demo' ? demoApi(url, opts) : serverApi(url, opts);
+  return (await backendReady).server ? serverApi(url, opts) : demoApi(url, opts);
 }
 
 async function demoApi(url, { method = 'GET', data } = {}) {
@@ -84,8 +89,8 @@ function watchSeatMap(refresh, viewReady) {
   const soon = () => { clearTimeout(timer); timer = setTimeout(refreshVisible, 150); };   // 続けて届いた通知はまとめる
   setInterval(refreshVisible, POLL_MS);
   document.addEventListener('visibilitychange', soon);
-  backendReady.then((mode) => {
-    if (mode === 'server') {
+  backendReady.then(({ server }) => {
+    if (server) {
       const es = new EventSource('/api/events');   // 切れたらブラウザが自動で再接続し、再接続のたびに最新を取り直す
       es.addEventListener('changed', soon);
       // 切断中に終了したリールの表示を残さない。進行中の工程は接続時に同じSSEで届く。
@@ -153,7 +158,7 @@ async function createSeatMap(container, { admin = false } = {}) {
   container.replaceChildren(el('div', 'office-loading', '座席配置図を読み込み中…'));
   try {
     const { createOfficeView } = await import('/static/office-view.js');
-    const server = await backendReady === 'server';
+    const { server } = await backendReady;
     return await createOfficeView(container, {
       // 管理画面だけが当日分の撮影と運用状況の確認を行う。公開はサーバーの定期処理に任せる。
       instagram: admin && server ? {

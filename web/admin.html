@@ -12,13 +12,16 @@
 <main class="card wide">
   <div class="header">
     <h1>管理用画面</h1>
-    <button type="button" class="btn-small" onclick="logoutAndGoHome()">ログアウト</button>
+    <div class="header-actions">
+      <a href="/seat" id="my-seat" class="btn-small" hidden>自分の座席へ</a>
+      <button type="button" class="btn-small" onclick="logoutAndGoHome()">ログアウト</button>
+    </div>
   </div>
 
   <div class="tabs" role="tablist">
     <button type="button" role="tab" data-tab="topics" class="active">お題の登録・編集</button>
     <button type="button" role="tab" data-tab="tables">座席配置図</button>
-    <button type="button" role="tab" data-tab="admins">管理者アカウント追加</button>
+    <button type="button" role="tab" data-tab="admins" id="admins-tab" hidden>管理者アカウント追加</button>
   </div>
 
   <!-- お題の登録・編集 -->
@@ -49,7 +52,7 @@
 
   <!-- 管理者アカウント追加 -->
   <section class="tab-panel" id="tab-admins" hidden>
-    <form id="admin-form">
+    <form id="admin-form" method="post">
       <label for="admin-id">アカウントID</label>
       <input type="text" id="admin-id" name="id" placeholder="ID" autocomplete="off">
       <label for="admin-pw">パスワード</label>
@@ -58,6 +61,7 @@
       <p id="admin-msg" class="msg"></p>
     </form>
   </section>
+  <p class="note" id="admin-note" hidden>管理者権限はLINE WORKSのアカウントごとに設定されます。変更はシステム管理者にご依頼ください。</p>
 </main>
 <script src="/static/app.js"></script>
 <script>
@@ -158,14 +162,24 @@
     }
   });
 
-  document.getElementById('admin-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    showMsg(adminMsg, '');
-    try {
-      const r = await api('/admin/admins', { method: 'POST', data: new FormData(e.target) });
-      showMsg(adminMsg, r.message, 'success');
-      e.target.reset();
-    } catch (err) { fail(adminMsg)(err); }
+  backendReady.then(({ lineWorksEnabled }) => {
+    if (lineWorksEnabled) {
+      document.getElementById('admins-tab').remove();
+      document.getElementById('tab-admins').remove();
+      document.getElementById('admin-note').hidden = false;
+      document.getElementById('my-seat').hidden = false;
+      return;
+    }
+    document.getElementById('admins-tab').hidden = false;
+    document.getElementById('admin-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      showMsg(adminMsg, '');
+      try {
+        const r = await api('/admin/admins', { method: 'POST', data: new FormData(e.target) });
+        showMsg(adminMsg, r.message, 'success');
+        e.target.reset();
+      } catch (err) { fail(adminMsg)(err); }
+    });
   });
 
   api('/admin/data').then(renderTopics).catch(fail(topicMsg));

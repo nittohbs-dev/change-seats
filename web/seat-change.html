@@ -8,7 +8,10 @@
   </head>
 <body>
 <main class="card mid">
-  <h1>席決め</h1>
+  <div class="seat-change-header">
+    <h1>席決め</h1>
+    <a href="/admin" id="to-admin" class="btn-small" hidden>管理画面へ</a>
+  </div>
   <div class="readonly-box" style="margin-top:12px">今日のお題：<span id="topic"></span></div>
   <form id="form">
     <label for="name">名前（必須・100文字まで）</label>
@@ -46,6 +49,7 @@
   async function refresh(first) {
     try {
       const [me, seatMap] = await Promise.all([api('/me'), api('/seat-map')]);
+      document.getElementById('to-admin').hidden = !me.admin;
       document.getElementById('topic').textContent = me.topic ?? 'お題なし';
       if (first) {
         document.getElementById('name').value = me.name;

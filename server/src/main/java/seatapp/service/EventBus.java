@@ -56,11 +56,11 @@ public class EventBus {
     void close() { notifications.shutdownNow(); }
 
     /** 画面が接続してきた時。再接続でも追いつけるよう、最初に今の連番を送る。 */
-    public SseEmitter subscribe(HttpSession session) {
-        SseEmitter emitter = new SseEmitter(0L);   // 時間切れにしない（切れたらブラウザが自動で再接続する）
+    public SseEmitter subscribe(HttpSession session, long timeout) {
+        SseEmitter emitter = new SseEmitter(timeout);   // 切れたらブラウザが自動で再接続する
         clients.put(emitter, session);
         emitter.onCompletion(() -> clients.remove(emitter));
-        emitter.onTimeout(() -> clients.remove(emitter));
+        emitter.onTimeout(() -> { clients.remove(emitter); emitter.complete(); });
         emitter.onError((e) -> clients.remove(emitter));
         try {
             emitter.send(SseEmitter.event().reconnectTime(3000).name("changed").data(version.get()));

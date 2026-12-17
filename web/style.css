@@ -43,7 +43,12 @@ body {
   .card { margin: 0; border-radius: 0; min-height: 100vh; }
 }
 
-.header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+.header, .seat-change-header:has(a:not([hidden])) {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px;
+}
+.header-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
+a.btn-small { background: var(--surface); border: 1px solid var(--line); }
+a.btn-small:hover { background: var(--bg); }
 h1 { font-size: 17px; margin: 0; text-align: center; }
 .header h1 { text-align: left; }
 
@@ -379,6 +384,24 @@ body.login .card {
   z-index: 1;
   background: rgba(255, 255, 255, 0.92);
 }
+#login-status.note { text-align: center; }
+body.login:has(#lineworks-login:not([hidden])) { display: grid; place-items: center; }
+body.login .card:has(#lineworks-login:not([hidden])) {
+  width: min(400px, calc(100% - 32px));
+  margin: 24px auto;
+  padding: 32px 24px;
+}
+body.login .card:has(#lineworks-login:not([hidden])) h1 { font-size: 20px; }
+.lineworks-btn {
+  margin-top: 20px;
+  padding: 14px;
+  border-radius: 8px;
+  background: #075bd6;
+  color: #fff;
+  text-align: center;
+  font-size: 17px;
+}
+.lineworks-btn:hover { background: #064bab; }
 @media (max-width: 480px) {
   body.login .card { margin: 72px 16px; min-height: auto; border-radius: 14px; }
 }

@@ -19,6 +19,10 @@ public class Account {
     @Column(name = "password_hash", length = 100, nullable = false)
     public String passwordHash;
 
+    /** LINE WORKS 専用アカウントの識別子。既存の ID 登録者は null。 */
+    @Column(name = "lineworks_subject", unique = true, updatable = false)
+    public String lineWorksSubject;
+
     @Column(name = "is_admin", nullable = false)
     public boolean admin;
 

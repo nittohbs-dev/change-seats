@@ -42,7 +42,7 @@ public class SeatApiController {
         Account a = accounts.get(user.accountId());
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", a.accountId);
-        m.put("admin", a.admin);
+        m.put("admin", user.admin());
         m.put("name", a.name == null ? "" : a.name);
         m.put("mbti", AccountService.mbtiOf(a));
         m.put("mbtiVariant", AccountService.mbtiVariantOf(a));

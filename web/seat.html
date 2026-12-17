@@ -10,7 +10,10 @@
 <main class="card mid">
   <div class="header">
     <h1>座席</h1>
-    <a href="/account"><button type="button" class="btn-small">アカウント情報</button></a>
+    <div class="header-actions">
+      <a href="/admin" id="to-admin" class="btn-small" hidden>管理画面へ</a>
+      <a href="/account" class="btn-small">アカウント情報</a>
+    </div>
   </div>
   <div id="map"></div>
   <p class="note">青い円があなたの席です。</p>
@@ -24,6 +27,10 @@
   const msg = document.getElementById('msg');
   const map = document.getElementById('map');
   const viewReady = createSeatMap2d(map);
+
+  backendReady.then(async ({ lineWorksEnabled }) => {
+    if (lineWorksEnabled && (await api('/me')).admin) document.getElementById('to-admin').hidden = false;
+  }).catch(fail(msg));
 
   // 戻る操作をしても、この画面に留まる
   history.pushState(null, '', location.href);

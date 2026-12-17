@@ -22,8 +22,52 @@ test "$(docker image inspect "$SEAT_IMAGE" --format '{{.Architecture}}')" = arm6
 test "$(docker image inspect "$SEAT_IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$revision"
 # The existing database belongs to the same project but is managed separately.
 export COMPOSE_REMOVE_ORPHANS=0
-compose=(docker compose --env-file "$root/.env" -f "$release_dir/compose.production.yml")
-"${compose[@]}" config --quiet
+# Compose parses the two dotenv files separately, including quoted multiline PEM.
+# Only the seat app's own .env may supply Client App credentials.
+# shellcheck disable=SC2016
+mapfile -d '' -t lineworks < <(
+  {
+    printf 'services:\n  seats: {image: scratch, env_file: ["%s/.env"]}\n' "$root"
+    if [[ -r /home/ec2-user/nbs-portal/shared/portal.env ]]; then
+      echo '  portal: {image: scratch, env_file: [/home/ec2-user/nbs-portal/shared/portal.env]}'
+    fi
+  } | docker compose -p seats-login -f - config --format json 2>/dev/null |
+    python3 -c '
+import json, sys
+try:
+    services = json.load(sys.stdin)["services"]
+    seats = services["seats"]["environment"]
+    portal = services.get("portal", {}).get("environment", {})
+except (ValueError, KeyError, TypeError):
+    sys.exit("Cannot read LINE WORKS settings via Compose.")
+credentials = "CLIENT_ID CLIENT_SECRET SERVICE_ACCOUNT PRIVATE_KEY".split()
+directory = "TENANT_ID DOMAIN_ID EMPLOYEE_LEVEL_ID BP_LEVEL_ID ADMIN_IDS".split()
+prefix = "SEAT_LW_" if any(seats.get("SEAT_LW_" + k) for k in credentials) else "PORTAL_LW_"
+missing = []
+for field in credentials + directory:
+    key = "PORTAL_LW_" + field
+    if field in credentials:
+        value = seats.get(prefix + field)
+    else:
+        value = seats.get("SEAT_LW_" + field) or seats.get(key) or portal.get(key)
+    if not value or not value.strip():
+        missing.append(field)
+        continue
+    # Compose escapes dollar signs in config output. Never evaluate these values in a shell.
+    print(key + "=" + value.replace("$$", "$"), end="\0")
+if missing:
+    sys.exit("Missing LINE WORKS settings: " + ", ".join(missing))
+'
+)
+if [[ ${#lineworks[@]} -ne 9 ]]; then
+  echo 'Check the dedicated LINE WORKS Client App settings in change-seats/.env.' >&2
+  exit 1
+fi
+compose() (
+  export "${lineworks[@]}"
+  docker compose --env-file "$root/.env" -f "$release_dir/compose.production.yml" "$@"
+)
+compose config --quiet
 
 # Hibernate currently updates the schema on startup. Keep a pre-deploy snapshot;
 # automatic rollback restores the application only, never overwrites live DB data.
@@ -37,12 +81,12 @@ printf '%s\n' "$previous_image" > PREVIOUS_IMAGE
 rollback() {
   trap - ERR
   echo 'Deployment failed; restoring the previous application image.' >&2
-  SEAT_IMAGE="$previous_image" "${compose[@]}" up -d --no-deps --no-build --pull never app
+  SEAT_IMAGE="$previous_image" compose up -d --no-deps --no-build --pull never app
   timeout 150s bash check-http.sh http://127.0.0.1:8084
   exit 1
 }
 trap rollback ERR
-"${compose[@]}" up -d --no-deps --no-build --pull never app
+compose up -d --no-deps --no-build --pull never app
 timeout 150s bash check-http.sh http://127.0.0.1:8084
 timeout 150s bash check-http.sh https://seats.nittohbs.com
 printf '%s\n' "$revision" > REVISION
