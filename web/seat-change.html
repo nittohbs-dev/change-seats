@@ -13,6 +13,12 @@
   <form id="form">
     <label for="name">名前（必須・100文字まで）</label>
     <input type="text" id="name" name="name" maxlength="100" placeholder="名前">
+    <label for="mbti">分身のMBTI（任意）</label>
+    <select id="mbti" name="mbti" aria-describedby="mbti-preview mbti-note" disabled>
+      <option value="">未設定</option>
+    </select>
+    <p id="mbti-preview" aria-live="polite"></p>
+    <p class="note" id="mbti-note">動きをそろえるため、選んだタイプはログイン中の全員に共有されます。</p>
     <label>座席配置図（真上から見た図。読み込み時と30秒ごとに更新）</label>
     <div id="map"></div>
     <p class="note">点線の円が空席です。席決めのボタンを押すと、空席からランダムに決まります。</p>
@@ -22,7 +28,8 @@
   </form>
 </main>
 <script src="/static/app.js"></script>
-<script>
+<script type="module">
+  import { initMbtiPicker } from '/static/office-mbti.js';
   const msg = document.getElementById('msg');
   const map = document.getElementById('map');
   const submit = document.getElementById('submit');
@@ -34,6 +41,7 @@
       document.getElementById('topic').textContent = me.topic ?? 'お題なし';
       if (first) {
         document.getElementById('name').value = me.name;
+        initMbtiPicker(me.mbti);
       }
       submit.disabled = me.seated;
       document.getElementById('seated-note').hidden = !me.seated;

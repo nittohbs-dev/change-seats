@@ -5,15 +5,31 @@ import { TURN_MS, hash32 } from './office-nav.js';
 const topics = [
   {
     invitation: '次の写真、どこで撮ろう？',
-    lines: ['窓ぎわから撮ってみる？', '街並みも少し入れたいね', '机の高さからならどうかな', 'じゃあ、構図を試してみよう'],
+    lines: [
+      { base: '窓ぎわから撮ってみる？', S: '窓ぎわ、今ちょうど光が入るよ', N: '窓を額縁に見立ててみない？' },
+      { base: '街並みも少し入れたいね', T: '逆光なら横から撮るのはどう？', F: 'うん、光がやわらかくていいね' },
+      { base: '机の高さからならどうかな', E: '誰かにモデルを頼んでみようか', I: '撮りたい角度を描いてみたよ' },
+      { base: 'じゃあ、構図を試してみよう', J: 'じゃあ、まずは窓の横からね', P: 'いろんな角度を試してみよう！' },
+    ],
     closing: '窓ぎわを見てくるね！',
   },
   {
     invitation: '投稿の下書きを一緒に読もう',
-    lines: ['最初の一文、少し長いかな？', '二つに分けてみようか', '写真の説明は後にしよう', 'うん、これなら読みやすいね'],
+    lines: [
+      { base: '最初の一文、少し長いかな？', T: '最初の一文に要点が二つあるね', F: '出だしで読む人が迷わないかな？' },
+      { base: '二つに分けてみようか', S: 'この読点で区切ると読みやすいよ', N: '冒頭を短い問いかけにするのは？' },
+      { base: '写真の説明は後にしよう', J: 'じゃあ、写真の説明は次の段落に', P: 'もう一案、書き出してみようか' },
+      { base: 'うん、これなら読みやすいね', E: 'みんなにも読んでもらおうよ', I: '一度通して読んでみるね' },
+    ],
     closing: '下書きを直しておくね！',
   },
 ];
+
+function routineReply(topic, part, profile) {
+  const line = topic.lines[part];
+  if (!profile) return line.base;
+  return line[profile.focus] ?? line[profile.decision] ?? line[profile.social] ?? line[profile.approach] ?? line.base;
+}
 
 // 机の上の見開き資料。推移を表す挿絵だけを使い、数値や個人情報は印刷しない。
 function makeReport(THREE, k, scene) {
@@ -317,7 +333,7 @@ export function createDiscussion({ THREE, k, scene, model, nav, figures, posesAt
     } else if (talking) {
       const part = Math.floor(4 * (time - plan.arrive) / (plan.leave - plan.arrive));
       speaker = part % 2;
-      line = topic ? topic.lines[part] : [
+      line = topic ? routineReply(topic, part, members[speaker].personality) : [
         '投稿の反応を見てみよう',
         likes ? '♥ いいねが' + likes.toLocaleString('ja-JP') + '件増えたよ' : 'リーチと保存数を確認しよう',
         followers ? 'フォロワー＋' + followers.toLocaleString('ja-JP') + '人！' : 'フォローの変化も見よう',

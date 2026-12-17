@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { after, test } from 'node:test';
-import { OfficeNav, TURN_MS } from '../web/office-nav.js';
+import { OfficeNav, TURN_MS, speechAt, SPEECH_SLOT_S } from '../web/office-nav.js';
+import { personalities } from '../web/office-mbti.js';
 import { createRoutine } from '../web/office-routine.js';
 import { createDiscussion } from '../web/office-discussion.js';
 import { createPaperwork } from '../web/office-paperwork.js';
@@ -177,6 +178,68 @@ test('短いセリフを4回。間に資料を読み、積み上がった紙と�
   o.leave(1);
   paper.update(o.figures, 0.5, true);
   assert.ok(batches.every(m => !m.visible && !m.count));
+});
+
+test('16タイプで24種類の仕事を巡回し、心の声は担当を保ったまま変わる。解除すると元に戻る', () => {
+  const list = [{ id: 1, since: 0 }], poses = nav.sitting(list);
+  const f = {}, routine = createRoutine(new Map([[1, f]]), null);
+  function work(time, type) {
+    f.personality = personalities.get(type);
+    routine.prepare(list, time, false, false);
+    routine.apply(poses, time, false);
+    return { ...f.routine };
+  }
+  assert.equal(personalities.size, 16);
+  const original = work(start);
+  assert.equal(original.line, '構図｜次は窓際からかな？');
+  const voices = new Set();
+  for (const [type, profile] of personalities) {
+    assert.match(type, /^[EI][SN][TF][JP]$/);
+    const roles = new Set(), lines = [];
+    for (let i = 0; i < 24; i++) {
+      const t = minute(i);
+      const role = work(t).role;
+      roles.add(role);
+      const turns = [0, 15000, 30000, 45000].map(ms => work(t + ms, type).line);
+      assert.equal(new Set(turns).size, 4);
+      for (const line of turns) {
+        assert.ok(line.startsWith(role + '｜'));
+        assert.doesNotMatch(line, /undefined|null|投稿しました|いいねが|フォロワー|[EI][SN][TF][JP]/);
+        lines.push(line);
+      }
+    }
+    assert.equal(roles.size, 24);
+    assert.ok(lines.some(line => line.endsWith(profile.thought)));
+    voices.add(lines.join(' '));
+  }
+  assert.equal(voices.size, 16);
+  assert.deepEqual(work(start, ''), original);
+  assert.deepEqual(work(start, 'invalid'), original);
+  assert.equal(work(start + 7500, 'ISTJ').read, 1);
+  assert.equal(work(start + 7500, 'ISTP').read, 0);
+  assert.equal(work(start + 11000, 'ISTJ').read, 1);
+  assert.equal(work(start + 11000, 'INTJ').read, 0);
+});
+
+test('E は I より相談を持ちかける機会と移動中の発言が多く、名簿順で結果が変わらない', () => {
+  function invitations(ids) {
+    const list = ids.map(id => ({ id, since: 0 }));
+    const figures = new Map(ids.map(id => [id, { personality: personalities.get(id === 1 ? 'ENFP' : 'INFP') }]));
+    const leads = [];
+    const routine = createRoutine(figures, { active: () => false, startRoutine: pair => leads.push(pair[0]) });
+    for (let i = 0; i < 200; i++) routine.prepare(list, minute(4 * i), false, true);
+    return leads;
+  }
+  const leads = invitations([1, 4]);
+  assert.deepEqual(leads, invitations([4, 1]));
+  assert.equal(leads.length, 200);
+  assert.ok(leads.includes(4) && leads.filter(id => id === 1).length > 100);
+  function speeches(social) {
+    let count = 0;
+    for (let s = 0; s < SPEECH_SLOT_S * 200; s++) if (speechAt(start + s * 1000, 1, 100, social) >= 0) count++;
+    return count;
+  }
+  assert.ok(speeches('E') > speeches() && speeches() > speeches('I') && speeches('I') > 0);
 });
 
 test('4分ごとに2名が1回だけ相談し、会議室とテレキューブ2室を順番に使う', () => {

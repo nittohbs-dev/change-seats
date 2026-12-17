@@ -2,6 +2,12 @@ package seatapp;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.hamcrest.Matchers.contains;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -13,7 +19,10 @@ import java.util.concurrent.Future;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.mock.web.MockHttpSession;
+import org.springframework.test.web.servlet.MockMvc;
 import seatapp.entity.Account;
 import seatapp.repository.AccountRepository;
 import seatapp.service.AccountService;
@@ -29,7 +38,9 @@ import seatapp.service.TopicService;
         "app.admin.password=testadmin123",
         "app.lock.max-failures=3"
 })
+@AutoConfigureMockMvc
 class SeatAppTests {
+    @Autowired MockMvc mvc;
     @Autowired AccountService accounts;
     @Autowired AccountRepository accountRepo;
     @Autowired SeatingService seating;
@@ -131,6 +142,49 @@ class SeatAppTests {
         assertThatThrownBy(() -> accounts.saveProfile("limituser", "あ".repeat(101), "", "")).isInstanceOf(ApiException.class);
         assertThatThrownBy(() -> accounts.saveProfile("limituser", "名前", "い".repeat(201), "")).isInstanceOf(ApiException.class);
         assertThat(accounts.saveProfile("limituser", "名前", "", "").issue).isEmpty();   // 課題・取り組みは任意
+    }
+
+    @Test
+    void 席決めとアカウントのMBTIは共通で_省略なら維持し空欄なら解除する() throws Exception {
+        String id = "mbtiuser";
+        Account old = accounts.register(id, "password1", false);
+        old.mbti = null;   // 列の追加前からあるアカウント
+        accountRepo.save(old);
+        var session = (MockHttpSession) mvc.perform(post("/api/login").with(csrf()).param("id", id).param("password", "password1"))
+                .andExpect(status().isOk()).andReturn().getRequest().getSession();
+        mvc.perform(get("/api/me").session(session)).andExpect(jsonPath("$.mbti").value(""));
+        mvc.perform(post("/api/seat-change/assign").session(session).with(csrf()).param("name", "名前").param("mbti", " enfp "))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/me").session(session)).andExpect(jsonPath("$.mbti").value("ENFP"));
+        mvc.perform(post("/api/account").session(session).with(csrf()).param("name", "名前").param("mbti", "ISTJ"))
+                .andExpect(status().isOk());
+        for (String path : List.of("/api/account", "/api/seat-change/assign")) {
+            mvc.perform(post(path).session(session).with(csrf()).param("name", "変更").param("mbti", "XXXX"))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.error").value("E-14"));
+            assertThat(accounts.get(id).name).isEqualTo("名前");
+            mvc.perform(post(path).session(session).with(csrf()).param("name", "名前")).andExpect(status().isOk());
+            mvc.perform(get("/api/seat-map").session(session)).andExpect(jsonPath("$.seats[*].mbti", contains("ISTJ")));
+        }
+        mvc.perform(post("/api/account").session(session).with(csrf()).param("name", "名前").param("mbti", ""))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/seat-map").session(session)).andExpect(jsonPath("$.seats[*].mbti", contains("")));
+    }
+
+    @Test
+    void MBTIは16タイプのみ保存でき_不正な値では着席しない() {
+        String id = "mbtitypes";
+        accounts.register(id, "password1", false);
+        for (String type : List.of("ISTJ", "ISFJ", "INFJ", "INTJ", "ISTP", "ISFP", "INFP", "INTP",
+                                   "ESTP", "ESFP", "ENFP", "ENTP", "ESTJ", "ESFJ", "ENFJ", "ENTJ")) {
+            assertThat(accounts.saveProfile(id, "名前", "", "", "", "", type).mbti).isEqualTo(type);
+        }
+        for (String invalid : List.of("INT", "EITJ", "INTJ-A", "ＩＮＦＰ")) {
+            assertThat(code(() -> seating.assign(id, "名前", invalid))).isEqualTo("E-14");
+        }
+        assertThat(seating.isSeated(id)).isFalse();
+        assertThat(accounts.get(id).mbti).isEqualTo("ENTJ");
+        seating.assign(id, "名前", "  ");
+        assertThat(accounts.get(id).mbti).isEmpty();
     }
 
     @Test

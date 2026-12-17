@@ -44,6 +44,7 @@ public class SeatApiController {
         m.put("id", a.accountId);
         m.put("admin", a.admin);
         m.put("name", a.name == null ? "" : a.name);
+        m.put("mbti", AccountService.mbtiOf(a));
         m.put("issue", a.issue == null ? "" : a.issue);
         m.put("effort", a.effort == null ? "" : a.effort);
         m.put("costume", AccountService.costumeOf(a));
@@ -81,10 +82,11 @@ public class SeatApiController {
         return ResponseEntity.ok(p);
     }
 
-    /** 席決め。成功したら /seat へ。満席は E-03。すでに着席していれば何もせず /seat へ。 */
+    /** 名前とMBTIを保存して席決め。すでに着席していれば同じ席のまま /seat へ。満席は E-03。 */
     @PostMapping("/seat-change/assign")
-    Map<String, Object> assign(@AuthenticationPrincipal AppUser user, @RequestParam(defaultValue = "") String name) {
-        seating.assign(user.accountId(), name);
+    Map<String, Object> assign(@AuthenticationPrincipal AppUser user, @RequestParam(defaultValue = "") String name,
+                               @RequestParam(required = false) String mbti) {
+        seating.assign(user.accountId(), name, mbti);
         events.changed();
         return Map.of("redirect", "/seat");
     }
@@ -102,8 +104,9 @@ public class SeatApiController {
     @PostMapping("/account")
     Map<String, Object> save(@AuthenticationPrincipal AppUser user, @RequestParam(defaultValue = "") String name,
                              @RequestParam(defaultValue = "") String issue, @RequestParam(defaultValue = "") String effort,
-                             @RequestParam(defaultValue = "") String costume, @RequestParam(defaultValue = "") String avatar) {
-        accounts.saveProfile(user.accountId(), name, issue, effort, costume, avatar);
+                             @RequestParam(defaultValue = "") String costume, @RequestParam(defaultValue = "") String avatar,
+                             @RequestParam(required = false) String mbti) {
+        accounts.saveProfile(user.accountId(), name, issue, effort, costume, avatar, mbti);
         events.changed();
         return Map.of("redirect", "/seat");
     }

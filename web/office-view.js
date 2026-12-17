@@ -25,6 +25,7 @@ import { createPhotographer } from '/static/office-camera.js';
 import { clearPrint, photograph, updateShot } from '/static/office-shutter.js';
 import { createDiscussion } from '/static/office-discussion.js';
 import { createRoutine } from '/static/office-routine.js';
+import { personalities } from '/static/office-mbti.js';
 import { createWindowView, windowView } from '/static/office-himeji.js';
 import { createInstagramTask } from '/static/office-instagram.js';
 import { openOfficePanel, onAvatarClick } from '/static/office-work.js';
@@ -681,7 +682,8 @@ export async function createOfficeView(container, opts = {}) {
     const shot = !film && f.remoteShot?.line;
     const job = film ? f.notice.text : f.consulting ? f.meetingLine : shot || f.notice?.text || f.tourLine || f.taskLine || f.routine?.line;
     if (job && !pose?.kaiju && pose?.state !== 'fight' && !pose?.hidden && !pose?.angry) {
-      key = (film ? 'ig:film:' : shot ? 'ig:shot:' : 'ig:') + (f.notice?.tone || 'work') + ':' + job;
+      const thought = f.personality && job === f.routine?.line;
+      key = (thought ? 'thought:' : film ? 'ig:film:' : shot ? 'ig:shot:' : 'ig:') + (f.notice?.tone || 'work') + ':' + job;
       text = job;
     } else if (myTurn) {
       const i = hash32(pose.key, id) % FIGHT_LINES.length;
@@ -699,16 +701,20 @@ export async function createOfficeView(container, opts = {}) {
       const i = hash32(pose.key ?? 0, id, 3) % ANGRY_LINES.length;
       key = 'a' + i; text = ANGRY_LINES[i];
     } else if (!f.consulting && (pose?.state === 'visit' || pose?.outing)) {
-      text = visitLine(pose);
+      text = visitLine(pose, f.personality);
       if (text) key = text;
     } else if (!f.consulting && !f.routine && pose?.state !== 'fight') {
-      const line = speechAt(nowMs, id, LINES.length);
-      if (line >= 0) { key = 'n' + line; text = LINES[line]; }
+      const line = speechAt(nowMs, id, LINES.length, f.personality?.social);
+      if (line >= 0) {
+        text = f.personality && line % 3 === 0 ? f.personality.walk : LINES[line];
+        key = 'n' + text;
+      }
     }
     if (key === f.said) return;
     f.said = key;
     const working = key?.startsWith('ig:') ?? false;
     f.bubble.renderOrder = f.label.renderOrder = working ? (film ? 4 : shot ? 3 : 2) : 0;
+    f.speech.classList.toggle('thought', key?.startsWith('thought:') ?? false);
     f.speech.classList.toggle('working', working);
     f.speech.classList.toggle('reel', working && !!film);
     f.speech.classList.toggle('recording', working && !!film && f.notice.ongoing);
@@ -906,6 +912,7 @@ export async function createOfficeView(container, opts = {}) {
         applyPose(f, { x: seat.x, y: seat.y, yaw: seat.rot, state: 'sit', t: 0, phase: 0 }, 0);
       }
       const person = figures.get(id);
+      person.personality = personalities.get(s.mbti);
       if (person.character === 'ren' && !person.sync) needsRen = true;
       const tag = person.label.element;
       const name = (s.state === 'mine' ? '自分：' : '') + (s.name || s.initial || '');

@@ -49,13 +49,17 @@ public class SeatingService {
 
     public boolean isSeated(String accountId) { return seatings.existsById(accountId); }
 
+    public void assign(String accountId, String name) {
+        assign(accountId, name, null);
+    }
+
     /**
-     * 席決め。空席からランダムに1席を選んで着席する。すでに着席していれば何もしない（二重着席の防止）。
+     * 名前とMBTIを保存し、空席からランダムに1席を選ぶ。すでに着席していれば席を変えない。
      * 同時に同じ席を選んだ人がいて追加に失敗したら（一意制約違反）、残りの空席から選び直す。空席がなければ E-03。
      * 先着順は、DB（seatings の seat_id の一意制約）が保証する。
      */
-    public void assign(String accountId, String name) {
-        accountService.saveName(accountId, name);
+    public void assign(String accountId, String name, String mbti) {
+        accountService.saveNameAndMbti(accountId, name, mbti);
         int attempts = (int) seats.count() + 1;   // 選び直しは、席の数だけ繰り返せば必ず終わる
         for (int i = 0; i < attempts; i++) {
             if (seatings.existsById(accountId)) return;
@@ -117,6 +121,7 @@ public class SeatingService {
                 seat.put("since", st.seatedAt.toEpochMilli());   // 着席時刻（分身の動きを全端末でそろえるため）
                 seat.put("costume", a == null ? "none" : AccountService.costumeOf(a));   // 分身のコスチューム
                 seat.put("avatar", AccountService.avatarOf(a));
+                seat.put("mbti", AccountService.mbtiOf(a));
             }
             list.add(seat);
         }

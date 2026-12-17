@@ -70,7 +70,7 @@ const STEP_S = 0.1;          // 予定を先に動かす刻み
 const dist = (a, b) => Math.sqrt((b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1]));   // Math.hypot はブラウザで最後の桁が違うことがあるので使わない
 
 // 吹き出し（セリフ）：分身ごとに SPEECH_SLOT_S 秒の枠に区切り、枠ごとに「話すか」「いつ話すか」「どのセリフか」を決める。
-// 話す枠は半分ほどで、枠の中の開始位置もばらばらなので、間隔は不定期になる。時刻だけから決まるので、全端末で同じ吹き出しになる。
+// 移動中の独り言は未設定なら約半分の枠で表示。タイプで頻度を変えても、同じ席・時刻なら全端末でそろう。
 export const SPEECH_SLOT_S = 30;
 export const SPEECH_SHOW_S = 5;
 const SPEECH_RATE = 0.5;
@@ -140,10 +140,11 @@ class MinHeap {
  * その時刻に、この席の分身が話しているセリフの番号（0 以上 lineCount 未満）。話していなければ -1。
  * fade は、出る・消える時の透明度（0〜1）を返すために使える。
  */
-export function speechAt(nowMs, seatId, lineCount) {
+export function speechAt(nowMs, seatId, lineCount, social) {
   const slot = Math.floor(nowMs / (SPEECH_SLOT_S * 1000));
   const sec = (nowMs - slot * SPEECH_SLOT_S * 1000) / 1000;
-  if (unit(slot, seatId, 11) >= SPEECH_RATE) return -1;
+  const rate = social === 'E' ? 0.7 : social === 'I' ? 0.35 : SPEECH_RATE;
+  if (unit(slot, seatId, 11) >= rate) return -1;
   const start = unit(slot, seatId, 13) * (SPEECH_SLOT_S - SPEECH_SHOW_S);
   if (sec < start || sec >= start + SPEECH_SHOW_S) return -1;
   return hash32(slot, seatId, 17) % lineCount;

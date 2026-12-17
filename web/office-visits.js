@@ -7,14 +7,18 @@ const smooth = (x) => {
   return t * t * (3 - 2 * t);
 };
 
-export function visitLine(p) {
-  if (p.outing === 'leave') return 'いってきます！';
-  if (p.outing === 'return') return 'ただいま！';
+export function visitLine(p, profile) {
+  if (p.outing === 'leave') return profile?.social === 'I' ? 'ちょっと外で考えてくるね' : 'いってきます！';
+  if (p.outing === 'return') return profile?.social === 'E' ? 'ただいま！ ねえ、聞いて！' : 'ただいま！';
   const t = p.t, left = p.duration - t;
   if (p.activity === 'nap' && t > 2 && left > 2) return 'すやすや…';
   if (p.activity === 'play' && t > 1 && t < 3) return 'よっと！';
   if (p.activity === 'telecube' && t > 3 && t < 5 && p.seat?.[0] > 33) return '聞こえますか？';
-  if (p.activity === 'meeting' && t > 2 && t < 5) return p.seat ? 'なるほど…' : 'ここがポイントです！';
+  if (p.activity === 'meeting' && t > 2 && t < 5) {
+    if (!profile) return p.seat ? 'なるほど…' : 'ここがポイントです！';
+    if (p.seat) return profile.decision === 'T' ? '前回との違いは？' : 'みんなはどう感じた？';
+    return profile.focus === 'S' ? '具体例をお見せします！' : 'この先を想像してみてください';
+  }
   return '';
 }
 
