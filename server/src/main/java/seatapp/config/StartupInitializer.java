@@ -18,6 +18,7 @@ import seatapp.repository.SeatRepository;
 import seatapp.service.AccountService;
 import seatapp.service.DailyResetJob;
 import seatapp.service.LineWorksClient;
+import seatapp.service.SeatingService;
 import seatapp.service.TopicService;
 
 /**
@@ -43,9 +44,12 @@ public class StartupInitializer implements ApplicationRunner {
     private final String adminId;
     private final String adminPassword;
     private final boolean lineWorksEnabled;
+    private final String crownSubject;
+    private final SeatingService seating;
 
     public StartupInitializer(AppPaths paths, ObjectMapper json, SeatRepository seats, AccountRepository accountRepo,
                               AccountService accounts, TopicService topics, DailyResetJob daily, Optional<LineWorksClient> lineWorks,
+                              SeatingService seating,
                               @Value("${app.admin.id:admin}") String adminId, @Value("${app.admin.password:}") String adminPassword) {
         this.paths = paths;
         this.json = json;
@@ -57,11 +61,14 @@ public class StartupInitializer implements ApplicationRunner {
         this.adminId = adminId;
         this.adminPassword = adminPassword;
         this.lineWorksEnabled = lineWorks.isPresent();
+        this.crownSubject = lineWorks.map(LineWorksClient::crownSubject).orElse(null);
+        this.seating = seating;
     }
 
     @Override
     public void run(ApplicationArguments args) throws IOException {
         seedSeats();
+        if (crownSubject != null) seating.configureCrown(crownSubject);
         if (!lineWorksEnabled) seedAdmin();
         topics.seedIfEmpty();
         if (!topics.hasToday()) {

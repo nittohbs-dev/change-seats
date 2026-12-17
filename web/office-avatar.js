@@ -24,14 +24,14 @@ export const COSTUMES = [
 export const costumeOf = (id) => (COSTUMES.some((c) => c.id === id) ? id : 'none');
 
 /**
- * 同じキャラクター・服の分身は部品ごとにまとめて描く。形と材質は組み合わせごとに1組で、
+ * 同じキャラクター・服・王冠の分身は部品ごとにまとめて描く。形と材質は組み合わせごとに1組で、
  * 人ごとに持つのはポーズを付けるための関節・部品の位置だけ。
  */
 export function createAvatarPool(THREE, k, scene, capacity) {
   const templates = new Map(), batches = new Map();
-  function make(costume, avatar = 'nukumo') {
-    const key = avatar + ':' + costume;
-    if (!templates.has(key)) templates.set(key, buildAvatar(THREE, k, costume, avatar));
+  function make(costume, avatar = 'nukumo', crowned = false) {
+    const key = avatar + ':' + costume + (crowned ? ':crown' : '');
+    if (!templates.has(key)) templates.set(key, buildAvatar(THREE, k, costume, avatar, crowned));
     const template = templates.get(key);
     const nodes = new Map();
     function copy(part) {
@@ -79,11 +79,51 @@ export function createAvatarPool(THREE, k, scene, capacity) {
   return { make, sync };
 }
 
+/** 王冠の底の中心が原点。マスコットと、頭の骨格があるレンで同じ形を使う。 */
+export function buildCrown(THREE) {
+  const crown = new THREE.Group();
+  crown.name = 'crown';
+  const gold = new THREE.MeshStandardMaterial({ color: 0xffc62b, emissive: 0x653700, metalness: 0.3, roughness: 0.28 });
+  const ruby = new THREE.MeshStandardMaterial({ color: 0xda123d, roughness: 0.2 });
+  const sapphire = new THREE.MeshStandardMaterial({ color: 0x1671d8, roughness: 0.2 });
+  const part = (geometry, material, x, y, z) => {
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.position.set(x, y, z);
+    mesh.castShadow = true;
+    crown.add(mesh);
+    return mesh;
+  };
+  // 丸い縁から外側へ開く金の帯。上端だけを5つの山にし、上から見ても厚みを残す。
+  const profile = [[0, 0], [0.133, 0], [0.145, 0.007], [0.145, 0.019], [0.136, 0.025],
+    [0.149, 0.065], [0.179, 0.17], [0.167, 0.17], [0.137, 0.065], [0.127, 0.025], [0, 0.025]];
+  const points = 5, segments = 8;
+  const band = new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), points * segments);
+  const p = band.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    if (p.getY(i) < 0.1) continue;
+    const sector = Math.floor(i / profile.length);
+    const drop = 1 - Math.abs(2 * (sector % segments) / segments - 1);
+    p.setXYZ(i, p.getX(i) * (1 - 0.15 * drop), 0.17 - 0.095 * drop, p.getZ(i) * (1 - 0.15 * drop));
+  }
+  band.computeVertexNormals();
+  part(band, gold, 0, 0, 0);
+  part(new THREE.SphereGeometry(0.136, 20, 12), ruby, 0, 0.045, 0).scale.y = 0.48;
+  const pearl = new THREE.SphereGeometry(0.019, 10, 8), gem = new THREE.OctahedronGeometry(0.03);
+  for (let i = 0; i < points; i++) {
+    const angle = i * Math.PI * 2 / points, x = Math.sin(angle), z = Math.cos(angle);
+    part(pearl, gold, 0.173 * x, 0.17, 0.173 * z);
+    const stone = part(gem, i === 1 || i === 4 ? sapphire : ruby, 0.151 * x, 0.067, 0.151 * z);
+    stone.rotation.y = angle;
+    stone.scale.set(0.9, 1.22, 0.58);
+  }
+  return crown;
+}
+
 /**
  * 分身を1体作る。costume は COSTUMES、avatar は AVATARS の id。
  * 戻り値：root（置く場所）・pelvis（腰）・torso（体）・L/R（脚の thigh・knee）・armL/armR（肩）・top（頭のてっぺんの高さ。名前を出す高さ）
  */
-export function buildAvatar(THREE, k, costume = 'none', avatar = 'nukumo') {
+export function buildAvatar(THREE, k, costume = 'none', avatar = 'nukumo', crowned = false) {
   // 普段のレンは office-ren.js で描く。怪獣戦でパーツが外れる時だけ、スーツ姿の玩具にする。
   const toyRen = avatar === 'ren';
   if (toyRen) costume = 'suit';
@@ -131,8 +171,8 @@ export function buildAvatar(THREE, k, costume = 'none', avatar = 'nukumo') {
     mesh(lids, new THREE.TubeGeometry(lid, 8, 0.009 * k, 6), pupil, 0, 0, 0);
     if (original) mesh(torso, ball(0.032, 12, 8), body, sx * 0.11, 0.765, 0, [1, 0.8, 0.8]);
   }
-  if (original) {
-    mesh(torso, ball(0.013, 10, 8), body, 0, 0.52, 0.222);
+  if (original) mesh(torso, ball(0.013, 10, 8), body, 0, 0.52, 0.222);
+  if (original && !crowned) {
     const sprout = mat(0x6fbf5a, 0.6);
     const stem = mesh(torso, new THREE.CapsuleGeometry(0.008 * k, 0.07 * k, 4, 6), sprout, 0.01, 0.85, 0);
     stem.rotation.z = -0.3;
@@ -176,7 +216,7 @@ export function buildAvatar(THREE, k, costume = 'none', avatar = 'nukumo') {
   const L = leg(-0.11), R = leg(0.11);
   const armL = arm(-1), armR = arm(1);
   const f = { root, pelvis, torso, eyes, lids, L, R, armL, armR, top: 1.08 };
-  if (!original && !toyRen) f.top = addFeatures(character.id, costume, { THREE, k, torso, mesh, ball, mat, body });
+  if (!original && !toyRen) f.top = addFeatures(character.id, costume, { THREE, k, torso, mesh, ball, mat, body, crowned });
 
   // ---- コスチューム ----
   const pts = outline.getPoints(120);
@@ -236,13 +276,22 @@ export function buildAvatar(THREE, k, costume = 'none', avatar = 'nukumo') {
     shell(0.06, 0.12, 1.05, mat(0x4a3b55, 0.6));
     clothe(black, black);
   }
+  if (crowned) {
+    // 髪やコック帽の丸みに少し沈ませ、名札と吹き出しは金の飾りの上に置く。
+    const y = toyRen ? 0.827 : costume === 'chef' ? 1.046 : 0.777;
+    const crown = buildCrown(THREE);
+    crown.scale.setScalar(k);
+    crown.position.set(0, y * k, toyRen ? -0.025 * k : 0);
+    torso.add(crown);
+    f.top = Math.max(f.top, y + 0.34);
+  }
   return f;
 }
 
 /** 胴体に付ける耳・ひれ・しっぽ。共通の関節を使うので、眠る時や着せ替えでも同じように動く。 */
-function addFeatures(id, costume, { THREE, k, torso, mesh, ball, mat, body }) {
+function addFeatures(id, costume, { THREE, k, torso, mesh, ball, mat, body, crowned }) {
   const cream = mat(0xfff1d4), cocoa = mat(0x4a2730);
-  const plain = costume === 'none', chef = costume === 'chef', ninja = costume === 'ninja';
+  const plain = costume === 'none', headwear = costume === 'chef' || crowned, ninja = costume === 'ninja';
   const oval = (color, x, y, z, w, h, d, tilt = 0) => {
     const o = mesh(torso, ball(w, 16, 12), color, x, y, z, [1, h / w, d / w]);
     o.rotation.z = tilt;
@@ -264,7 +313,7 @@ function addFeatures(id, costume, { THREE, k, torso, mesh, ball, mat, body }) {
     // こむぎ：黒い耳先と白い口元、先が白い大きなしっぽ。
     const inner = mat(0xffc180);
     for (const s of [-1, 1]) {
-      const x = s * (chef ? 0.17 : 0.125), tilt = -s * (chef ? 0.64 : 0.34);
+      const x = s * (headwear ? 0.17 : 0.125), tilt = -s * (headwear ? 0.64 : 0.34);
       tapered(body, [[0, -0.06], [0.072, -0.02], [0.094, 0.035], [0.08, 0.095], [0.041, 0.17], [0, 0.2]],
         x, 0.725, 0, 0.66, tilt);
       tapered(cocoa, [[0.052, 0.15], [0.028, 0.201], [0.014, 0.22], [0, 0.224]],
@@ -292,18 +341,16 @@ function addFeatures(id, costume, { THREE, k, torso, mesh, ball, mat, body }) {
         oval(i === 1 ? body : blue, s * 0.226, 0.565 + 0.066 * i, -0.015,
           0.053, 0.117 - 0.009 * (2 - i), 0.04, -s * (1.7 - 0.37 * i));
       }
-      oval(gold, s * 0.128, 0.787, -0.021, 0.044, 0.115, 0.046, -s * (chef ? 1.05 : 0.54));
+      oval(gold, s * 0.128, 0.787, -0.021, 0.044, 0.115, 0.046, -s * (headwear ? 1.05 : 0.54));
       for (let j = 0; j < 2; j++) {
         oval(mint, s * (0.132 + j * 0.031), 0.554 + j * 0.023, 0.17 - j * 0.044,
           0.015, 0.014, 0.014);
       }
       if (!ninja) oval(blue, s * 0.037, 0.518, 0.219, 0.012, 0.01, 0.009);
     }
-    if (!chef) {
-      tapered(blue, [[0, 0], [0.07, 0.048], [0.078, 0.108], [0.053, 0.173], [0, 0.25]],
-        0, 0.739, -0.035, 1, 0).rotation.x = -0.48;
-      if (!ninja) oval(mint, 0, 0.719, 0.179, 0.027, 0.044, 0.021);
-    }
+    if (!headwear) tapered(blue, [[0, 0], [0.07, 0.048], [0.078, 0.108], [0.053, 0.173], [0, 0.25]],
+      0, 0.739, -0.035, 1, 0).rotation.x = -0.48;
+    if (costume !== 'chef' && !ninja) oval(mint, 0, 0.719, 0.179, 0.027, 0.044, 0.021);
     for (let i = 0; i < 3; i++) {
       oval(blue, 0, 0.66 - i * 0.16, -0.18 - i * 0.034, 0.042, 0.103, 0.094).rotation.x = -0.5;
     }
@@ -318,17 +365,17 @@ function addFeatures(id, costume, { THREE, k, torso, mesh, ball, mat, body }) {
     return 1.12;
   }
 
-  // ももね：片耳を寝かせたウサギ。コック帽の時は耳を横へ開く。
+  // ももね：片耳を寝かせたウサギ。コック帽や王冠をかぶる時は耳を横へ開く。
   const pink = mat(0xffced4), rose = mat(0xdc506e), honey = mat(0xffb632);
   for (const s of [-1, 1]) {
-    const tilt = s < 0 ? (chef ? 0.86 : 0.16) : (chef ? -1.03 : -0.73);
+    const tilt = s < 0 ? (headwear ? 0.86 : 0.16) : (headwear ? -1.03 : -0.73);
     const x = s * 0.098 - Math.sin(tilt) * 0.12, y = 0.747 + Math.cos(tilt) * 0.12;
     oval(body, x, y, -0.008, 0.072, 0.195, 0.061, tilt);
     oval(pink, x, y + 0.01, 0.034, 0.043, 0.144, 0.024, tilt);
     if (!ninja) oval(rose, s * 0.133, 0.525, 0.17, 0.041, 0.022, 0.017).rotation.y = s * 0.66;
   }
   if (!ninja) oval(cocoa, 0, 0.523, 0.224, 0.023, 0.016, 0.013);
-  const x = chef ? 0.189 : 0.148;
+  const x = headwear ? 0.189 : 0.148;
   for (let i = 0; i < 5; i++) {
     const angle = i * Math.PI * 2 / 5;
     oval(cream, x - 0.041 * Math.sin(angle), 0.77 + 0.041 * Math.cos(angle), 0.105, 0.03, 0.041, 0.019, angle);

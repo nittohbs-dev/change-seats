@@ -8,7 +8,7 @@
 #
 # 書き出すもの（どれも web/ に置く）
 #  - office.glb          3Dモデル。重いもの（椅子など）は軽量化し、同じ種類の椅子は1つの形を共有させる
-#  - office-seats.json   席（長机の椅子18脚・ラウンジ（カフェ）の椅子3脚・長いソファ3席＝24席）の位置・向き・座面の高さ
+#  - office-seats.json   一般席24席（長机18・ラウンジ6）と西のL字デスクの専用席の位置・向き・座面の高さ
 #  - office-layout.json  2D平面図と、分身が歩ける場所の計算に使う「床面の形」と、ルートの目印の場所
 #
 # 座標は Blender の XY（床）と Z（上）。床の高さは、床の板（平面）の上面。
@@ -208,12 +208,20 @@ for sofa in [o for o in objs if KINDS[o.name] == 'sofa']:
         seats.append(s)
 order = {'A': 0, 'B': 1, 'C': 2, 'L': 3}
 seats.sort(key=lambda s: (order[s['group']], -s['y'], s['x']))
+# くつろぎスペースに近い西のL字デスク（desk1）。既存の席番号を変えず、東向きの椅子を最後に追加。
+desks = sorted([o for o in objs if KINDS[o.name] == 'desk'], key=lambda o: -center(o).y)
+desk = center(desks[0])
+chair = min(chairs, key=lambda o: (center(o).xy - desk.xy).length)
+reserved = seat_info(chair, Vector((desk.x, center(chair).y, 0)))
+reserved.update(group='D', type='chair', reserved=True)
+seats.append(reserved)
 for i, s in enumerate(seats, 1): s['id'] = i
 with open(OUT + 'office-seats.json', 'w', encoding='utf-8') as f:
     f.write('{"seats": [\n')
-    f.write(',\n'.join('  ' + json.dumps({k: s[k] for k in ('id', 'group', 'type', 'x', 'y', 'z', 'rot', 'h', 'floor')}, ensure_ascii=False) for s in seats))
+    fields = ('id', 'group', 'type', 'x', 'y', 'z', 'rot', 'h', 'floor', 'reserved')
+    f.write(',\n'.join('  ' + json.dumps({k: s[k] for k in fields if k in s}, ensure_ascii=False) for s in seats))
     f.write('\n]}\n')
-print('SEATS', len(seats), {g: sum(1 for s in seats if s['group'] == g) for g in 'ABCL'})
+print('SEATS', len(seats), {g: sum(1 for s in seats if s['group'] == g) for g in 'ABCLD'})
 
 # ---------------- 床面の形（2D平面図・歩ける場所） ----------------
 # 壁はドアの開口部も含めた1つの形なので、外枠の長方形では部屋がふさがる。
@@ -333,7 +341,7 @@ anchors = {
     'sign': rect(named('NBS') + named('Mark')),
     'partition': rect([o for o in objs if o.name == '立方体']),
 }
-for i, d in enumerate(sorted(named('OfficeDesk'), key=lambda o: -center(o).y), 1):
+for i, d in enumerate(desks, 1):
     anchors['desk%d' % i] = rect([d])
 if conference: anchors['conference'] = rect([conference[0]] + by_top[conference[0].name])
 tables = [{'label': labels[t.name], 'top': rect([t]), 'area': rect([t] + by_top[t.name])} for t in long_tables]

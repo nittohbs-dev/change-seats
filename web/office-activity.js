@@ -95,7 +95,7 @@ export function createOfficeActivity(actors, log) {
     }
     const old = active.get(key);
     // 集計結果の直後に「集計完了」が来ても増加数を読めるようにする。
-    if (kind === 'MEASURED' && old?.tone === 'heart' && old.until > now) return;
+    if (kind === 'MEASURED' && old?.tone === 'heart' && old.until > now) return true;
     const keep = { CAPTURING: 30000, WRITING: 185000, CODEX_ANALYZING: 185000, PREPARING: 30000, PUBLISHING: 14000, ANALYZING: 30000 };
     const until = at + (keep[kind] ?? 7500);
     const combined = reaction && old?.tone === 'heart' && old.kind !== kind && old.until > now && old.seatId === seatId;
@@ -112,7 +112,7 @@ export function createOfficeActivity(actors, log) {
         active.delete(key);
         continue;
       }
-      const eligible = f => f.character === avatar && !(f.since > item.at) &&
+      const eligible = f => !f.crowned && f.character === avatar && !(f.since > item.at) &&
         f.root.visible && !f.battling && !f.lids.visible && !f.anger.visible;
       let next;
       for (const [id, f] of figures) {

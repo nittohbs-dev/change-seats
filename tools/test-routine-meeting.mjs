@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { test, after } from 'node:test';
 import { OfficeNav, TURN_MS } from '../web/office-nav.js';
 import { createDiscussion } from '../web/office-discussion.js';
+import { reportLines } from '../web/office-report.js';
 import { personalityOf } from '../web/office-mbti.js';
 
 const read = name => JSON.parse(readFileSync(new URL('../web/' + name, import.meta.url), 'utf8'));
@@ -29,7 +30,8 @@ function setup(options = {}) {
   const d = createDiscussion({ THREE, k, nav, figures, scene: { add: report => reports.push(report) },
     posesAt: () => nav.sitting(list), camera: phase => cameras.push(phase), ...options });
   function frame(t) {
-    const poses = nav.sitting(d.participants(list, t, false));
+    const people = figures.has(25) ? [...list, { id: 25, since: 0, fixed: true }] : list;
+    const poses = nav.sitting(d.participants(people, t, false));
     d.apply(poses, t);
     return poses;
   }
@@ -172,6 +174,118 @@ test('自動の相談は撮影、通知、喧嘩、他の依頼中の人を選�
 const photo = { seatId: 1, avatar: 'nukumo', partnerSeatId: 4, partnerAvatar: 'komugi',
   kind: 'ANALYZING', at: now, analysisStartedAt: now };
 const reel = { seatId: 5, avatar: 'nukumo', kind: 'REEL_ANALYZING', at: now };
+
+function officeWithDesk() {
+  const board = { posts: [
+    { kind: 'REEL', likes: 12, measuredAt: now }, { kind: 'PHOTO', likes: 4821, measuredAt: now },
+  ], followers: 302, previousFollowers: 296, history: [{ followers: 302, measuredAt: now }] };
+  const office = setup({ tvResults: () => board });
+  office.figures.get(4).character = 'komugi';
+  office.figures.set(25, { crowned: true, since: 0, character: 'nukumo', root: { visible: true } });
+  return office;
+}
+
+test('会議後に写真担当ペアとリール担当が順に専用席へ。本人が応答し、報告者は帰席する', () => {
+  const { figures, d, frame, cameras } = officeWithDesk();
+  const seen = new Map(), visits = [], recipient = figures.get(25);
+  d.receive(photo, now);
+  d.receive(reel, now);
+  for (const event of [
+    { ...photo, kind: 'MEASURED' }, { ...photo, kind: 'MEASURED' },
+    { ...photo, kind: 'FOLLOWERS', delta: 6 }, { ...reel, kind: 'REEL_ANALYZED' },
+  ]) d.receive(event, now + 500);
+  let poses, previous = '';
+  for (let ms = 1000; ms <= 150000; ms += 200) {
+    poses = frame(now + ms);
+    assert.equal(poses.get(25).state, 'sit');
+    assert.equal(poses.get(25).x, nav.seats.get(25).x);
+    const reporting = [...poses].filter(([, p]) => p.activity === 'report').map(([id]) => id);
+    if (poses.get(25).listening != null) {
+      const team = reporting.join(',');
+      if (previous !== team) visits.push(team);
+      previous = team;
+      for (const [id, f] of figures) if (f.meetingLine) {
+        if (id !== 25) {
+          assert.ok(poses.get(id).speaking);
+          assert.ok(reporting.includes(id));
+        }
+        seen.set(f.meetingLine, id);
+      }
+    } else previous = '';
+  }
+  assert.deepEqual(visits, ['1,4', '5']);
+  assert.equal(seen.get('最新の写真は「いいね」4,821件です'), 4);
+  assert.equal(seen.get('最新のリールは「いいね」12件です'), 5);
+  assert.ok(seen.has('フォロワーが6人増えました！'));
+  assert.equal(seen.get('報告ありがとう！'), 25);
+  assert.ok(!recipient.consulting && !d.active());
+  assert.ok([...poses.values()].every(p => p.state === 'sit'));
+  assert.deepEqual(cameras, []);
+});
+
+test('完了前・不在・退席・担当交代・古い通知で報告しない。同じ席の別人に仕事を渡さない', () => {
+  for (const condition of ['start', 'missing', 'leave', 'change', 'expired', 'battle', 'failed']) {
+    const { figures, d, frame } = officeWithDesk();
+    if (condition === 'missing') figures.delete(25);
+    const kind = condition === 'start' ? 'ANALYZING' : condition === 'failed' ? 'FAILED' : 'MEASURED';
+    d.receive({ ...photo, kind, analysisStartedAt: condition === 'expired' ? now - 960000 : now }, now);
+    if (condition === 'leave') figures.delete(25);
+    if (condition === 'change') figures.set(4, { ...figures.get(4), since: now + 1 });
+    if (condition === 'battle') d.participants(list, now + 1000, true);
+    for (let ms = 1000; ms < 100000; ms += 1000) {
+      const poses = frame(now + ms);
+      assert.ok([...poses.values()].every(p => p.activity !== 'report'), condition);
+    }
+  }
+});
+
+test('報告先が途中で帰社したら発話をやめ、担当の2人は歩いて戻る', () => {
+  const { figures, d, frame, lines } = officeWithDesk();
+  d.receive({ ...photo, kind: 'MEASURED' }, now);
+  frame(now + 2000);
+  assert.equal(frame(now + 16000).get(1).activity, 'report');
+  figures.delete(25);
+  frame(now + 17000);
+  assert.deepEqual(lines(), []);
+  assert.ok(!d.active());
+  // 2人は向きを変えてから、時間差をつけて歩き出す。
+  const leaving = frame(now + 19000);
+  for (const id of [1, 4]) assert.equal(leaving.get(id).state, 'walk');
+  assert.equal(frame(now + 43000).get(1).state, 'sit');
+});
+
+test('最新の同じ種別と計測枠だけを報告。増加通知、ゼロ、減少、未取得を区別する', () => {
+  const item = { at: now };
+  const board = { posts: [{ kind: 'PHOTO', likes: 0, measuredAt: now }], followers: 60,
+    history: [{ measuredAt: now, followers: 60 }], previousFollowers: 62 };
+  assert.match(reportLines(item, board)[1], /いいね」0件/);
+  assert.match(reportLines(item, board)[2], /2人減りました/);
+  assert.match(reportLines(item, { ...board, previousFollowers: 60 })[2], /前回と同じ/);
+  assert.match(reportLines(item, { ...board, previousFollowers: null })[2], /60人/);
+  const old = { ...item, at: now + 10800000 };
+  assert.doesNotMatch(reportLines(old, board).join(''), /[0-9]/);
+  assert.match(reportLines({ ...old, changes: { likes: 3, followers: 7 } }, board).join(''), /3件増え.*7人増え/);
+  assert.doesNotMatch(reportLines({ ...item, reel: true }, board)[1], /0件/);
+});
+
+test('いいねが先に届いても完了を待ち、同じ担当者の計測結果だけを報告する', () => {
+  const { figures, d, frame, lines } = setup();
+  figures.get(4).character = 'komugi';
+  figures.set(25, { crowned: true, since: 0, character: 'nukumo', root: { visible: true } });
+  d.receive({ ...photo, kind: 'LIKES', delta: 13 }, now);
+  frame(now + 4000);
+  assert.ok(!d.active());
+  d.receive({ ...photo, kind: 'MEASURED' }, now + 4100);
+  d.receive({ ...photo, kind: 'FOLLOWERS', delta: 2 }, now + 4200);
+  d.receive({ ...photo, seatId: 5, kind: 'FOLLOWERS', delta: 90 }, now + 4300);
+  const heard = new Set();
+  for (let t = 4500; t < 45000; t += 200) {
+    frame(now + t);
+    lines().forEach(text => heard.add(text));
+  }
+  assert.match([...heard].join(''), /いいねが13件増え.*フォロワーが2人増え/);
+  assert.doesNotMatch([...heard].join(''), /90人/);
+});
 
 test('同じ時間帯の写真とリールは1回だけ会議。実数を交互に読み上げ、カメラは動かさない', () => {
   for (const events of [[photo, reel], [reel, photo]]) {

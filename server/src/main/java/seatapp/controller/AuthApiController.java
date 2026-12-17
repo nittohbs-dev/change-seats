@@ -25,6 +25,7 @@ import org.springframework.web.bind.annotation.RestController;
 import seatapp.entity.Account;
 import seatapp.service.AccountService;
 import seatapp.service.AppUser;
+import seatapp.service.EventBus;
 import seatapp.service.LineWorksClient;
 import seatapp.service.SeatingService;
 
@@ -36,16 +37,18 @@ public class AuthApiController {
     private final SeatingService seating;
     private final SecurityContextRepository contextRepository;
     private final Optional<LineWorksClient> lineWorks;
+    private final EventBus events;
     private static final String CHALLENGE = AuthApiController.class.getName() + ".lineworks";
     private static final SecureRandom RANDOM = new SecureRandom();
     private record Challenge(String state, String nonce, Instant expires) {}
 
     public AuthApiController(AccountService accounts, SeatingService seating, SecurityContextRepository contextRepository,
-                             Optional<LineWorksClient> lineWorks) {
+                             Optional<LineWorksClient> lineWorks, EventBus events) {
         this.accounts = accounts;
         this.seating = seating;
         this.contextRepository = contextRepository;
         this.lineWorks = lineWorks;
+        this.events = events;
     }
 
     /** 画面が「サーバーがあるか（ローカル版か、サーバーのないデモ版か）」を判定するための応答 */
@@ -111,6 +114,7 @@ public class AuthApiController {
         }
         if (member == null) return redirect("/?lineworks=denied");
         Account account = accounts.lineWorksAccount(member);
+        if (seating.confirmCrown(account, member, client.crownSubject())) events.changed();
         // 管理者は毎回設定から判定。従来のパスワード用の権限は引き継がない。
         var user = new AppUser(account.accountId, client.isAdmin(member.userId()), member.userId(),
                 Instant.now().plusSeconds(8 * 3600));

@@ -12,6 +12,14 @@
 
 [本番用 Compose](infra/compose.production.yml) では `SEAT_ORIGIN` の既定値を `https://seats.nittohbs.com` にしています。共用する Client App の Redirect URL に `https://seats.nittohbs.com/api/auth/lineworks/callback` を追加します。席替え用の AWS の `.env` への転記は不要です。[本番の認証設定](docs/ci-cd.md#line-works-ログインの有効化)を確認してください。
 
+### 王冠と固定席
+
+LINE WORKS の名簿で氏名が「前海雄斗」と一致した最初のログイン時に、本人のアカウントを専用席に紐付けます。姓と名の間の空白は無視します。アプリの表示名を変更しても紐付けは変わりません。同姓同名の場合は起動時に環境変数 `SEAT_LW_CROWN_USER_ID` で本人の LINE WORKS ユーザー ID を指定できます。指定時はこの ID とテナントで判定します。
+
+席決めで、くつろぎスペース横の西側の L 字デスク（25番）に着席します。どのキャラクター・衣装を選んでも王冠が付き、帰社や午前0時のリセット後も次の出勤で同じ席に戻ります。一般席の抽選は従来どおり1〜24番です。
+
+専用席の人は通常は自席で働き、Instagram の自動投稿・分析の担当からは外れます。本人の出勤中に3Dオフィスで写真の集計やリールの分析の完了通知を受けると、担当者が打ち合わせを終えてから机の前に来て結果を報告します。最新投稿のいいね件数と前回からのフォロワーの増減には、同じ回のテレビ用データと計測通知を使います。未取得の値をゼロに置き換えたり、追加で Instagram に問い合わせたりしません。
+
 ### Windows で専用の設定ファイルを使う
 
 1. LINE WORKS Developer Console の同じ Client App に、開発用の戻り先も追加します。下の例は `http://localhost:8080/api/auth/lineworks/callback` です。
@@ -23,7 +31,7 @@ $env:SEAT_LINEWORKS_ENV = 'C:\path\to\change-seats\.env.local'
 .\start.bat rebuild
 ```
 
-毎回同じ設定を使う場合は、Git 管理外の `server/config/lineworks-env.path` にファイルの絶対パスだけを1行で保存できます。起動時にログイン用の9項目だけを読み、`SEAT_ORIGIN` は既定で `http://localhost:<ポート>` となります。鍵は PKCS#8 の PEM 形式で、複数行と `\n` に対応します。設定不足の場合は起動を中止します。ポータルのセッション鍵や Bot 設定は不要です。
+毎回同じ設定を使う場合は、Git 管理外の `server/config/lineworks-env.path` にファイルの絶対パスだけを1行で保存できます。起動時にログイン用の9項目と任意の `SEAT_LW_CROWN_USER_ID` を読み、`SEAT_ORIGIN` は既定で `http://localhost:<ポート>` となります。鍵は PKCS#8 の PEM 形式で、複数行と `\n` に対応します。設定不足の場合は起動を中止します。ポータルのセッション鍵や Bot 設定は不要です。
 
 Docker のローカル環境では [設定例](.env.example) を参照してください。Java を直接実行する場合は `SEAT_ORIGIN` と9項目を環境変数で渡します。開発用の従来の認証は、`SEAT_ORIGIN` を設定せず、Windows の専用設定読み込みも使用しない場合に使えます。
 

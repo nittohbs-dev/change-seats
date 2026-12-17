@@ -61,7 +61,7 @@ export function createScatter(avatars, k, floorHeight) {
     ids.forEach((id, i) => {
       const person = figures.get(id);
       const pose = nav.kaijuMotion(items.find((p) => p.seatId === id), K.IMPACT_S);
-      const f = avatars.make(person.costume, person.character);
+      const f = avatars.make(person.costume, person.character, person.crowned);
       f.root.position.set(pose.x, 0, -pose.y);
       f.root.rotation.y = pose.yaw;
       f.pelvis.position.y = 0.93 * k;

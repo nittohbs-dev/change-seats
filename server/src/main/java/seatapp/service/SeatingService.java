@@ -1,6 +1,7 @@
 package seatapp.service;
 
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import jakarta.persistence.PersistenceContext;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -16,6 +17,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import seatapp.entity.Account;
 import seatapp.entity.Seat;
@@ -49,6 +51,63 @@ public class SeatingService {
 
     public boolean isSeated(String accountId) { return seatings.existsById(accountId); }
 
+    public boolean isCrowned(Account account) {
+        return account.lineWorksSubject != null && seats.findById(Seat.CROWN_SEAT)
+                .filter(s -> account.accountId.equals(s.reservedFor)).isPresent();
+    }
+
+    /** LINE WORKS の名簿上の氏名だけで初回の紐付けを行う。以降は同姓同名でも持ち主を変えない。 */
+    @Transactional
+    public boolean confirmCrown(Account account, LineWorksClient.Member member, String configuredSubject) {
+        if (account.lineWorksSubject == null || !(configuredSubject != null
+                ? configuredSubject.equals(account.lineWorksSubject)
+                : "前海雄斗".equals(member.name().replaceAll("(?U)\\s+", "")))) return false;
+        Seat desk = em.find(Seat.class, Seat.CROWN_SEAT, LockModeType.PESSIMISTIC_WRITE);
+        if (desk.reservedFor != null && !desk.reservedFor.equals(account.accountId)) return false;
+        desk.reservedFor = account.accountId;
+        return moveToDesk(account.accountId, false);
+    }
+
+    /** ID の明示設定を変更した場合は、起動時に以前の紐付けを見直す。 */
+    @Transactional
+    public void configureCrown(String subject) {
+        Seat desk = em.find(Seat.class, Seat.CROWN_SEAT, LockModeType.PESSIMISTIC_WRITE);
+        String owner = accounts.findByLineWorksSubject(subject).map(a -> a.accountId).orElse(null);
+        desk.reservedFor = owner;
+        Seating previous = seatings.findBySeatId(Seat.CROWN_SEAT).orElse(null);
+        if (previous != null && !previous.accountId.equals(owner)) {
+            // 明示設定で持ち主が変わった場合のみ、元の利用者を一般席へ戻す。
+            seatings.delete(previous);
+            em.flush();
+            if (owner != null) moveToDesk(owner, false);
+            freeSeats().stream().findFirst().ifPresent(id ->
+                    em.persist(new Seating(previous.accountId, id, previous.seatedAt)));
+        } else if (owner != null) {
+            moveToDesk(owner, false);
+        }
+    }
+
+    /** 初回ログインの時点で一般席にいたら、着席時刻は変えずに移動。未着席なら席決め時に入室する。 */
+    private boolean moveToDesk(String accountId, boolean enter) {
+        Seating current = seatings.findById(accountId).orElse(null);
+        if (current != null) {
+            if (current.seatId == Seat.CROWN_SEAT) return false;
+            current.seatId = Seat.CROWN_SEAT;
+        } else if (enter) {
+            em.persist(new Seating(accountId, Seat.CROWN_SEAT, Instant.now()));
+        } else return false;
+        return true;
+    }
+
+    private List<Long> freeSeats() {
+        Set<Long> taken = seatings.findAll().stream().map(s -> s.seatId).collect(Collectors.toSet());
+        List<Long> free = new ArrayList<>();
+        for (Seat s : seats.findAll()) {
+            if (s.seatId != Seat.CROWN_SEAT && !taken.contains(s.seatId)) free.add(s.seatId);
+        }
+        return free;
+    }
+
     public void assign(String accountId, String name) {
         assign(accountId, name, null);
     }
@@ -63,14 +122,19 @@ public class SeatingService {
      * 先着順は、DB（seatings の seat_id の一意制約）が保証する。
      */
     public void assign(String accountId, String name, String mbti, String mbtiVariant) {
-        accountService.saveNameAndMbti(accountId, name, mbti, mbtiVariant);
+        Account account = accountService.saveNameAndMbti(accountId, name, mbti, mbtiVariant);
+        if (isCrowned(account)) {
+            tx.executeWithoutResult(status -> {
+                em.find(Seat.class, Seat.CROWN_SEAT, LockModeType.PESSIMISTIC_WRITE);
+                moveToDesk(accountId, true);
+            });
+            return;
+        }
         int attempts = (int) seats.count() + 1;   // 選び直しは、席の数だけ繰り返せば必ず終わる
         for (int i = 0; i < attempts; i++) {
             if (seatings.existsById(accountId)) return;
             Outcome r = tx.execute((status) -> {
-                Set<Long> taken = seatings.findAll().stream().map((s) -> s.seatId).collect(Collectors.toSet());
-                List<Long> free = new ArrayList<>();
-                for (Seat s : seats.findAll()) if (!taken.contains(s.seatId)) free.add(s.seatId);
+                List<Long> free = freeSeats();
                 if (free.isEmpty()) return Outcome.FULL;
                 Long seatId = free.get(random.nextInt(free.size()));
                 try {
@@ -113,6 +177,8 @@ public class SeatingService {
         List<Object> list = new ArrayList<>();
         for (Seat s : all) {
             Seating st = bySeat.get(s.seatId);
+            // 空いていても一般席の空き数に含めない。
+            if (s.seatId == Seat.CROWN_SEAT && st == null) continue;
             Map<String, Object> seat = new LinkedHashMap<>();
             seat.put("id", s.seatId);
             seat.put("group", s.group);
@@ -125,6 +191,9 @@ public class SeatingService {
                 seat.put("since", st.seatedAt.toEpochMilli());   // 着席時刻（分身の動きを全端末でそろえるため）
                 seat.put("costume", a == null ? "none" : AccountService.costumeOf(a));   // 分身のコスチューム
                 seat.put("avatar", AccountService.avatarOf(a));
+                seat.put("crowned", s.seatId == Seat.CROWN_SEAT && a != null && a.lineWorksSubject != null
+                        && a.accountId.equals(s.reservedFor));
+                if (s.seatId == Seat.CROWN_SEAT) seat.put("reserved", true);
                 seat.put("mbti", AccountService.mbtiOf(a));
                 seat.put("mbtiVariant", AccountService.mbtiVariantOf(a));
             }

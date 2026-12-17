@@ -91,7 +91,7 @@ export function setupAutomation({ box, figures, account, capture, available, sho
     if (!state.enabled || !(state.running || live && state.awaitingPhoto)) return;
     onWork?.();
     const candidates = [...figures].filter(([id, f]) =>
-      (state.seatId == null || id === state.seatId) && (!state.avatar || f.character === state.avatar) &&
+      !f.crowned && (state.seatId == null || id === state.seatId) && (!state.avatar || f.character === state.avatar) &&
       f.root.visible && !f.battling && !f.lids?.visible && !f.anger?.visible && !f.taskLine && !f.tourLine &&
       (state.running || !f.consulting));
     const pair = state.awaitingPhoto ? candidates[Math.floor(Math.random() * candidates.length)] : candidates[0];

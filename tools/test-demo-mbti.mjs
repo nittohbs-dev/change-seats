@@ -28,6 +28,8 @@ test('席決めとアカウントのMBTIが保存され、着席中の座席デ�
   const invalidVariant = { error: 'E-15', message: 'A・Tは一覧から選んでください' };
 
   login();
+  assert.equal(seats().length, 24);
+  assert.ok(!seats().some(s => s.id === 25), 'LINE WORKS 未対応のデモ版では専用席を抽選しない');
   assert.equal(me().mbti, '');
   assert.equal(me().mbtiVariant, '');
   assert.throws(() => assign({ mbti: 'ABCD' }), invalid);

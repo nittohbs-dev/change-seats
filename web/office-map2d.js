@@ -78,6 +78,7 @@ export async function createOfficeMap2d(container) {
     // 席
     for (const seat of seatData.seats) {
       const st = state.get(seat.id);
+      if (seat.reserved && (!st || st.state === 'free')) continue;
       const cx = X(seat.x), cy = Y(seat.y), r = SEAT_R * sc;
       ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
       if (!st || st.state === 'free') {
@@ -91,6 +92,17 @@ export async function createOfficeMap2d(container) {
       const label = st.state === 'mine' ? '自分' : st.initial || '';
       ctx.font = `700 ${r * (st.state === 'mine' ? 0.8 : 1.2)}px sans-serif`;
       ctx.fillText(label, cx, cy + r * 0.05);
+      if (st.crowned) {
+        ctx.fillStyle = '#f5bb37';
+        ctx.strokeStyle = '#99610f';
+        ctx.lineWidth = Math.max(1, 0.15 * sc);
+        ctx.beginPath();
+        for (const [x, y] of [[-0.7, -1], [-0.85, -1.7], [-0.38, -1.43], [0, -1.99],
+            [0.38, -1.43], [0.85, -1.7], [0.7, -1]]) ctx.lineTo(cx + x * r, cy + y * r);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
     }
   }
 

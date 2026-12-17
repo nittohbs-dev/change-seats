@@ -6,7 +6,13 @@ const TALK = 9;     // 2人とも着席してからの相談時間（秒）
 const GAP = 1.2;    // 同じ入口を出入りする時の間隔
 const dist = (a, b) => Math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2);
 
-function destination(room, tv) {
+function destination(room, tv, desk, solo) {
+  if (desk) {
+    // L字デスクの東側。ペアのときは互いの進路を空けて斜めに並ぶ。
+    const x = desk.x + 9.7, y = desk.y;
+    const entries = solo ? [[x + 1, y]] : [[x + 4, y - 3], [x, y + 3]];
+    return { activity: 'report', edge: 0.6, entries, center: desk, seats: [] };
+  }
   // 座面と天板は office.glb での実測値。center は2人の手元の中間。
   // 普段は8脚の背後に通れる隙間がない。テレビの前で分析する時は
   // 空席を机の下に寄せて通路を作り、椅子の横で立ち止まってから座る。
@@ -73,7 +79,9 @@ function plan(nav, id, initial, dest, index) {
     const edge = origin.activity === 'telecube' ? 2.5 : origin.activity === 'nap' ? 2.2 : 1.1;
     rise = Math.max(0, Math.min(edge, origin.t, origin.duration - origin.t));
   }
-  return { id, sit, origin, rise, outward, back, door: back.pts.at(-1), seat: dest.seats[index], yaw: index ? Math.PI : 0 };
+  const yaw = dest.activity === 'report' ? Math.atan2(dest.center.x - door[0], door[1] - dest.center.y)
+    : index ? Math.PI : 0;
+  return { id, sit, origin, rise, outward, back, door: back.pts.at(-1), seat: dest.seats[index], yaw };
 }
 
 function walking(nav, route, progress, returning) {
@@ -89,10 +97,10 @@ function walking(nav, route, progress, returning) {
  * initial に開始時の nav.poses() を渡せる。経路が作れない時は null。
  * arrive ～ leave が着席中。duration 以降は次の通常ターンまで自席に留まれる。
  */
-export function createMeeting(nav, firstId, secondId, k = nav.upm, room = 0, initial, tv = false) {
-  const dest = destination(room, tv);
+export function createMeeting(nav, firstId, secondId, k = nav.upm, room = 0, initial, tv = false, desk = null) {
+  const dest = destination(room, tv, desk, secondId == null);
   if (!dest || !nav.layout.anchors?.conference || firstId === secondId || !(k > 0)) return null;
-  const plans = tv && secondId == null ? [plan(nav, firstId, initial, dest, 0)] :
+  const plans = (tv || desk) && secondId == null ? [plan(nav, firstId, initial, dest, 0)] :
     [plan(nav, firstId, initial, dest, 0), plan(nav, secondId, initial, dest, 1)];
   if (plans.some(p => !p)) return null;
 
@@ -103,7 +111,7 @@ export function createMeeting(nav, firstId, secondId, k = nav.upm, room = 0, ini
   // 会議室の入口から奥側の椅子までは手前の椅子より約10単位遠い。
   // 椅子への到着時刻を揃えず、2人が共通の通路を通る時刻に間隔を設ける。
   for (const [i, p] of plans.entries()) {
-    p.extra = i && room === 0 ? 10 / speed : 0;
+    p.extra = i && room === 0 && !desk ? 10 / speed : 0;
     p.gate = p.rise + p.outward.len / speed - p.extra;
   }
   const [first, last] = [...plans].sort((a, b) => a.gate - b.gate);
@@ -112,7 +120,7 @@ export function createMeeting(nav, firstId, secondId, k = nav.upm, room = 0, ini
     if (first.origin.state === 'sit') first.gate = Math.max(first.gate, last.gate - 2);
   }
   for (const p of plans) p.enter = p.gate + p.extra;
-  const arrive = Math.max(...plans.map(p => p.enter)) + dest.edge, leave = arrive + (tv ? 24 : TALK);
+  const arrive = Math.max(...plans.map(p => p.enter)) + dest.edge, leave = arrive + (tv ? 24 : desk ? 15 : TALK);
   // 帰りは入口から自席までが遠い人を先に通す。
   const [far, near] = [...plans].sort((a, b) => b.back.len / speed - b.extra - (a.back.len / speed - a.extra));
   far.exit = leave + dest.edge;
@@ -126,6 +134,7 @@ export function createMeeting(nav, firstId, secondId, k = nav.upm, room = 0, ini
   function pose(id, elapsed, normal) {
     const p = plans.find(person => person.id === id);
     if (!p) {
+      if (desk) return normal;
       // 通常の打ち合わせに来た人が同じ椅子に座らないよう隣の空席へ案内する。
       if (tv && normal?.activity === 'meeting' && normal.seat) {
         // 見学に来た人は手前の椅子を動かせるように、立ったまま画面を見る。

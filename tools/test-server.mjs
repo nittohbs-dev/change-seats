@@ -62,7 +62,9 @@ check((await page(u, '/seat')).to === '/seat-change' && (await page(u, '/office'
 check((await page(u, '/admin')).to === '/seat-change', '一般アカウントが /admin を開くと戻される');
 check((await page(u, '/seat-change')).status === 200, '未着席は /seat-change が開く');
 const st = await fetch(BASE + '/static/office-seats.json');
-check(st.status === 200 && (await st.json()).seats.length === 24, '/static/ から席の位置（24席）が読める');
+const positions = st.ok ? (await st.json()).seats : [];
+check(positions.length === 25 && positions.filter(s => !s.reserved).length === 24 &&
+  positions.some(s => s.id === 25 && s.reserved), '/static/ から一般席24席と専用席1席の位置が読める');
 
 // ---- 席決め・プロフィールの保存 ----
 check((await u.post('/api/seat-change/assign', { name: '' })).body?.error === 'E-05', '名前が空の席決めは E-05');

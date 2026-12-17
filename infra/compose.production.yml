@@ -7,6 +7,7 @@ services:
       - '127.0.0.1:8084:8081'
     environment:
       SEAT_ORIGIN: ${SEAT_ORIGIN:-https://seats.nittohbs.com}
+      SEAT_LW_CROWN_USER_ID: ${SEAT_LW_CROWN_USER_ID:-}
       DB_URL: jdbc:postgresql://db:5432/seatapp
       DB_USER: seatapp
       DB_PASSWORD: ${DB_PASSWORD:?Existing host .env is required}

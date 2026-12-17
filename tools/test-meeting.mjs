@@ -30,7 +30,7 @@ function position(p) {
 
 for (const room of [0, 1, 2]) {
   const name = room ? 'テレキューブ' + room : '会議室';
-  test(name + 'に全24席のどの2人も移動・対面して相談・退室・帰席できる', () => {
+  test(name + 'に全席のどの2人も移動・対面して相談・退室・帰席できる', () => {
     for (const a of nav.seats.keys()) for (const b of nav.seats.keys()) {
       if (a === b) continue;
       const m = createMeeting(nav, a, b, k, room);
@@ -78,6 +78,27 @@ for (const room of [0, 1, 2]) {
   });
 }
 
+test('一般席全24席の担当者が単独・ペアでL字デスクの前に立ち、重ならずに報告して自席に戻る', () => {
+  const desk = seats.seats.find(s => s.reserved);
+  const ids = seats.seats.filter(s => !s.reserved).map(s => s.id);
+  for (const a of ids) for (const b of [undefined, ...ids]) {
+    if (a === b) continue;
+    const m = createMeeting(nav, a, b, k, 0, null, false, desk);
+    for (const id of b ? [a, b] : [a]) {
+      const p = m.pose(id, m.arrive + 1);
+      assert.equal(p.activity, 'report');
+      assert.ok(!p.seat && nav.clear(p.x, p.y, 1));
+      assert.equal(p.yaw, Math.atan2(desk.x - p.x, p.y - desk.y));
+      assert.ok(p.x > layout.anchors.desk1[2] && p.x < -37 && Math.abs(p.y - desk.y) < 4);
+      assert.deepEqual(m.pose(id, m.duration), m.pose(id, 0));
+    }
+    if (b) for (let t = 0; t < m.duration; t += 0.05) {
+      const p = m.pose(a, t), q = m.pose(b, t);
+      assert.ok(Math.hypot(p.x - q.x, p.y - q.y) > 2.6, a + ',' + b + ' @' + t);
+    }
+  }
+});
+
 test('既存の散歩・別室訪問から通路に合流して帰りは自席へ。通常訪問者は隣の席へ', () => {
   const walk = { x: -2, y: 2, yaw: 0, state: 'walk', t: 0, phase: 0 };
   const cube = TELECUBES[0];
@@ -105,7 +126,7 @@ test('出勤者不足・存在しない席と部屋・通路の閉鎖時は通�
   assert.equal(createMeeting(blocked, 1, 2, k), null);
 });
 
-test('テレビ前の2席へ全24席から往復。机を横切らず両側の通路を歩く。単独でも着席できる', () => {
+test('テレビ前の2席へ全席から往復。机を横切らず両側の通路を歩く。単独でも着席できる', () => {
   for (const a of nav.seats.keys()) for (const b of [undefined, ...nav.seats.keys()]) {
     if (a === b) continue;
     const m = createMeeting(nav, a, b, k, 0, null, true);

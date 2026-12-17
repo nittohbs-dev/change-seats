@@ -29,6 +29,7 @@ import seatapp.service.AccountService;
 import seatapp.service.ApiException;
 import seatapp.service.DailyResetJob;
 import seatapp.service.KaijuService;
+import seatapp.service.LineWorksClient.Member;
 import seatapp.service.SeatingService;
 import seatapp.service.TopicService;
 
@@ -105,6 +106,30 @@ class SeatAppTests {
         @SuppressWarnings("unchecked") List<Map<String, Object>> list = (List<Map<String, Object>>) map.get("seats");
         assertThat(list.stream().filter((s) -> !"free".equals(s.get("state"))).count()).isEqualTo(24);
         assertThat(list.stream().map((s) -> s.get("name")).filter(java.util.Objects::nonNull).distinct().count()).isEqualTo(24);
+    }
+
+    @Test
+    void ID設定は名簿より優先してテナントも照合し一般アカウントの名前からは判定しない() {
+        var local = accounts.register("crownLocal", "password1", false);
+        seating.assign(local.accountId, "前海 雄斗");
+        assertThat(seating.isCrowned(accounts.get(local.accountId))).isFalse();
+        String subject = "123:target";
+        seating.configureCrown(subject);
+        var sameName = new Member("456", "target", "前海雄斗");
+        var wrong = accounts.lineWorksAccount(sameName);
+        seating.confirmCrown(wrong, sameName, subject);
+        assertThat(seating.isCrowned(wrong)).isFalse();
+        var designated = new Member("123", "target", "別の表記");
+        var owner = accounts.lineWorksAccount(designated);
+        seating.confirmCrown(owner, designated, subject);
+        assertThat(seating.isCrowned(owner)).isTrue();
+        assertThat(seating.isSeated(owner.accountId)).isFalse();
+        seating.assign(owner.accountId, "別名");
+        seating.assign(wrong.accountId, "同姓同名");
+        seating.configureCrown("456:target");
+        assertThat(seating.isCrowned(owner)).isFalse();
+        assertThat(seating.isSeated(owner.accountId)).isTrue();
+        assertThat(seating.person(25L)).containsEntry("name", "同姓同名");
     }
 
     @Test

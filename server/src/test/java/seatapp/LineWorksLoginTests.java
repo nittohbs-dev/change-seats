@@ -24,10 +24,12 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import seatapp.repository.AccountRepository;
+import seatapp.repository.SeatingRepository;
 import seatapp.service.AccountService;
 import seatapp.service.ApiException;
 import seatapp.service.LineWorksClient;
 import seatapp.service.LineWorksClient.Member;
+import seatapp.service.SeatingService;
 
 @SpringBootTest(properties = "spring.datasource.url=jdbc:h2:mem:lwtest;DB_CLOSE_DELAY=-1")
 @AutoConfigureMockMvc
@@ -37,6 +39,8 @@ class LineWorksLoginTests {
     @Autowired MockMvc mvc;
     @Autowired AccountService accounts;
     @Autowired AccountRepository repo;
+    @Autowired SeatingRepository seatings;
+    @Autowired SeatingService seating;
     @MockitoBean LineWorksClient provider;
     private String state, nonce;
     private MockHttpSession session;
@@ -60,13 +64,63 @@ class LineWorksLoginTests {
     }
 
     private void login(String id, boolean admin, String page) throws Exception {
-        var member = new Member("123", id, "姫路 花子");
+        login(new Member("123", id, "姫路 花子"), admin, page);
+    }
+
+    private void login(Member member, boolean admin, String page) throws Exception {
+        String id = member.userId();
         when(provider.authenticate("test-code", nonce)).thenReturn(member);
         when(provider.isAdmin(id)).thenReturn(admin);
         when(provider.profile(id)).thenReturn(member);
         String oldSession = session.getId();
         callback().andExpect(status().isSeeOther()).andExpect(redirectedUrl(page));
         assertThat(session.getId()).isNotEqualTo(oldSession);
+    }
+
+    @Test
+    void 名簿で本人を固定して旧席から移動し改名やキャラ変更や帰社後も専用席に座れる() throws Exception {
+        var member = new Member("123", "owner", " 前海　 雄斗 ");
+        var owner = accounts.lineWorksAccount(member);
+        seating.assign(owner.accountId, "本人のニックネーム");
+        var old = seatings.findById(owner.accountId).orElseThrow();
+        assertThat(old.seatId).isBetween(1L, 24L);
+        login(member, false, "/seat");
+        assertThat(seatings.findById(owner.accountId).orElseThrow().seatedAt).isEqualTo(old.seatedAt);
+        mvc.perform(get("/api/me").session(session)).andExpect(jsonPath("$.crowned").value(true))
+                .andExpect(jsonPath("$.name").value("本人のニックネーム"));
+        for (String avatar : AccountService.AVATARS) {
+            mvc.perform(post("/api/account").session(session).with(csrf()).param("name", "別名")
+                    .param("avatar", avatar).param("costume", "chef")).andExpect(status().isOk());
+            mvc.perform(get("/api/seat-map").session(session))
+                    .andExpect(jsonPath("$.seats[24].id").value(25))
+                    .andExpect(jsonPath("$.seats[24].state").value("mine"))
+                    .andExpect(jsonPath("$.seats[24].crowned").value(true))
+                    .andExpect(jsonPath("$.seats[24].reserved").value(true))
+                    .andExpect(jsonPath("$.seats[24].avatar").value(avatar))
+                    .andExpect(jsonPath("$.seats[24].lineWorksSubject").doesNotExist())
+                    .andExpect(jsonPath("$.seats[24].reservedFor").doesNotExist());
+        }
+        assertThat(seatings.workers()).noneMatch(worker -> worker.getSeatId() == 25L);
+        mvc.perform(post("/api/seat/leave").session(session).with(csrf())).andExpect(status().isOk());
+
+        start();
+        login(new Member("123", "another", "前海雄斗"), false, "/seat-change");
+        mvc.perform(get("/api/me").session(session)).andExpect(jsonPath("$.crowned").value(false));
+        mvc.perform(get("/api/seat-map").session(session)).andExpect(jsonPath("$.seats.length()").value(24));
+        mvc.perform(post("/api/seat-change/assign").session(session).with(csrf()).param("name", "前海 雄斗")
+                .param("crowned", "true")).andExpect(status().isOk());
+        assertThat(seatings.findBySeatId(25L)).isEmpty();
+        var other = session;
+
+        start();
+        login(new Member("123", "owner", "名簿の表示変更"), false, "/seat-change");
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(post("/api/seat-change/assign").session(session).with(csrf()).param("name", "別名"))
+                    .andExpect(status().isOk());
+        }
+        mvc.perform(get("/api/seat-map").session(other)).andExpect(jsonPath("$.seats[24].state").value("taken"))
+                .andExpect(jsonPath("$.seats[24].crowned").value(true));
+        assertThat(seatings.findBySeatId(25L).orElseThrow().accountId).isEqualTo(owner.accountId);
     }
 
     @Test

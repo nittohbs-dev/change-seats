@@ -1,5 +1,5 @@
 // 座っている人の机の上のノートパソコンと、それで仕事をする腕の角度
-// - 置き場所：席の正面へ少しずつ進みながら真下を調べ、最初に当たった机（table・side_table）の手前の縁から少し奥に置く。
+// - 置き場所：席の正面へ少しずつ進みながら真下を調べ、最初に当たった机（table・side_table・desk）の手前の縁から少し奥に置く。
 //   長机・カフェのテーブル・ソファの前のテーブルのどれでも、高さと距離が自動で合う
 // - 小さいテーブルを2人で使う席（カフェの椅子とソファ）は、ぶつからないように左右へ少しずらす
 // - 長さの単位はメートル（× k）。ノートパソコンの向きは、席の向き（local +z ＝ 正面）にそろえる
@@ -7,7 +7,8 @@ import * as THREE from 'three';
 
 const W = 0.31, D = 0.22, OPEN = 1.85;     // 幅・奥行き（m）、画面の開き（ラジアン。0で閉じる）
 const ARM = 0.54;                          // 肩から手の中心までの長さ（m。office-avatar.js の腕）
-const TABLE = /^(mat_)?(side_)?table/;
+const TRAY_KEYS = 0.43;                    // L字デスクの手元のキーボードまでの距離（m）
+const TABLE = /^(mat_)?((side_)?table|desk)/;
 
 /**
  * seats は office-view.js の席（id → {pos, rot, ...}）。model は床にそろえたあとのオフィス。
@@ -38,7 +39,8 @@ export function createLaptops(model, seats, k) {
     let y = tableAt(s, dist);
     if (y == null) { dist = edge + 0.02; y = tableAt(s, dist); }
     if (y == null) continue;
-    spots.set(id, { pos: s.pos.clone().setY(y).addScaledVector(forward(s), dist * k), dist, y, side: 0 });
+    const tray = s.reserved && dist - D / 2 > ARM;
+    spots.set(id, { pos: s.pos.clone().setY(y).addScaledVector(forward(s), dist * k), dist, y, side: 0, tray });
   }
   // 近すぎる2台（同じ小さいテーブルを向かい合って使う席）は、左右へ反対にずらす
   const ids = [...spots.keys()].sort((a, b) => a - b);
@@ -95,6 +97,12 @@ export function createLaptops(model, seats, k) {
       part(g, geo.base, metal, 0, 0.008, 0);
       part(g, geo.keyboard, keys, 0, 0.0165, -0.025).rotation.x = -Math.PI / 2;
       part(g, geo.pad, keys, 0, 0.0165, -D / 2 + 0.03).rotation.x = -Math.PI / 2;
+      // L字デスクは椅子と天板が離れている。PCは天板に置き、手が届く位置までキーボード台を引き出す。
+      if (sp.tray) {
+        const front = TRAY_KEYS - 0.09 - sp.dist, back = -D / 2;
+        part(g, geo.base, metal, 0, -0.008, (front + back) / 2).scale.set(1.2, 1, (back - front) / D);
+        part(g, geo.keyboard, keys, 0, 0.001, TRAY_KEYS - sp.dist).rotation.x = -Math.PI / 2;
+      }
       const hinge = new THREE.Group();
       hinge.position.set(0, 0.016 * k, D / 2 * k);
       hinge.rotation.x = OPEN;
@@ -118,7 +126,7 @@ export function createLaptops(model, seats, k) {
       for (const [name, sx] of [['L', -1], ['R', 1]]) {
         const dx = (sx * 0.13 + sp.side - sx * 0.265) * k;     // 肩（体の横）から、キーボードの左右の手の位置へ
         const dy = sp.y + 0.03 * k - (hip + 0.45 * k);
-        let dz = (sp.dist - 0.06) * k;
+        let dz = (sp.tray ? TRAY_KEYS : sp.dist - 0.06) * k;
         const L = ARM * k;
         if (dx * dx + dy * dy + dz * dz < L * L) dz = Math.sqrt(Math.max(0, L * L - dx * dx - dy * dy));
         const n = Math.hypot(dx, dy, dz);

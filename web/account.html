@@ -54,6 +54,7 @@
   const form = document.getElementById('form');
   const costumes = document.getElementById('costumes');
   const preview = createPreview(document.getElementById('costume-preview'));
+  let crowned = false;
 
   // レンはスーツ固定。服の選択を残したまま送信対象から外し、以前の設定を保つ。
   function updatePreview() {
@@ -81,6 +82,7 @@
   addOptions(costumes, 'costume', COSTUMES);
 
   api('/me').then((me) => {
+    crowned = me.crowned === true;
     document.getElementById('name').value = me.name;
     initMbtiPicker(me.mbti, me.mbtiVariant);
     document.getElementById('issue').value = me.issue ?? '';
@@ -155,7 +157,7 @@
             try {
               const { createRen } = await import('/static/office-ren.js');
               if (request !== revision) return;
-              const model = await createRen(THREE, 1);
+              const model = await createRen(THREE, 1, crowned);
               // 読み込み中に別の分身に切り替えた場合は見本を上書きしない。
               if (request !== revision) { model.dispose(); return; }
               figure = model;
@@ -166,14 +168,15 @@
               return;
             }
           } else {
-            figure = buildAvatar(THREE, 1, costumeOf(costume), avatarOf(avatar));
+            figure = buildAvatar(THREE, 1, costumeOf(costume), avatarOf(avatar), crowned);
           }
           figure.pelvis.position.y = 0.93;                     // 立った時の腰の高さ
           const spread = ren ? 0.055 : 0.12;
           figure.armL.rotation.z = -spread; figure.armR.rotation.z = spread;
           if (ren) figure.sync();
-          camera.position.set(0, ren ? 1.2 : 1.35, ren ? 4.1 : 5);
-          camera.lookAt(0, ren ? 0.94 : 1.1, 0);
+          const lift = crowned ? 0.12 : 0;
+          camera.position.set(0, (ren ? 1.2 : 1.35) + lift, (ren ? 4.1 : 5) + lift * 4);
+          camera.lookAt(0, (ren ? 0.94 : 1.1) + lift, 0);
           scene.add(figure.root);
           if (!renderer.domElement.isConnected) box.replaceChildren(renderer.domElement);
           nextFrame = 0;

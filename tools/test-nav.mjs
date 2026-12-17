@@ -16,7 +16,14 @@ const check = (ok, msg) => { console.log((ok ? 'OK   ' : 'NG   ') + msg); if (!o
 // ---- 0. ルートと席の準備 ----
 console.log('ルート:'); for (const r of nav.routes) console.log(`  ${r.id} ${r.name}: 目的地 ${r.points.length} 点`);
 check(nav.routes.length >= seatsData.seats.length, `席数以上のルートがある（${nav.routes.length}本）`);
-check(seatsData.seats.length === 24, `席が24席ある（${seatsData.seats.length}席）`);
+const reserved = seatsData.seats.filter(s => s.reserved);
+check(seatsData.seats.length === 25 && reserved.length === 1 && reserved[0].id === 25 && reserved[0].group === 'D' &&
+  seatsData.seats.every((s, i) => s.id === i + 1), '一般席1～24と専用席25がある');
+const [west] = reserved, [x0, y0, x1, y1] = layout.anchors.desk1;
+check(west && west.x > x0 && west.x < x1 && west.y > y0 && west.y < y1 &&
+  Math.abs(west.rot - Math.PI / 2) < 0.001 && layout.items.some(it => it.kind === 'chair' &&
+    it.x0 < west.x && west.x < it.x1 && it.y0 < west.y && west.y < it.y1),
+  '専用席はくつろぎスペースに近い西のL字デスクの椅子にあり、東の天板に向く');
 const noStand = [...nav.stands].filter(([, p]) => !p).map(([id]) => id);
 check(noStand.length === 0, `すべての席に、椅子から立つ場所がある（なし: ${noStand.join(',') || '0席'}）`);
 
@@ -170,7 +177,7 @@ check(diff === 0, `別々に作った計算でも、同じ時刻は同じ位置�
       return p.state === 'visit' && p.activity === 'telecube' && telecubePose(p).sit === 1 &&
         nav.motion(plan, TURN_MS / 1000 - 0.001).state === 'sit';
     });
-    check(everyone, rt.name + 'へ全24席のどこからでも入室し、ターン内に自席へ戻る');
+    check(everyone, rt.name + 'へ全席のどこからでも入室し、ターン内に自席へ戻る');
   }
 }
 
@@ -205,7 +212,7 @@ let sdiff = 0;
 for (let t = 0; t < 600000; t += 700) for (const id of ids) if (speechAt(T0 + t, id, LINES.length) !== speechAt(T0 + t, id, LINES.length)) sdiff++;
 check(sdiff === 0, '同じ時刻なら、同じ人が同じセリフを話す（全端末で同じ吹き出し）');
 
-// ---- 6. 24人が座っている時 ----
+// ---- 6. 満席の時 ----
 {
   const full = ids.map((id) => ({ id, since: 0 }));
   const used = new Set(); let walkSum = 0, walkMax = 0, n = 0;
@@ -217,7 +224,7 @@ check(sdiff === 0, '同じ時刻なら、同じ人が同じセリフを話す（
     }
   }
   check(used.size === nav.routes.length, `40ターンのうちにすべてのルートが使われる（${used.size} / ${nav.routes.length}本）`);
-  console.log(`     24人が座っている時、同時に歩いている人: 平均 ${(walkSum / n).toFixed(1)} 人、最大 ${walkMax} 人`);
+  console.log(`     満席の時、同時に歩いている人: 平均 ${(walkSum / n).toFixed(1)} 人、最大 ${walkMax} 人`);
   // ターンの切り替わりで、道の計算に時間がかかってカクつかないか（先に計算しておいた時／していない時）
   const cold = new OfficeNav(read('office-layout.json'), read('office-seats.json'));
   let t0 = performance.now(); cold.assignments(9001, ids); const coldMs = performance.now() - t0;
@@ -296,9 +303,9 @@ check(sdiff === 0, '同じ時刻なら、同じ人が同じセリフを話す（
     const n = i + 1, spots = nav.battleSpots(n).slice(0, n);
     return spots.length === n && (n > 9 || spots.every((p) => p[1] === spots[0][1])) &&
       spots.every((p, j) => nav.clear(...p, 2) && spots.slice(j + 1).every((q) => Math.hypot(p[0] - q[0], p[1] - q[1]) > 5));
-  }), '1～24人の全員に家具や人と重ならない集合場所があり、9人までは横一列に並ぶ');
+  }), '満席でも全員に家具や人と重ならない集合場所があり、9人までは横一列に並ぶ');
   const plan = nav.kaijuPlan(at, full);
-  check(plan.items.length === 24, `怪獣が出た時、24人全員に集合予定がある（${plan.items.length}人）`);
+  check(plan.items.length === ids.length, `怪獣が出た時、全員に集合予定がある（${plan.items.length}人）`);
   const losses = times.filter((t) => !teamWins(t)).slice(0, 8);
   const loss = losses[0], five = full.slice(0, 5);
   const scattered = (start, people) => nav.kaijuPlan(start, people).scatteredSeatIds;

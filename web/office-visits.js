@@ -40,7 +40,14 @@ export function visitPose(f, p, k) {
     f.L.knee.rotation.x = f.R.knee.rotation.x = Math.PI / 2 * sit;
   }
 
-  if (p.activity === 'nap') {
+  if (p.activity === 'report') {
+    const gesture = smooth(edge / 0.6);
+    f.torso.rotation.x = gesture * (p.speaking ? 0.06 : 0.02) + 0.21 * Math.sin(Math.PI * gesture);
+    if (p.speaking) {
+      f.armR.rotation.x = -gesture * (1.05 + 0.16 * Math.sin(p.t * 3));
+      f.armR.rotation.z = gesture * 0.36;
+    }
+  } else if (p.activity === 'nap') {
     // まずソファに腰掛け、脚を持ち上げながら長辺に沿って仰向けになる。
     const lie = smooth((edge - 1.1) / 1.1);
     const breath = Math.sin(p.t * 2.1);
