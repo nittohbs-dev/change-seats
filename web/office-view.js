@@ -24,6 +24,7 @@ import { createPaperwork } from '/static/office-paperwork.js';
 import { createPhotographer } from '/static/office-camera.js';
 import { clearPrint, photograph, updateShot } from '/static/office-shutter.js';
 import { createDiscussion } from '/static/office-discussion.js';
+import { createGrandpaVisit, grandpaReactions, yieldToGrandpa } from '/static/office-grandpa.js';
 import { createRoutine } from '/static/office-routine.js';
 import { personalityOf, walkingLine } from '/static/office-mbti.js';
 import { createWindowView, windowView } from '/static/office-himeji.js';
@@ -481,6 +482,19 @@ export async function createOfficeView(container, opts = {}) {
   const avatars = createAvatarPool(THREE, k, office.scene, seats.size);
   let magic = null, battleTime = null, won = false;
   const routine = createRoutine(figures, discussion);
+  const guestTag = new CSS2DObject(el('div', 'grandpa-label', 'おじいちゃん'));
+  guestTag.center.set(0.5, 1);
+  guestTag.renderOrder = 1;
+  const screenUp = new THREE.Vector3();
+  let guestHead;
+  const visitGrandpa = createGrandpaVisit(nav, async () => {
+    const { loadGrandpa } = await import('/static/office-grandpa-model.js');
+    const visitor = await loadGrandpa(THREE, k);
+    // 分身や座席の名簿には入れず、手動で撮る公開用の写真からも外す。
+    guestHead = visitor.head;
+    cameraProps.add(visitor.root);
+    return visitor;
+  });
   office.scene.onBeforeRender = () => {
     avatars.sync(figures.values(), scattered?.root);
     magic?.(figures, battleTime, won, camera);
@@ -674,14 +688,17 @@ export async function createOfficeView(container, opts = {}) {
   }
 
   /** 話しているセリフに合わせて、吹き出しを出す・消す（変わった時だけ DOM を触る） */
-  function applySpeech(f, id, nowMs, pose) {
+  function applySpeech(f, id, nowMs, pose, murmur) {
     let key = null, text = '';
     // 喧嘩中：2人の吹き出しが重ならないよう、勝つ方 → 負ける方の順に言い合う（喧嘩ごとの番号 key と席IDから決めるので、全端末で同じ）
     const myTurn = pose?.state === 'fight' && (pose.role === 'win' ? pose.t >= 0.3 && pose.t < 2.3 : pose.t >= 2.3 && pose.t < FIGHT_PHASES.throw);
     const film = f.notice?.film && !f.tvMeeting;
     const shot = !film && f.remoteShot?.line;
     const job = film ? f.notice.text : f.consulting ? f.meetingLine : shot || f.notice?.text || f.tourLine || f.taskLine || f.routine?.line;
-    if (job && !pose?.kaiju && pose?.state !== 'fight' && !pose?.hidden && !pose?.angry) {
+    if (murmur != null) {
+      text = murmur;
+      if (text) key = 'murmur:' + text;
+    } else if (job && !pose?.kaiju && pose?.state !== 'fight' && !pose?.hidden && !pose?.angry) {
       const thought = f.personality && job === f.routine?.line;
       key = (thought ? 'thought:' : film ? 'ig:film:' : shot ? 'ig:shot:' : 'ig:') + (f.notice?.tone || 'work') + ':' + job;
       text = job;
@@ -713,7 +730,9 @@ export async function createOfficeView(container, opts = {}) {
     if (key === f.said) return;
     f.said = key;
     const working = key?.startsWith('ig:') ?? false;
-    f.bubble.renderOrder = f.label.renderOrder = working ? (film ? 4 : shot ? 3 : 2) : 0;
+    const whisper = key?.startsWith('murmur:') ?? false;
+    f.bubble.renderOrder = f.label.renderOrder = working ? (film ? 4 : shot ? 3 : 2) : whisper ? 1 : 0;
+    f.speech.classList.toggle('murmur', whisper);
     f.speech.classList.toggle('thought', key?.startsWith('thought:') ?? false);
     f.speech.classList.toggle('working', working);
     f.speech.classList.toggle('reel', working && !!film);
@@ -1037,6 +1056,11 @@ export async function createOfficeView(container, opts = {}) {
       }
     }
     renderer.render(room.scene, camera);
+    if (room === office && guestTag.parent) {
+      // 描画時の頭の中心から、画面の上方向へ頭の半径ぶん離す。真上から見ても顔に重ならない。
+      guestTag.position.set(0, 0.10, 0.025).applyMatrix4(guestHead.matrixWorld)
+        .addScaledVector(screenUp.setFromMatrixColumn(camera.matrixWorld, 1), 0.16 * k);
+    }
     if (room === office && (figures.size || shout.visible)) labels.render(people, camera);
     if (jolt) camera.position.sub(jolt);
   }
@@ -1139,6 +1163,11 @@ export async function createOfficeView(container, opts = {}) {
     instagram.updateActivity(nowMs);
     const team = routine.prepare(seatedList, nowMs, !result.hidden, instagram.canMeet() && !reducedMotion.matches);
     const participants = discussion.participants(team, nowMs, !result.hidden);
+    const visit = visitGrandpa(nowMs, figures, kaijuAt);
+    if (visit?.pose && !beforeMeeting) {
+      if (!guestTag.parent) people.add(guestTag);
+      guestTag.element.style.opacity = String(visit.pose.opacity);
+    } else if (guestTag.parent) guestTag.removeFromParent();
     if (figures.size) {
       const poses = nav.poses(nowMs, participants, kaijuAt);
       discussion.apply(poses, nowMs);
@@ -1147,6 +1176,7 @@ export async function createOfficeView(container, opts = {}) {
       for (const [id, f] of figures) {
         const p = poses.get(id);
         if (p) applyPose(f, p, dt);
+        if (visit?.pose || f.yieldStep) yieldToGrandpa(f, p, visit?.pose, nav, dt);
         // 壁の向こうにいる人の名前・セリフでテレビを覆わない。
         if (beforeMeeting && p && (p.x < -9.5 || p.x > 18.8 || p.y < 17 || p.y > 41)) {
           f.label.visible = false;
@@ -1158,7 +1188,10 @@ export async function createOfficeView(container, opts = {}) {
           f.editing = editing;
         }
         updateShot(f, shotNow, p);
-        applySpeech(f, id, nowMs, p);
+      }
+      const whispers = grandpaReactions(visit, figures, poses, reducedMotion.matches);
+      for (const [id, f] of figures) {
+        applySpeech(f, id, nowMs, poses.get(id), whispers?.get(id));
       }
     }
     photographer.update(figures, dt, reducedMotion.matches);

@@ -177,6 +177,19 @@ html:has(.office-view.is-fullscreen) { overflow: hidden; }
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
 }
 .person-label.mine { color: #fff; background: var(--mine); border-color: var(--mine); }
+.grandpa-label {
+  margin-top: -8px;  /* 遠くから見ても名札の下に余白を残す */
+  padding: 3px 10px;
+  border: 1px solid #ffe4ad;
+  border-radius: 999px;
+  background: #682c36;
+  box-shadow: 0 2px 6px #38140838;
+  color: #fff8e3;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+}
 .person-label.selected { outline: 3px solid var(--accent); outline-offset: 1px; }
 
 .office-toolbar, .office-pad { position: absolute; right: 10px; display: grid; gap: 6px; z-index: 2; }
@@ -441,6 +454,16 @@ body.login .card:has(#lineworks-login:not([hidden])) h1 { font-size: 20px; }
   border-bottom: 1px solid #e3d5c3;
   transform: translateX(-50%) rotate(45deg);
 }
+
+.speech.murmur {
+  background: #fffae7;
+  border: 1px dashed #b77a45;
+  color: #653c20;
+  font-weight: 700;
+  letter-spacing: .05em;
+  white-space: nowrap;
+}
+.speech.murmur::after { background: #fffae7; border-color: #b77a45; }
 
 /* 分身の心の声は、小さな丸を連ねて会話の吹き出しと区別する。 */
 .speech.thought {
