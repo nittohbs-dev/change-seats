@@ -483,11 +483,15 @@ export async function createOfficeView(container, opts = {}) {
   let magic = null, battleTime = null, won = false;
   const routine = createRoutine(figures, discussion);
   const guestTag = new CSS2DObject(el('div', 'grandpa-label', 'おじいちゃん'));
+  guestTag.center.set(0.5, 1);
   guestTag.renderOrder = 1;
+  const screenUp = new THREE.Vector3();
+  let guestHead;
   const visitGrandpa = createGrandpaVisit(nav, async () => {
     const { loadGrandpa } = await import('/static/office-grandpa-model.js');
     const visitor = await loadGrandpa(THREE, k);
     // 分身や座席の名簿には入れず、手動で撮る公開用の写真からも外す。
+    guestHead = visitor.head;
     cameraProps.add(visitor.root);
     return visitor;
   });
@@ -1052,6 +1056,11 @@ export async function createOfficeView(container, opts = {}) {
       }
     }
     renderer.render(room.scene, camera);
+    if (room === office && guestTag.parent) {
+      // 描画時の頭の中心から、画面の上方向へ頭の半径ぶん離す。真上から見ても顔に重ならない。
+      guestTag.position.set(0, 0.10, 0.025).applyMatrix4(guestHead.matrixWorld)
+        .addScaledVector(screenUp.setFromMatrixColumn(camera.matrixWorld, 1), 0.16 * k);
+    }
     if (room === office && (figures.size || shout.visible)) labels.render(people, camera);
     if (jolt) camera.position.sub(jolt);
   }
@@ -1156,10 +1165,8 @@ export async function createOfficeView(container, opts = {}) {
     const participants = discussion.participants(team, nowMs, !result.hidden);
     const visit = visitGrandpa(nowMs, figures, kaijuAt);
     if (visit?.pose && !beforeMeeting) {
-      const { x, y, opacity } = visit.pose;
       if (!guestTag.parent) people.add(guestTag);
-      guestTag.position.set(x, 1.43 * k, -y);
-      guestTag.element.style.opacity = String(opacity);
+      guestTag.element.style.opacity = String(visit.pose.opacity);
     } else if (guestTag.parent) guestTag.removeFromParent();
     if (figures.size) {
       const poses = nav.poses(nowMs, participants, kaijuAt);

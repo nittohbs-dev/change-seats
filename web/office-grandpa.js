@@ -4,7 +4,7 @@ import { hash32, KAIJU, teamWins } from './office-nav.js';
 const SLOT = 30 * 60 * 1000;
 const PRELOAD_S = 25;
 export const MURMUR_S = 7;
-const SPEED = 0.54;  // m/s。普段の分身は 1.4 m/s
+const SPEED = 0.43;  // m/s。普段の分身は 1.4 m/s
 const RAMP = 0.85;   // 立ち止まる前後に小さく減速・加速
 const PAUSE = 2.6;
 const smooth = x => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
@@ -165,7 +165,7 @@ export function yieldToGrandpa(f, p, guest, nav, dt) {
   f.yieldStep = null;
 }
 
-const whispers = ['あれ、足音…', 'ざわざわ…', 'ねえ、入口見て', 'もしかして…！'];
+const whispers = ['あれ、鈴の音…', 'ざわざわ…', 'ねえ、入口見て', 'もしかして…！'];
 
 // 通常姿勢を作った後に、少しずつ時間をずらして入口を振り向く。仕事・撮影・会議中の人はそのまま。
 export function grandpaReactions(visit, figures, poses, reduced) {

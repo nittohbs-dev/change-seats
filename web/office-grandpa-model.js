@@ -82,5 +82,5 @@ export async function loadGrandpa(THREE, k = 1) {
       if (resource.isTexture) resource.image?.close?.();
     }
   }
-  return { root, pose, dispose };
+  return { root, head, pose, dispose };
 }

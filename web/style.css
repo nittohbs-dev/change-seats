@@ -178,6 +178,7 @@ html:has(.office-view.is-fullscreen) { overflow: hidden; }
 }
 .person-label.mine { color: #fff; background: var(--mine); border-color: var(--mine); }
 .grandpa-label {
+  margin-top: -8px;  /* 遠くから見ても名札の下に余白を残す */
   padding: 3px 10px;
   border: 1px solid #ffe4ad;
   border-radius: 999px;

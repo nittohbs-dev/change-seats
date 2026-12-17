@@ -37,6 +37,7 @@ test('東ロビーから入って机とラウンジを巡り、同じ開口部�
   assert.equal(grandpaRoute({ routes: nav.routes, lineClear: () => false }), null);
   const pose = t => grandpaPose(nav, route, t);
   assert.equal(pose(-0.01), null);
+  assert.equal(pose(2).speed, nav.upm * 0.43);
   let p = pose(0);
   assert.deepEqual([p.x, p.y], route.entry);
   assert.equal(p.opacity, 0);
@@ -45,7 +46,7 @@ test('東ロビーから入って机とラウンジを巡り、同じ開口部�
   for (let i = 1; i * dt < route.duration; i++) {
     const q = pose(i * dt);
     assert.ok(nav.clear(q.x, q.y, 1.5));
-    assert.ok(q.speed >= 0 && q.speed <= nav.upm * 0.6);
+    assert.ok(q.speed >= 0 && q.speed <= nav.upm * 0.43);
     assert.ok(q.distance >= p.distance && q.distance - p.distance <= route.speed * dt + 1e-8);
     assert.ok(Math.hypot(q.x - p.x, q.y - p.y) <= route.speed * dt + 1e-8);
     if ((p.y < 19) !== (q.y < 19)) {
@@ -72,6 +73,7 @@ for (const count of [1, 24]) test(count + '人でも予告は順に重なり、�
     assert.deepEqual(reduced, figures(count));
     const heard = [...voices].filter(([, text]) => text);
     assert.ok(heard.length >= 1 && heard.length <= 2);
+    if (i === 0) assert.equal(heard[0][1], 'あれ、鈴の音…');
     for (const [id, line] of heard) { speakers.add(id); lines.add(line); }
     if (i === 50) assert.ok([...members.values()].every(f => f.pelvis.rotation.y !== 0 && f.torso.rotation.x < 0));
   }
