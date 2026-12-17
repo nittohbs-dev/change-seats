@@ -921,6 +921,7 @@ export async function createOfficeView(container, opts = {}) {
         tag.setAttribute('aria-label', (s.name || '着席者') + (opts.fetchWork ? 'の業務履歴とプロフィールを表示' : 'のプロフィールを表示'));
       }
     }
+    openPanel?.refreshMbti();
     instagram.refreshRoster();
     if (needsRen) return dressRen();
   }

@@ -20,7 +20,7 @@ const profiles = {
 
 export const personalities = new Map(Object.entries(profiles).map(([type, [label, thought, walk]]) => {
   const [social, focus, decision, approach] = type;
-  return [type, { label, thought, walk, social, focus, decision, approach }];
+  return [type, { code: type, label, thought, walk, social, focus, decision, approach }];
 }));
 
 // 末尾の A/T は任意。4文字の3文字目の T（判断の傾向）とは分けて扱う。
@@ -46,7 +46,7 @@ const thoughts = {
 export function personalityOf(type, variant) {
   const base = personalities.get(type);
   if (!base || (variant !== 'A' && variant !== 'T')) return base;
-  return { ...base, variant, thought: thoughts[type][variant] };
+  return { ...base, code: type + '-' + variant, variant, thought: thoughts[type][variant] };
 }
 
 export function walkingLine(profile, index, fallback) {
@@ -77,8 +77,7 @@ export function initMbtiPicker(selected, variant) {
       preview.textContent = '4文字のタイプを選ぶと、末尾のA・Tも選べます。';
       return;
     }
-    const type = select.value + (profile.variant ? '-' + profile.variant : '');
-    preview.textContent = type + ' の心の声「' + profile.thought + '」';
+    preview.textContent = profile.code + ' の心の声「' + profile.thought + '」';
   }
   select.addEventListener('change', update);
   options.addEventListener('change', update);

@@ -135,12 +135,12 @@ function report(row, seatId) {
   return content;
 }
 
-function profile(p) {
+function profile(p, mbti) {
   const article = el('div', 'ow-person');
   const dl = el('dl');
   dl.append(el('dt', '', '現状の個人の課題'), el('dd', '', p.issue || '（未入力）'),
     el('dt', '', '課題解決にむけて取り組んでいること'), el('dd', '', p.effort || '（未入力）'));
-  article.append(el('div', 'name', p.name || '（名前なし）'), dl);
+  article.append(el('div', 'name', p.name || '（名前なし）'), mbti, dl);
   return article;
 }
 
@@ -151,6 +151,10 @@ export function openOfficePanel(panel, member, { fetchWork, fetchPerson }, close
   const exit = button('close', '×', close);
   exit.setAttribute('aria-label', '閉じる');
   const main = el('div', 'ow-main');
+  const mbti = el('div', 'ow-mbti');
+  const code = el('b');
+  mbti.append('MBTI', code);
+  mbti.setAttribute('aria-live', 'polite');
   const notice = el('div', 'ow-notice');
   notice.setAttribute('role', 'status');
   const reel = el('div', 'ow-reel');
@@ -173,6 +177,15 @@ export function openOfficePanel(panel, member, { fetchWork, fetchPerson }, close
 
   let request, updateTimer, statusTimer, reelTimer, disposed = false;
   let showingWork;
+  // 座席情報の更新時はプロフィールを再取得せず、選んだ分身のMBTIだけを更新する。
+  function refreshMbti() {
+    if (showingWork) return;
+    const value = member.personality?.code;
+    const text = value || '未設定';
+    if (code.textContent === text) return;
+    code.textContent = text;
+    code.classList.toggle('unset', !value);
+  }
   // 前の担当者の履歴には次の人の工程は入らない。現在の担当だけはSSEの状態に合わせる。
   function refreshReel() {
     clearTimeout(reelTimer);
@@ -273,7 +286,10 @@ export function openOfficePanel(panel, member, { fetchWork, fetchPerson }, close
       const data = await (showingWork ? fetchWork : fetchPerson)(deskId, signal);
       if (signal.aborted) return;
       notice.textContent = '';
-      if (!showingWork) return main.replaceChildren(profile(data));
+      if (!showingWork) {
+        refreshMbti();
+        return main.replaceChildren(profile(data, mbti));
+      }
       const items = workTimeline(data, member);
       if (!items) {
         main.replaceChildren();
@@ -300,6 +316,7 @@ export function openOfficePanel(panel, member, { fetchWork, fetchPerson }, close
   }
   if (fetchWork) document.addEventListener('visibilitychange', refreshHistory);
   return {
+    refreshMbti,
     refreshReel,
     notify(event) {
       refreshReel();

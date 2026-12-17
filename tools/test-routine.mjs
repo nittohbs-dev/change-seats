@@ -233,6 +233,9 @@ test('A・Tで32通りの心の声を使い分け、未設定では従来の4文
   const voices = new Set();
   for (const [type, base] of personalities) {
     const a = personalityOf(type, 'A'), t = personalityOf(type, 'T');
+    assert.equal(base.code, type);
+    assert.equal(a.code, type + '-A');
+    assert.equal(t.code, type + '-T');
     assert.equal(personalityOf(type, ''), base);
     assert.equal(personalityOf(type, 'X'), base);
     assert.equal(t.decision, type[2]);
