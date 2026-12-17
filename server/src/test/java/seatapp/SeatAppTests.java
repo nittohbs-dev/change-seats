@@ -149,13 +149,16 @@ class SeatAppTests {
         String id = "mbtiuser";
         Account old = accounts.register(id, "password1", false);
         old.mbti = null;   // 列の追加前からあるアカウント
+        old.mbtiVariant = null;
         accountRepo.save(old);
         var session = (MockHttpSession) mvc.perform(post("/api/login").with(csrf()).param("id", id).param("password", "password1"))
                 .andExpect(status().isOk()).andReturn().getRequest().getSession();
-        mvc.perform(get("/api/me").session(session)).andExpect(jsonPath("$.mbti").value(""));
+        mvc.perform(get("/api/me").session(session)).andExpect(jsonPath("$.mbti").value(""))
+                .andExpect(jsonPath("$.mbtiVariant").value(""));
         mvc.perform(post("/api/seat-change/assign").session(session).with(csrf()).param("name", "名前").param("mbti", " enfp "))
                 .andExpect(status().isOk());
-        mvc.perform(get("/api/me").session(session)).andExpect(jsonPath("$.mbti").value("ENFP"));
+        mvc.perform(get("/api/me").session(session)).andExpect(jsonPath("$.mbti").value("ENFP"))
+                .andExpect(jsonPath("$.mbtiVariant").value(""));
         mvc.perform(post("/api/account").session(session).with(csrf()).param("name", "名前").param("mbti", "ISTJ"))
                 .andExpect(status().isOk());
         for (String path : List.of("/api/account", "/api/seat-change/assign")) {
@@ -168,6 +171,52 @@ class SeatAppTests {
         mvc.perform(post("/api/account").session(session).with(csrf()).param("name", "名前").param("mbti", ""))
                 .andExpect(status().isOk());
         mvc.perform(get("/api/seat-map").session(session)).andExpect(jsonPath("$.seats[*].mbti", contains("")));
+    }
+
+    @Test
+    void AとTは任意で_席決めとプロフィールで変更でき_4文字を解除すると一緒に消える() throws Exception {
+        String id = "mbtivariant";
+        assertThat(accounts.register(id, "password1", false).mbtiVariant).isEmpty();
+        var session = (MockHttpSession) mvc.perform(post("/api/login").with(csrf()).param("id", id).param("password", "password1"))
+                .andExpect(status().isOk()).andReturn().getRequest().getSession();
+        String assign = "/api/seat-change/assign";
+        mvc.perform(post(assign).session(session).with(csrf()).param("name", "名前").param("mbtiVariant", "T"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.error").value("E-15"));
+        assertThat(seating.isSeated(id)).isFalse();
+        mvc.perform(post(assign).session(session).with(csrf()).param("name", "名前")
+                        .param("mbti", "ENFP").param("mbtiVariant", " a "))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/me").session(session)).andExpect(jsonPath("$.mbti").value("ENFP"))
+                .andExpect(jsonPath("$.mbtiVariant").value("A"));
+        for (String path : List.of("/api/account", assign)) {
+            mvc.perform(post(path).session(session).with(csrf()).param("name", "変更")
+                            .param("mbti", "ISTJ").param("mbtiVariant", "AT"))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.error").value("E-15"));
+            mvc.perform(get("/api/me").session(session)).andExpect(jsonPath("$.name").value("名前"))
+                    .andExpect(jsonPath("$.mbti").value("ENFP")).andExpect(jsonPath("$.mbtiVariant").value("A"));
+            mvc.perform(post(path).session(session).with(csrf()).param("name", "名前").param("mbti", "ENFP"))
+                    .andExpect(status().isOk());
+            mvc.perform(get("/api/seat-map").session(session)).andExpect(jsonPath("$.seats[*].mbtiVariant", contains("A")));
+        }
+        mvc.perform(post("/api/account").session(session).with(csrf()).param("name", "名前").param("mbtiVariant", "T"))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/seat-map").session(session)).andExpect(jsonPath("$.seats[*].mbti", contains("ENFP")))
+                .andExpect(jsonPath("$.seats[*].mbtiVariant", contains("T")));
+        mvc.perform(post(assign).session(session).with(csrf()).param("name", "名前").param("mbti", ""))
+                .andExpect(status().isOk());
+        assertThat(accounts.get(id).mbtiVariant).isEmpty();
+    }
+
+    @Test
+    void AとTだけを解除しても4文字のタイプは残る() {
+        String id = "clearvariant";
+        accounts.register(id, "password1", false);
+        seating.assign(id, "名前", "ISFP", "T");
+        assertThat(code(() -> seating.assign(id, "名前", "", "A"))).isEqualTo("E-15");
+        accounts.saveProfile(id, "名前", "", "", "", "", null, "");
+        Account saved = accounts.get(id);
+        assertThat(saved.mbti).isEqualTo("ISFP");
+        assertThat(saved.mbtiVariant).isEmpty();
     }
 
     @Test

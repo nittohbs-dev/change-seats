@@ -15,6 +15,7 @@ window.demoBackend = (() => {
     'E-12': 'コスチュームを一覧から選んでください',
     'E-13': 'キャラクターを一覧から選んでください',
     'E-14': 'MBTIを一覧から選んでください',
+    'E-15': 'A・Tは一覧から選んでください',
     'I-01': '管理者アカウントを追加しました',
     AUTH: 'ログインしてください',
   };
@@ -62,20 +63,25 @@ window.demoBackend = (() => {
 
   const isAdmin = (s, id) => s.admins.includes(id);
   const seatOf = (s, id) => Object.keys(s.seatings).find((k) => s.seatings[k] === id) ?? null;
-  const account = (s, id) => (s.accounts[id] ??= { name: '', mbti: '', issue: '', effort: '', costume: 'none', avatar: 'nukumo' });
+  const account = (s, id) => (s.accounts[id] ??= { name: '', mbti: '', mbtiVariant: '', issue: '', effort: '', costume: 'none', avatar: 'nukumo' });
   // 選べるコスチュームとキャラクター（office-avatar.js・サーバー版の AccountService と同じ）
   const COSTUMES = ['none', 'suit', 'chef', 'ninja'];
   const AVATARS = ['nukumo', 'komugi', 'shizuku', 'momone', 'ren'];
   const costumeOf = (a) => (COSTUMES.includes(a.costume) ? a.costume : 'none');
   const avatarOf = (a) => (AVATARS.includes(a.avatar) ? a.avatar : 'nukumo');
   const MBTI = /^[EI][SN][TF][JP]$/i;
+  const MBTI_VARIANT = /^[AT]$/i;
   const mbtiOf = (a) => (typeof a.mbti === 'string' && MBTI.test(a.mbti) ? a.mbti.toUpperCase() : '');
+  const mbtiVariantOf = (a) => (mbtiOf(a) && typeof a.mbtiVariant === 'string' && MBTI_VARIANT.test(a.mbtiVariant) ? a.mbtiVariant.toUpperCase() : '');
 
-  function setMbti(a, value) {
-    if (value === undefined) return; // 以前のフォームからの送信では変更しない
-    const mbti = value.trim();
+  function setMbti(a, f) {
+    // 以前のフォームで送信されない項目は残す。4文字を解除したらA・Tも解除する。
+    const mbti = f.mbti === undefined ? mbtiOf(a) : f.mbti.trim();
     if (mbti && !MBTI.test(mbti)) err('E-14');
+    const variant = f.mbtiVariant?.trim() ?? (mbti ? mbtiVariantOf(a) : '');
+    if (variant && (!mbti || !MBTI_VARIANT.test(variant))) err('E-15');
     a.mbti = mbti.toUpperCase();
+    a.mbtiVariant = variant.toUpperCase();
   }
 
   const topicText = (s) => s.topics.find((t) => t.id === s.todayTopicId)?.text ?? null;
@@ -100,6 +106,7 @@ window.demoBackend = (() => {
           o.costume = costumeOf(a);
           o.avatar = avatarOf(a);
           o.mbti = mbtiOf(a);
+          o.mbtiVariant = mbtiVariantOf(a);
         }
         return o;
       }),
@@ -191,7 +198,8 @@ window.demoBackend = (() => {
     let m;
     if (method === 'GET' && url === '/me') {
       const a = account(s, user);
-      return { id: user, admin: isAdmin(s, user), ...a, mbti: mbtiOf(a), costume: costumeOf(a), avatar: avatarOf(a), seated: seatOf(s, user) !== null, topic: topicText(s) };
+      return { id: user, admin: isAdmin(s, user), ...a, mbti: mbtiOf(a), mbtiVariant: mbtiVariantOf(a),
+        costume: costumeOf(a), avatar: avatarOf(a), seated: seatOf(s, user) !== null, topic: topicText(s) };
     }
     if (method === 'GET' && url === '/seat-map') return seatMap(s, user);
     if (method === 'POST' && url === '/kaiju') {
@@ -209,7 +217,7 @@ window.demoBackend = (() => {
     if (method === 'POST' && url === '/seat-change/assign') {
       const bad = validate([[f.name ?? '', true, 100]]); if (bad) err(bad);
       const a = account(s, user);
-      setMbti(a, f.mbti);
+      setMbti(a, f);
       a.name = f.name;
       if (seatOf(s, user) !== null) return done({ redirect: '/seat' });
       const free = SEATS.filter((seat) => !s.seatings[seat.id]);
@@ -233,7 +241,7 @@ window.demoBackend = (() => {
       const avatar = (f.avatar ?? '').trim();
       if (avatar && !AVATARS.includes(avatar)) err('E-13');
       const a = account(s, user);
-      setMbti(a, f.mbti);
+      setMbti(a, f);
       Object.assign(a, { name: f.name, issue: f.issue ?? '', effort: f.effort ?? '' });
       if (f.costume) a.costume = f.costume;
       if (avatar) a.avatar = avatar;

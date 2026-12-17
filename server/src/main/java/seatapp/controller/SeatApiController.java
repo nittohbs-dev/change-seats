@@ -45,6 +45,7 @@ public class SeatApiController {
         m.put("admin", a.admin);
         m.put("name", a.name == null ? "" : a.name);
         m.put("mbti", AccountService.mbtiOf(a));
+        m.put("mbtiVariant", AccountService.mbtiVariantOf(a));
         m.put("issue", a.issue == null ? "" : a.issue);
         m.put("effort", a.effort == null ? "" : a.effort);
         m.put("costume", AccountService.costumeOf(a));
@@ -85,8 +86,8 @@ public class SeatApiController {
     /** 名前とMBTIを保存して席決め。すでに着席していれば同じ席のまま /seat へ。満席は E-03。 */
     @PostMapping("/seat-change/assign")
     Map<String, Object> assign(@AuthenticationPrincipal AppUser user, @RequestParam(defaultValue = "") String name,
-                               @RequestParam(required = false) String mbti) {
-        seating.assign(user.accountId(), name, mbti);
+                               @RequestParam(required = false) String mbti, @RequestParam(required = false) String mbtiVariant) {
+        seating.assign(user.accountId(), name, mbti, mbtiVariant);
         events.changed();
         return Map.of("redirect", "/seat");
     }
@@ -105,8 +106,8 @@ public class SeatApiController {
     Map<String, Object> save(@AuthenticationPrincipal AppUser user, @RequestParam(defaultValue = "") String name,
                              @RequestParam(defaultValue = "") String issue, @RequestParam(defaultValue = "") String effort,
                              @RequestParam(defaultValue = "") String costume, @RequestParam(defaultValue = "") String avatar,
-                             @RequestParam(required = false) String mbti) {
-        accounts.saveProfile(user.accountId(), name, issue, effort, costume, avatar, mbti);
+                             @RequestParam(required = false) String mbti, @RequestParam(required = false) String mbtiVariant) {
+        accounts.saveProfile(user.accountId(), name, issue, effort, costume, avatar, mbti, mbtiVariant);
         events.changed();
         return Map.of("redirect", "/seat");
     }

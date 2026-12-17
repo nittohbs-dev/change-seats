@@ -16,6 +16,7 @@ public final class Messages {
             Map.entry("E-12", "コスチュームを一覧から選んでください"),
             Map.entry("E-13", "キャラクターを一覧から選んでください"),
             Map.entry("E-14", "MBTIを一覧から選んでください"),
+            Map.entry("E-15", "A・Tは一覧から選んでください"),
             Map.entry("I-01", "管理者アカウントを追加しました"),
             Map.entry("KAIJU-FORBIDDEN", "怪獣ボタンを押せるのは、決められたアカウントだけです"),
             Map.entry("KAIJU-ACTIVE", "前回の対戦開始から4分経つと、また怪獣を呼べます"),

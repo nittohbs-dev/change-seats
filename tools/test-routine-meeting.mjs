@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { test, after } from 'node:test';
 import { OfficeNav, TURN_MS } from '../web/office-nav.js';
 import { createDiscussion } from '../web/office-discussion.js';
-import { personalities } from '../web/office-mbti.js';
+import { personalityOf } from '../web/office-mbti.js';
 
 const read = name => JSON.parse(readFileSync(new URL('../web/' + name, import.meta.url), 'utf8'));
 const seats = read('office-seats.json');
@@ -70,10 +70,10 @@ test('通常の相談では机に資料を置き、撮影や文章の話だけ�
 });
 
 test('日常の相談は話す本人のタイプに合わせ、相手のセリフと業務デモは維持する', () => {
-  function conversation(a, b, demo = false) {
+  function conversation(a, b, demo = false, variantA, variantB) {
     const { d, figures, frame } = setup();
-    figures.get(1).personality = personalities.get(a);
-    figures.get(4).personality = personalities.get(b);
+    figures.get(1).personality = personalityOf(a, variantA);
+    figures.get(4).personality = personalityOf(b, variantB);
     const begin = demo ? d.startDemo : d.startRoutine;
     assert.ok(begin([1, 4], 0, now));
     const spoken = [new Set(), new Set()];
@@ -92,6 +92,13 @@ test('日常の相談は話す本人のタイプに合わせ、相手のセリ�
   assert.deepEqual(original[1], changed[1]);
   assert.notDeepEqual(original[1], conversation('ISTJ', 'ISTJ')[1]);
   assert.deepEqual(conversation('ISTJ', 'ENFP', true), conversation('', '', true));
+  const withVariants = conversation('ISTJ', 'ENFP', false, 'A', 'T');
+  const swapped = conversation('ISTJ', 'ENFP', false, 'T', 'A');
+  for (const i of [0, 1]) {
+    assert.notDeepEqual(withVariants[i], swapped[i]);
+    assert.equal([...withVariants[i]].filter(s => !original[i].has(s)).length, 1);
+  }
+  assert.deepEqual(conversation('ISTJ', 'ENFP', true, 'T', 'A'), conversation('', '', true));
 });
 
 test('明示したデモは相談を中断し、同じ人は現在地点を引き継ぎ、残りの人は歩いて帰る', () => {

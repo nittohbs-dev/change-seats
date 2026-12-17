@@ -87,6 +87,7 @@ public class AccountService {
     public static final Set<String> COSTUMES = Set.of("none", "suit", "chef", "ninja");
     public static final Set<String> AVATARS = Set.of(Account.DEFAULT_AVATAR, "komugi", "shizuku", "momone", "ren");
     private static final Pattern MBTI = Pattern.compile("[EI][SN][TF][JP]", Pattern.CASE_INSENSITIVE);
+    private static final Set<String> MBTI_VARIANTS = Set.of("A", "T");
 
     /** 保存されたコスチューム（前からあるアカウント・知らない値は none） */
     public static String costumeOf(Account a) {
@@ -101,13 +102,27 @@ public class AccountService {
         return a != null && a.mbti != null && MBTI.matcher(a.mbti).matches() ? a.mbti.toUpperCase(Locale.ROOT) : "";
     }
 
-    /** 席決めとプロフィールで共通。MBTIは未送信なら維持、空欄なら解除する。 */
-    private static void setNameAndMbti(Account a, String name, String mbti) {
+    public static String mbtiVariantOf(Account a) {
+        if (mbtiOf(a).isEmpty() || a.mbtiVariant == null) return "";
+        return MBTI_VARIANTS.contains(a.mbtiVariant) ? a.mbtiVariant : "";
+    }
+
+    /** 4文字とA・Tはそれぞれ未送信なら維持、空欄なら解除。4文字を解除したらA・Tも外す。 */
+    private static void setNameAndMbti(Account a, String name, String mbti, String mbtiVariant) {
         a.name = Validators.required(name, Validators.NAME_MAX);
-        if (mbti == null) return;
-        String type = mbti.strip();
-        if (!type.isEmpty() && !MBTI.matcher(type).matches()) throw new ApiException(400, "E-14");
-        a.mbti = type.toUpperCase(Locale.ROOT);
+        if (mbti != null) {
+            String type = mbti.strip();
+            if (!type.isEmpty() && !MBTI.matcher(type).matches()) throw new ApiException(400, "E-14");
+            a.mbti = type.toUpperCase(Locale.ROOT);
+            if (type.isEmpty()) a.mbtiVariant = "";
+        }
+        if (mbtiVariant != null) {
+            String variant = mbtiVariant.strip().toUpperCase(Locale.ROOT);
+            if (!variant.isEmpty() && (mbtiOf(a).isEmpty() || !MBTI_VARIANTS.contains(variant))) {
+                throw new ApiException(400, "E-15");
+            }
+            a.mbtiVariant = variant;
+        }
     }
 
     /** 名前・課題・取り組みを保存する（変更するまで残る）。課題と取り組みは任意。 */
@@ -126,11 +141,17 @@ public class AccountService {
         return saveProfile(id, name, issue, effort, costume, avatar, null);
     }
 
-    /** コスチュームとキャラクターは独立して保存する。空欄・未指定の項目は以前の選択を維持する。 */
     @Transactional
     public Account saveProfile(String id, String name, String issue, String effort, String costume, String avatar, String mbti) {
+        return saveProfile(id, name, issue, effort, costume, avatar, mbti, null);
+    }
+
+    /** コスチュームとキャラクターは独立して保存する。空欄・未指定の項目は以前の選択を維持する。 */
+    @Transactional
+    public Account saveProfile(String id, String name, String issue, String effort, String costume, String avatar,
+                               String mbti, String mbtiVariant) {
         Account a = get(id);
-        setNameAndMbti(a, name, mbti);
+        setNameAndMbti(a, name, mbti, mbtiVariant);
         a.issue = Validators.optional(issue, Validators.LONG_MAX);
         a.effort = Validators.optional(effort, Validators.LONG_MAX);
         if (costume != null && !costume.isBlank()) {
@@ -146,9 +167,9 @@ public class AccountService {
 
     /** 席決めの時の名前とMBTIを保存する */
     @Transactional
-    public Account saveNameAndMbti(String id, String name, String mbti) {
+    public Account saveNameAndMbti(String id, String name, String mbti, String mbtiVariant) {
         Account a = get(id);
-        setNameAndMbti(a, name, mbti);
+        setNameAndMbti(a, name, mbti, mbtiVariant);
         return accounts.save(a);
     }
 }

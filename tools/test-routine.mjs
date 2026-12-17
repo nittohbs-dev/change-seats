@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { after, test } from 'node:test';
 import { OfficeNav, TURN_MS, speechAt, SPEECH_SLOT_S } from '../web/office-nav.js';
-import { personalities } from '../web/office-mbti.js';
+import { personalities, personalityOf, walkingLine } from '../web/office-mbti.js';
 import { createRoutine } from '../web/office-routine.js';
 import { createDiscussion } from '../web/office-discussion.js';
 import { createPaperwork } from '../web/office-paperwork.js';
@@ -221,10 +221,48 @@ test('16タイプで24種類の仕事を巡回し、心の声は担当を保っ�
   assert.equal(work(start + 11000, 'INTJ').read, 0);
 });
 
-test('E は I より相談を持ちかける機会と移動中の発言が多く、名簿順で結果が変わらない', () => {
-  function invitations(ids) {
+test('A・Tで32通りの心の声を使い分け、未設定では従来の4文字と動作が一致する', () => {
+  const list = [{ id: 1, since: 0 }], poses = nav.sitting(list), f = {};
+  const routine = createRoutine(new Map([[1, f]]), null);
+  function work(profile, time) {
+    f.personality = profile;
+    routine.prepare(list, time, false, false);
+    routine.apply(poses, time, false);
+    return { ...f.routine };
+  }
+  const voices = new Set();
+  for (const [type, base] of personalities) {
+    const a = personalityOf(type, 'A'), t = personalityOf(type, 'T');
+    assert.equal(personalityOf(type, ''), base);
+    assert.equal(personalityOf(type, 'X'), base);
+    assert.equal(t.decision, type[2]);
+    assert.notEqual(walkingLine(a, 1, '共通'), walkingLine(t, 1, '共通'));
+    assert.equal(walkingLine(base, 1, '共通'), '共通');
+    for (let i = 0; i < 24; i++) {
+      const time = minute(i);
+      assert.notEqual(work(a, time).line, work(t, time).line);
+      for (const profile of [a, t]) {
+        const lines = [0, 15000, 30000, 45000].map(ms => work(profile, time + ms).line);
+        assert.equal(new Set(lines).size, 4);
+        assert.doesNotMatch(lines.join(' '), /undefined|null|[EI][SN][TF][JP]-[AT]/);
+        if (lines[0].endsWith(profile.thought)) voices.add(profile.thought);
+      }
+    }
+    assert.equal(work(t, start + 3000).read, 1);
+    assert.equal(work(a, start + 3000).read, 0);
+    assert.deepEqual(work(personalityOf(type), start), work(base, start));
+  }
+  assert.equal(voices.size, 32);
+  assert.equal(personalityOf('', 'T'), undefined);
+  assert.equal(work(personalityOf('INTJ', 'A'), start + 9700).read, 0);
+  assert.ok(work(personalityOf('INTJ'), start + 9700).read > 0);
+});
+
+test('E と A の相談の持ちかけ方と E・I の発言頻度に差があり、名簿順で結果が変わらない', () => {
+  function invitations(ids, variants = false) {
     const list = ids.map(id => ({ id, since: 0 }));
-    const figures = new Map(ids.map(id => [id, { personality: personalities.get(id === 1 ? 'ENFP' : 'INFP') }]));
+    const figures = new Map(ids.map(id => [id, { personality: variants
+      ? personalityOf('ENFP', id === 1 ? 'A' : 'T') : personalities.get(id === 1 ? 'ENFP' : 'INFP') }]));
     const leads = [];
     const routine = createRoutine(figures, { active: () => false, startRoutine: pair => leads.push(pair[0]) });
     for (let i = 0; i < 200; i++) routine.prepare(list, minute(4 * i), false, true);
@@ -234,6 +272,9 @@ test('E は I より相談を持ちかける機会と移動中の発言が多く
   assert.deepEqual(leads, invitations([4, 1]));
   assert.equal(leads.length, 200);
   assert.ok(leads.includes(4) && leads.filter(id => id === 1).length > 100);
+  const byVariant = invitations([1, 4], true);
+  assert.deepEqual(byVariant, invitations([4, 1], true));
+  assert.ok(byVariant.includes(4) && byVariant.filter(id => id === 1).length > 100);
   function speeches(social) {
     let count = 0;
     for (let s = 0; s < SPEECH_SLOT_S * 200; s++) if (speechAt(start + s * 1000, 1, 100, social) >= 0) count++;
