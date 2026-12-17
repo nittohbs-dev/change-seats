@@ -46,7 +46,7 @@ public class LineWorksClient {
     private static final String OAUTH = ISSUER + "/oauth2/v2.0";
     private static final String USERS = "https://www.worksapis.com/v1.0/users/{id}";
     private final RestClient http;
-    private final String callback, clientId, clientSecret, tenant, domain, serviceAccount, employee, bp;
+    private final String callback, clientId, clientSecret, tenant, domain, serviceAccount, employee, bp, crownSubject;
     private final RSAPrivateKey privateKey;
     private final Set<String> admins = new HashSet<>();
     private String directoryToken;
@@ -74,6 +74,11 @@ public class LineWorksClient {
         clientId = required(env, "CLIENT_ID");
         clientSecret = required(env, "CLIENT_SECRET");
         tenant = required(env, "TENANT_ID");
+        String crownId = env.getProperty("SEAT_LW_CROWN_USER_ID", "").strip();
+        if (!crownId.isEmpty() && !crownId.matches("[a-zA-Z0-9_-]{1,200}")) {
+            throw new IllegalArgumentException("SEAT_LW_CROWN_USER_ID に LINE WORKS ユーザー ID を指定してください");
+        }
+        crownSubject = crownId.isEmpty() ? null : tenant + ":" + normalize(crownId);
         domain = required(env, "DOMAIN_ID");
         serviceAccount = required(env, "SERVICE_ACCOUNT");
         employee = required(env, "EMPLOYEE_LEVEL_ID");
@@ -105,6 +110,7 @@ public class LineWorksClient {
 
     public boolean secure() { return callback.startsWith("https://"); }
     public boolean isAdmin(String subject) { return admins.contains(subject); }
+    public String crownSubject() { return crownSubject; }
 
     public String authorize(String state, String nonce) {
         return UriComponentsBuilder.fromUriString(OAUTH + "/authorize")

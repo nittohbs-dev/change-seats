@@ -1,7 +1,7 @@
 import { TURN_MS, hash32 } from './office-nav.js';
 
 // 出勤者のいる間の演出。実際の撮影、原稿作成や計測の通知とは別に扱う。
-// 24席分の小さな仕事。出勤や離席に関係なく、その1分間は同じ席が同じ仕事を持つ。
+// 一般席24席分の小さな仕事。出勤や離席に関係なく、その1分間は同じ席が同じ仕事を持つ。
 const tasks = [
   ['構図', '次は窓際からかな？', '目線を下げてみよう', '奥行きもほしいな', '構図をメモしよう'],
   ['原稿案', '一番伝えたいことは…', '書き出しは短く', '会話風はどうかな', '声に出してみよう'],
@@ -28,9 +28,14 @@ const tasks = [
   ['資料整理', '場所ごとに分けよう', '企画メモはこっち', '見出しをつけよう', '探しやすい順は？'],
   ['紹介文', '仲間の魅力を伝えたいな', '得意な仕事は何かな', '話し方にも個性を', '短く紹介しよう'],
 ].map(([role, ...lines]) => ({ role, lines }));
+const review = {
+  role: '報告確認',
+  lines: ['前回のメモを開こう', 'みんなに何を聞こうかな', '次の目標も考えよう', '質問をまとめておこう'],
+};
 
 // 同じ仕事でも、目の付けどころ（S/N）と判断の基準（T/F）を変える。
 const perspectives = {
+  報告確認: { S: '前回の数字を見直そう', N: '次の企画に生かせるかな？', T: '同じ期間で比べてみよう', F: 'みんなの工夫を聞きたいな' },
   構図: { S: '机の端が少し切れてるな', N: '扉の向こうも想像できる構図は？', T: '視線はどこに集まるかな', F: 'この距離だと親しみが湧くね' },
   原稿案: { S: '机に並んだ道具から書こう', N: '一日の物語にできそう', T: '結論を先に出してみよう', F: '話しかけるように書きたいな' },
   分析準備: { S: '曜日と時刻を記録しよう', N: '何か共通点が見えるかも', T: '比べる条件をそろえよう', F: '心に残った感想も拾いたいな' },
@@ -59,6 +64,7 @@ const perspectives = {
 
 // 同じ仕事の次の一手。Aはまず進めてみる、Tは見直しや相談を挟む。
 const nextSteps = {
+  報告確認: { A: '次の目標を提案しよう', T: 'ほかに聞きたいことはないかな？' },
   構図: { A: 'この構図で一枚撮ってみよう', T: '端に余計なものが入っていないかな' },
   原稿案: { A: 'この書き出しで最後まで書いてみよう', T: '最初の一文、誰かに読んでもらおう' },
   分析準備: { A: '比較する項目はこれでいこう', T: '見落とした項目はないかな' },
@@ -125,7 +131,7 @@ export function createRoutine(figures, discussion) {
       // 1人のときも時々見回りに出られるよう、3ターンに1度は通常の移動を優先する。
       const desk = order.length === 1 && turn % 3 === 2 ? null : order[0]?.id;
       roster = desk == null && editor == null ? list : list.map(p =>
-        (p.id === desk || p.id === editor) && p.since <= start ? { id: p.id, since: start + TURN_MS } : p);
+        (p.id === desk || p.id === editor) && p.since <= start ? { ...p, since: start + TURN_MS } : p);
     }
     if (battle || !order.length) return list;
     if (!tried) {
@@ -139,7 +145,7 @@ export function createRoutine(figures, discussion) {
           return hash32(turn, p.id, 83) / (variant === 'A' ? weight * 1.25 : weight);
         };
         const pair = order.slice(order.length > 2 ? 1 : 0)
-          .filter(p => p.since <= start && free(figures.get(p.id)))
+          .filter(p => !p.fixed && p.since <= start && free(figures.get(p.id)))
           .sort((a, b) => rank(a) - rank(b)).slice(0, 2);
         if (pair.length === 2) discussion.startRoutine(pair.map(p => p.id), Math.floor(turn / 4) % 3, start);
       }
@@ -149,10 +155,11 @@ export function createRoutine(figures, discussion) {
   }
 
   function apply(poses, now, battle) {
-    // 吹き出しだけは5秒ずつ交代で最大2人。実際の業務や打ち合わせがあれば手元の作業だけを続ける。
-    const ms = now - start, slot = Math.floor(ms / 5000);
+    // 最大2人ずつ5秒交代。専用席を含む25人のときだけ、1分に13組が収まるようにする。
     const groups = Math.max(3, Math.ceil(order.length / 2));
-    const speak = !battle && ms % 5000 < 3600 && !order.some(p => !free(figures.get(p.id)));
+    const interval = Math.min(5000, TURN_MS / groups);
+    const ms = now - start, slot = Math.floor(ms / interval);
+    const speak = !battle && ms % interval < 3600 && !order.some(p => !free(figures.get(p.id)));
     for (let i = 0; i < order.length; i++) {
       const { id } = order[i];
       const f = figures.get(id);
@@ -164,7 +171,7 @@ export function createRoutine(figures, discussion) {
       }
       const time = (ms + ((id - 1) % 3) * 5000) % 15000;
       const work = f.routine ??= {};
-      const task = tasks[(turn + id - 1) % tasks.length];
+      const task = order[i].fixed ? review : tasks[(turn + id - 1) % tasks.length];
       work.role = task.role;
       work.line = speak && Math.floor(i / 2) === slot % groups
         ? task.role + '｜' + deskLine(task, f.personality, turn, id, Math.floor(slot / groups)) : '';

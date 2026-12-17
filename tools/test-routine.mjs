@@ -42,7 +42,7 @@ function office(ids) {
   let list = [];
   function join(id, since = minute(-1)) {
     figures.set(id, { root: { visible: true }, laptop: { visible: true, updateMatrix: noop } });
-    list = [...list, { id, since }];
+    list = [...list, { id, since, fixed: nav.seats.get(id)?.reserved === true }];
   }
   function leave(id) {
     figures.delete(id);
@@ -102,7 +102,7 @@ test('無人なら休止。途中出勤・退勤に対応し、時間がたつ�
 });
 
 test('着席中は全員に別々の仕事を割り振る。机でのセリフは最大2人で、途中で離席しても担当は変わらない', () => {
-  for (const size of [2, 5, 6, 11, 24]) {
+  for (const size of [2, 5, 6, 11, 24, 25]) {
     const o = office(seats.seats.slice(0, size).map(s => s.id));
     const roles = new Map();
     let walked = false;
@@ -136,14 +136,29 @@ test('着席中は全員に別々の仕事を割り振る。机でのセリフ�
   }
 });
 
+test('専用席は通常の散歩や相談に出ず、自席で報告の確認を続ける', () => {
+  const o = office([1, 2, 3, 25]);
+  o.figures.get(25).personality = personalityOf('INTJ', 'A');
+  for (let i = 0; i < 12; i++) {
+    for (const ms of [0, 10000, 27000, 46000, 59000]) {
+      const poses = o.frame(minute(i) + ms);
+      assert.equal(poses.get(25).state, 'sit');
+      const task = o.figures.get(25).routine;
+      assert.equal(task.role, '報告確認');
+      assert.doesNotMatch(task.line, /undefined|null/);
+    }
+  }
+  assert.ok(o.meetings.length > 0 && o.meetings.every(m => !m.members.includes(25)));
+});
+
 test('満席でも着席を続ける全員に1分以内に発言の番が回る', () => {
-  const list = seats.seats.map(({ id }) => ({ id, since: 0 }));
+  const list = seats.seats.map(({ id, reserved }) => ({ id, since: 0, fixed: !!reserved }));
   const figures = new Map(list.map(({ id }) => [id, {}]));
   const routine = createRoutine(figures, null);
   const poses = nav.sitting(list);
   const spoken = new Set();
   routine.prepare(list, start, false, false);
-  for (let ms = 0; ms < TURN_MS; ms += 5000) {
+  for (let ms = 0; ms < TURN_MS; ms += 500) {
     routine.apply(poses, start + ms, false);
     for (const [id, { routine: work }] of figures) {
       if (work.line) spoken.add(id);

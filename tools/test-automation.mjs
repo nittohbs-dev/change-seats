@@ -182,6 +182,7 @@ test('受付中だけ、対応できる分身からランダムに選ぶ。カ�
     add(5, 'ren', { tourLine: '案内中' });
     add(7, 'ren', { lids: { visible: true } });
     add(8, 'nukumo', { anger: { visible: true } });
+    add(25, 'nukumo', { crowned: true });
     await client.refresh();
     add(2, 'komugi');
     add(6, 'shizuku');

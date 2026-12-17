@@ -1,6 +1,7 @@
 // レンはスーツ姿のまま動く。形とテクスチャを共有し、骨格だけを1人ずつ複製する。
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
+import { buildCrown } from './office-avatar.js';
 
 let source;
 export function loadRen() {
@@ -19,11 +20,11 @@ export function loadRen() {
   return source;
 }
 
-export async function createRen(THREE, k) {
-  return makeRen(THREE, k, await loadRen());
+export async function createRen(THREE, k, crowned = false) {
+  return makeRen(THREE, k, await loadRen(), crowned);
 }
 
-export function makeRen(THREE, k, template) {
+export function makeRen(THREE, k, template, crowned = false) {
   const root = new THREE.Group();
   const model = clone(template);
   const joint = (parent, x = 0, y = 0) => {
@@ -63,6 +64,12 @@ export function makeRen(THREE, k, template) {
   // 頭のボーンを基準に両目の中央を置く。モデル側で k 倍しているため、ここはメートル。
   const eyes = joint(head);
   eyes.position.set(0, 0.12, 0.114);
+  const crown = crowned ? buildCrown(THREE) : null;
+  if (crown) {
+    crown.scale.setScalar(0.62);
+    crown.position.set(0, 0.222, 0.008);
+    head.add(crown);
+  }
   const L = side(-1, 'L'), R = side(1, 'R');
   function sync() {
     if (!root.visible) return;
@@ -75,6 +82,7 @@ export function makeRen(THREE, k, template) {
   function dispose() {
     model.removeFromParent();
     model.traverse((part) => { if (part.isSkinnedMesh) part.skeleton.dispose(); });
+    crown?.traverse((part) => { if (part.isMesh) { part.geometry.dispose(); part.material.dispose(); } });
   }
-  return { root, pelvis, torso, eyes, lids, L, R, armL: L.arm, armR: R.arm, top: 1.04, sync, dispose };
+  return { root, pelvis, torso, eyes, lids, L, R, armL: L.arm, armR: R.arm, top: crowned ? 1.12 : 1.04, sync, dispose };
 }

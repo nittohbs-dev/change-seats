@@ -24,7 +24,7 @@ window.demoBackend = (() => {
   let SEATS = [];
   async function init() {
     const data = await (await fetch('/static/office-seats.json')).json();
-    SEATS = data.seats.map((x) => ({ id: x.id, group: x.group }));
+    SEATS = data.seats.filter((x) => !x.reserved).map((x) => ({ id: x.id, group: x.group }));
   }
 
   // ---------- データ保存 ----------

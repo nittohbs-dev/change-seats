@@ -22,5 +22,6 @@
   {"id": 21, "group": "L", "type": "sofa", "x": 15.944, "y": 15.604, "z": -0.985, "rot": 0.0, "h": 3.919, "floor": -3.0},
   {"id": 22, "group": "L", "type": "lounge_chair", "x": 4.023, "y": 7.995, "z": -0.643, "rot": -3.1228, "h": 4.317, "floor": -3.0},
   {"id": 23, "group": "L", "type": "lounge_chair", "x": 10.008, "y": 7.995, "z": -0.643, "rot": -3.1402, "h": 4.317, "floor": -3.0},
-  {"id": 24, "group": "L", "type": "lounge_chair", "x": 16.02, "y": 7.995, "z": -0.643, "rot": -3.1227, "h": 4.317, "floor": -3.0}
+  {"id": 24, "group": "L", "type": "lounge_chair", "x": 16.02, "y": 7.995, "z": -0.643, "rot": -3.1227, "h": 4.317, "floor": -3.0},
+  {"id": 25, "group": "D", "type": "chair", "x": -51.961, "y": 6.3, "z": -0.425, "rot": 1.5708, "h": 5.805, "floor": -3.0, "reserved": true}
 ]}

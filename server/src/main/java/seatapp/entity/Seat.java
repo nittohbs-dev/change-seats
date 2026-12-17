@@ -9,12 +9,18 @@ import jakarta.persistence.Table;
 @Entity
 @Table(name = "seats")
 public class Seat {
+    public static final long CROWN_SEAT = 25L;
+
     @Id
     @Column(name = "seat_id")
     public Long seatId;
 
     @Column(name = "grp", length = 8, nullable = false)
     public String group;
+
+    /** 専用席の持ち主。LINE WORKS 認証時に内部アカウント ID と紐付け、帰社後も残す。 */
+    @Column(name = "reserved_for", length = 20)
+    public String reservedFor;
 
     protected Seat() { }
 

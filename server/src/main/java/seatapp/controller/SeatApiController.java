@@ -50,6 +50,7 @@ public class SeatApiController {
         m.put("effort", a.effort == null ? "" : a.effort);
         m.put("costume", AccountService.costumeOf(a));
         m.put("avatar", AccountService.avatarOf(a));
+        m.put("crowned", seating.isCrowned(a));
         m.put("seated", seating.isSeated(a.accountId));
         m.put("topic", topics.todayText());
         return m;

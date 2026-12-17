@@ -675,7 +675,8 @@ export class OfficeNav {
     const turnStart = turn * TURN_MS;
     const sec = (nowMs - turnStart) / 1000;
     const out = this.sitting(seated);
-    const participants = seated.filter((p) => (p.since ?? 0) <= turnStart && this.seats.has(p.id)).map((p) => p.id).sort((a, b) => a - b);
+    // 報告を受ける人は通常の散歩や喧嘩に出ず、自席で仕事をする。
+    const participants = seated.filter((p) => !p.fixed && (p.since ?? 0) <= turnStart && this.seats.has(p.id)).map((p) => p.id).sort((a, b) => a - b);
     for (const p of this.timeline(turn, participants)) {
       if (!out.has(p.seatId)) continue;
       const m = this.motion(p, sec);
@@ -697,7 +698,7 @@ export class OfficeNav {
     if (this._spots) return this._spots;
     const spots = [];
     // [左端の x, 列の y, 人数]。北側の列は東にラウンジがあるため短い。
-    for (const [left, y, count] of [[-37.5, 9.5, 6], [-34, 4, 9], [-37.5, -1.5, 9]]) {
+    for (const [left, y, count] of [[-37.5, 9.5, 6], [-41, 4, 10], [-37.5, -1.5, 9]]) {
       for (let i = 0; i < count; i++) {
         const p = this.findFree(left + 7 * i, y);
         if (p && spots.every((s) => dist(s, p) > 5)) spots.push(p);

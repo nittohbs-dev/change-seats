@@ -621,9 +621,9 @@ export async function createOfficeView(container, opts = {}) {
   /**
    * 分身（形とコスチュームは office-avatar.js）に、頭上の名前・吹き出し・喧嘩の演出を付けて、オフィスに置く
    */
-  function makeAvatar(mine, seat, costume, character) {
+  function makeAvatar(mine, seat, costume, character, crowned) {
     const sit = sitPose(seat);
-    const avatar = character === 'ren' ? avatars.make('suit') : avatars.make(costume, character);
+    const avatar = character === 'ren' ? avatars.make('suit', 'nukumo', crowned) : avatars.make(costume, character, crowned);
     const { root, pelvis, top } = avatar;
 
     // 頭上の名前（押すとプロフィール）。芽（コック帽）の上に出す
@@ -636,6 +636,8 @@ export async function createOfficeView(container, opts = {}) {
 
     // 頭上の吹き出し（名前の上。クリックは通す）。外側は描画ライブラリが位置を決め、内側を名前の上に浮かせる
     const speechWrap = el('div', 'speech-wrap');
+    // 遠目でも名札を王冠に重ねない。吹き出しも同じだけ上げる。
+    if (crowned) tag.style.marginTop = speechWrap.style.marginTop = '-13px';
     const speech = el('div', 'speech');
     speechWrap.append(speech);
     const bubble = new CSS2DObject(speechWrap);
@@ -660,7 +662,7 @@ export async function createOfficeView(container, opts = {}) {
     root.add(dust);
 
     people.add(root);
-    return { ...avatar, label, bubble, speech, anger, dust, said: null, mine, costume, character, yaw: null, sit };
+    return { ...avatar, label, bubble, speech, anger, dust, said: null, mine, costume, character, crowned, yaw: null, sit };
   }
 
   // レンの着席時にだけモデルを読み込む。待っている間も名前と動きは代役で表示する。
@@ -672,13 +674,13 @@ export async function createOfficeView(container, opts = {}) {
       if (!makeRen) {
         const model = await import('/static/office-ren.js');
         const template = await model.loadRen();
-        makeRen = () => model.makeRen(THREE, k, template);
+        makeRen = crowned => model.makeRen(THREE, k, template, crowned);
       }
       // 読み込み中に退席や着替えがあっても、今の分身だけを差し替える。
       const poses = opts.deskPhoto ? nav.sitting(seatedList) : nav.poses(Date.now() + clockOffset, seatedList, kaijuAt);
       for (const [id, f] of figures) {
         if (f.character !== 'ren' || f.sync) continue;
-        const avatar = makeRen();
+        const avatar = makeRen(f.crowned);
         people.remove(f.root);
         avatar.pelvis.add(f.label, f.bubble, f.anger);
         avatar.root.add(f.dust);
@@ -702,7 +704,7 @@ export async function createOfficeView(container, opts = {}) {
     let key = null, text = '';
     // 喧嘩中：2人の吹き出しが重ならないよう、勝つ方 → 負ける方の順に言い合う（喧嘩ごとの番号 key と席IDから決めるので、全端末で同じ）
     const myTurn = pose?.state === 'fight' && (pose.role === 'win' ? pose.t >= 0.3 && pose.t < 2.3 : pose.t >= 2.3 && pose.t < FIGHT_PHASES.throw);
-    const film = f.notice?.film && !f.tvMeeting;
+    const film = f.notice?.film && !f.tvMeeting && pose?.activity !== 'report';
     const shot = !film && f.remoteShot?.line;
     const job = film ? f.notice.text : f.consulting ? f.meetingLine : shot || f.notice?.text || f.tourLine || f.taskLine || f.routine?.line;
     if (murmur != null) {
@@ -810,7 +812,10 @@ export async function createOfficeView(container, opts = {}) {
       return;
     }
     if (pose.angry && walking) f.pelvis.rotation.x = 0.1;
-    if (f.typing && f.laptop?.visible && e < 1) typePose(f, 1 - e);
+    if (pose.listening != null) {
+      f.torso.rotation.x = 0.06 + 0.12 * Math.max(0, Math.sin(pose.listening * 3.4));
+      f.armL.rotation.x = f.armR.rotation.x = -1.15;
+    } else if (f.typing && f.laptop?.visible && e < 1) typePose(f, 1 - e);
     if (f.battling) battlePose(f, pose, k, camera, reducedMotion.matches);
   }
 
@@ -914,18 +919,18 @@ export async function createOfficeView(container, opts = {}) {
     if (data && 'canKaiju' in data) canKaiju = !!data.canKaiju;
     kaijuBtn.hidden = room !== office || !canKaiju;
     const now = new Map((data?.seats ?? []).filter((s) => s.state !== 'free').map((s) => [s.id, s]));
-    seatedList = [...now.values()].map((s) => ({ id: s.id, since: s.since ?? 0 }));
+    seatedList = [...now.values()].map((s) => ({ id: s.id, since: s.since ?? 0, fixed: s.crowned === true }));
     for (const id of [...figures.keys()]) {
       // 分身や服が変わった場合も、ほかの席はそのままで本人だけ作り直す
       const s = now.get(id), f = figures.get(id);
       if (!s || f.since !== (s.since ?? 0) || f.mine !== (s.state === 'mine') || f.costume !== outfit(s) ||
-          f.character !== avatarOf(s.avatar)) removePerson(id);
+          f.character !== avatarOf(s.avatar) || f.crowned !== (s.crowned === true)) removePerson(id);
     }
     let needsRen = false;
     for (const [id, s] of now) {
       if (!seats.has(id)) continue;
       if (!figures.has(id)) {
-        const f = makeAvatar(s.state === 'mine', seats.get(id), outfit(s), avatarOf(s.avatar));
+        const f = makeAvatar(s.state === 'mine', seats.get(id), outfit(s), avatarOf(s.avatar), s.crowned === true);
         f.since = s.since ?? 0;
         f.deskId = id;
         f.label.element.addEventListener('click', (e) => { e.stopPropagation(); openProfile(id); });

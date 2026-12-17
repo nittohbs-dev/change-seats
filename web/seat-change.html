@@ -32,7 +32,7 @@
     <p class="note" id="mbti-note">ログイン中の全員が、分身のプロフィールで設定したMBTI（末尾のA・Tを含む）を確認できます。</p>
     <label>座席配置図（真上から見た図。読み込み時と30秒ごとに更新）</label>
     <div id="map"></div>
-    <p class="note">点線の円が空席です。席決めのボタンを押すと、空席からランダムに決まります。</p>
+    <p id="seat-note" class="note">点線の円が空席です。席決めのボタンを押すと、空席からランダムに決まります。</p>
     <button type="submit" id="submit" class="btn-block">席決め</button>
     <p id="msg" class="msg error"></p>
     <p id="seated-note" class="note" hidden>すでに着席しているため、席決めはできません</p>
@@ -52,6 +52,10 @@
       document.getElementById('to-admin').hidden = !me.admin;
       document.getElementById('topic').textContent = me.topic ?? 'お題なし';
       if (first) {
+        if (me.crowned) {
+          document.getElementById('seat-note').textContent = 'あなたの固定席は、くつろぎスペース横のL字デスクです。';
+          submit.textContent = '固定席に着く';
+        }
         document.getElementById('name').value = me.name;
         initMbtiPicker(me.mbti, me.mbtiVariant);
       }

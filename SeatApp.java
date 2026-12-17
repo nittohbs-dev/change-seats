@@ -425,12 +425,15 @@ public class SeatApp {
             if (seatId != null) { seatings.remove(seatId); seatedAt.remove(seatId); }
         }
 
-        /** 席の一覧を web/office-seats.json から読む（1行に1席。席IDとグループだけ使う）。 */
+        /** LINE WORKS 未対応の簡易版では専用席を除き、一般席だけを読み込む。 */
         private void layout() {
             try {
-                var m = java.util.regex.Pattern.compile("\"id\":\\s*(\\d+),\\s*\"group\":\\s*\"([^\"]*)\"")
+                var reserved = java.util.regex.Pattern.compile("\"reserved\"\\s*:\\s*true");
+                var m = java.util.regex.Pattern.compile("\\{[^{}]*\"id\":\\s*(\\d+),\\s*\"group\":\\s*\"([^\"]*)\"[^{}]*\\}")
                         .matcher(Files.readString(WEB.resolve("office-seats.json")));
-                while (m.find()) seats.add(new Seat(Long.parseLong(m.group(1)), m.group(2)));
+                while (m.find()) {
+                    if (!reserved.matcher(m.group()).find()) seats.add(new Seat(Long.parseLong(m.group(1)), m.group(2)));
+                }
             } catch (IOException e) {
                 throw new UncheckedIOException("web/office-seats.json を読めません", e);
             }

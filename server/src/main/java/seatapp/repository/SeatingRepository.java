@@ -9,7 +9,7 @@ import seatapp.entity.Seating;
 public interface SeatingRepository extends JpaRepository<Seating, String> {
     Optional<Seating> findBySeatId(Long seatId);
 
-    // 撮影と実況に使う座席・分身・服装だけを取得し、名前や社員IDを持ち出さない。
+    // 投稿・分析担当は一般席の24人まで。報告先の専用席や名前・社員IDは撮影PCに渡さない。
     interface Worker {
         Long getSeatId();
         String getAvatar();
@@ -18,7 +18,7 @@ public interface SeatingRepository extends JpaRepository<Seating, String> {
 
     @Query("""
             select s.seatId as seatId, coalesce(a.avatar, 'nukumo') as avatar, coalesce(a.costume, 'none') as costume
-            from Seating s, Account a where s.accountId = a.accountId order by s.seatId
+            from Seating s, Account a where s.accountId = a.accountId and s.seatId between 1 and 24 order by s.seatId
             """)
     List<Worker> workers();
 }
