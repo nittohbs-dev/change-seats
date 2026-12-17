@@ -18,6 +18,8 @@ test('無人・担当不一致・座席重複・未登録のキャラや服・�
     { workers: [] }, { seatId: 2 }, { avatar: 'ren' }, { workers: [subject, subject] },
     { workers: [{ ...subject, avatar: 'invalid' }] }, { workers: [{ ...subject, costume: 'invalid' }] },
     { workers: [{ ...subject, seatId: 25 }], seatId: 25 }, { name: 'a'.repeat(8200) },
+    { nowMs: 1 }, { fromMs: 100 }, { fromMs: 2, nowMs: 1 },
+    { fromMs: 1, nowMs: 3600002 }, { fromMs: '0', nowMs: 10 },
   ]) {
     const result = render({ ...config, ...change });
     assert.equal(result.status, 1);
@@ -32,7 +34,8 @@ test('座席だけで担当の視点を撮影し、1080pxのJPEGを返して専�
   const before = profiles();
   const workers = [subject, { seatId: 4, avatar: 'komugi', costume: 'chef' }, { seatId: 3, avatar: 'ren', costume: 'suit' }];
   const photos = [subject, workers[2]].map(({ seatId, avatar }) => {
-    const result = render({ seatId, avatar, workers });
+    const nowMs = Date.parse('2026-12-17T12:00:10+09:00');
+    const result = render({ seatId, avatar, workers, fromMs: nowMs - 3400000, nowMs });
     assert.equal(result.status, 0, result.stderr.toString());
     const jpeg = result.stdout;
     assert.equal(jpeg.readUInt16BE(0), 0xffd8);
@@ -43,6 +46,17 @@ test('座席だけで担当の視点を撮影し、1080pxのJPEGを返して専�
     assert.equal(jpeg.readUInt16BE(frame + 7), 1080);
     assert.deepEqual(profiles().filter(file => !before.includes(file)), []);
     return jpeg;
+  });
+  assert.ok(!photos[0].equals(photos[1]));
+});
+
+test('1人出勤で9時と10時に撮ると別の場所のJPEGになる', { skip: !enabled }, () => {
+  const photos = [9, 10].map(hour => {
+    const nowMs = Date.UTC(2026, 11, 17, hour - 9);
+    const result = render({ ...config, fromMs: nowMs, nowMs });
+    assert.equal(result.status, 0, result.stderr.toString());
+    assert.equal(result.stdout.readUInt16BE(0), 0xffd8);
+    return result.stdout;
   });
   assert.ok(!photos[0].equals(photos[1]));
 });

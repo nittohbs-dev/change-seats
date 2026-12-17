@@ -1,0 +1,47 @@
+package seatapp.repository;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import seatapp.entity.OfficeWorkEntry;
+import seatapp.entity.OfficeWorkItem;
+
+public interface OfficeWorkRepository extends JpaRepository<OfficeWorkEntry, Long> {
+    interface Actor {
+        String getAccountId();
+        String getAvatar();
+        Instant getSeatedAt();
+    }
+
+    @Query("""
+            select s.accountId as accountId, a.avatar as avatar, s.seatedAt as seatedAt
+            from Seating s, Account a where a.accountId = s.accountId and s.seatId = ?1
+            """)
+    Optional<Actor> actor(long seatId);
+
+    @Query("""
+            select new seatapp.entity.OfficeWorkItem(e.itemId, e.occurredAt, e.kind, e.delta, e.partnerAvatar,
+                e.observation, e.guidance, e.caption, e.instruction,
+                case when e.thumbnail is null then false else true end)
+            from OfficeWorkEntry e where e.accountId = ?1 and e.avatar = ?2 and e.occurredAt >= ?3
+            order by e.occurredAt desc, e.sequenceId desc
+            """)
+    List<OfficeWorkItem> recent(String accountId, String avatar, long since, Pageable page);
+
+    @Query("""
+            select e.thumbnail from OfficeWorkEntry e where e.itemId = ?1 and e.accountId = ?2
+                and e.avatar = ?3 and e.occurredAt >= ?4 and e.publishedAt is not null
+            """)
+    Optional<byte[]> photo(UUID itemId, String accountId, String avatar, long since);
+
+    boolean existsByPublishedAt(long publishedAt);
+
+    @Modifying
+    @Query("delete from OfficeWorkEntry e where e.occurredAt < ?1")
+    void deleteExpired(long cutoff);
+}

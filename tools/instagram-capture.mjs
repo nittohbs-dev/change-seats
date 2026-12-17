@@ -31,7 +31,11 @@ async function bounded(stream, limit) {
 }
 
 async function readPhotoRequest() {
-  const { seatId, avatar, workers } = JSON.parse(await bounded(process.stdin, 8192));
+  const { seatId, avatar, workers, fromMs, nowMs } = JSON.parse(await bounded(process.stdin, 8192));
+  if (fromMs !== undefined || nowMs !== undefined) {
+    if (!Number.isSafeInteger(nowMs) || !Number.isSafeInteger(fromMs) || fromMs < 0 ||
+        fromMs > nowMs || nowMs - fromMs > 3600000) throw Error();
+  }
   if (!Array.isArray(workers) || !workers.length || workers.length > 24) throw Error();
   const seen = new Set();
   const seats = workers.map(({ seatId: id, avatar, costume }) => {
@@ -42,7 +46,8 @@ async function readPhotoRequest() {
     return { id, avatar, costume };
   });
   if (!seats.some(s => s.id === seatId && s.avatar === avatar)) throw Error();
-  return { seatId, avatar, seats };
+  const now = nowMs ?? Date.now();
+  return { seatId, avatar, seats, fromMs: fromMs ?? now, nowMs: now };
 }
 
 // 配布元のバージョンはoffice.htmlとそろえる。npmの配置と必要ファイルだけを同じフォルダに置いた配置に対応。

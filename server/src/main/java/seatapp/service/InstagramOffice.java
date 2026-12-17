@@ -20,6 +20,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
+import java.util.regex.Pattern;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -27,11 +29,13 @@ import seatapp.entity.Account;
 import seatapp.repository.SeatingRepository;
 import seatapp.service.InstagramOfficeClient.Worker;
 
-/** 撮影PCの専用署名でのみ、匿名の分身一覧の取得と定型の進捗通知を許す。 */
+/** 撮影PCからの署名付き要求。業務の詳細は公開後の専用経路でのみ受け取り、SSEに載せない。 */
 @Service
 public class InstagramOffice {
     public static final String WORKERS = "/api/instagram/office/workers";
     public static final String EVENT = "/api/instagram/office/event";
+    public static final String REPORT = "/api/instagram/office/report";
+    static final int REPORT_LIMIT = 16 * 1024;
     static final JsonMapper JSON = JsonMapper.builder()
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
@@ -46,9 +50,26 @@ public class InstagramOffice {
     private final PublicKey key;
     private final SeatingRepository seating;
     private final EventBus events;
+    private final OfficeWorkJournal journal;
+    private final InstagramRelay relay;
     private final Map<String, Long> nonces = new HashMap<>();
 
     public record Headers(String time, String nonce, String signature) {}
+    // CLIの標準出力や実行環境を受け取らない。画像は公開に使った一時配信IDから一度だけ縮小する。
+    public record Report(Long seatId, String avatar, long publishedAt, String observation,
+                         String guidance, String caption, String instruction, UUID photoId) {
+        private static final Pattern UNSAFE = Pattern.compile(
+                "(?iu)[\\p{Cc}&&[^\\n\\r]]|[\\p{Cf}]|[@＠]|https?[:：]|www[.．]|BEGIN .*PRIVATE KEY|bearer\\s+|access_token[=:]");
+        private static boolean field(String value, int max) {
+            return value != null && !value.isBlank() && value.length() <= max && !UNSAFE.matcher(value).find();
+        }
+        boolean valid(long now) {
+            return workerId(seatId, avatar) && publishedAt >= now - 900_000 && publishedAt <= now + SKEW * 1000L
+                    && photoId != null && field(observation, 600)
+                    && !observation.matches("(?s).*(席番号|[0-9０-９]+番席).*") && field(guidance, 1000)
+                    && field(caption, 600) && field(instruction, 2000);
+        }
+    }
     record Progress(String avatar, Long seatId, String kind, Long delta,
                     Long partnerSeatId, String partnerAvatar, Long analysisStartedAt) {
         boolean valid(long now) {
@@ -68,15 +89,13 @@ public class InstagramOffice {
     @Autowired
     public InstagramOffice(@Value("${SEAT_IG_OFFICE_PUBLIC_KEY:}") String encoded,
                            @Value("${SEAT_IG_RELAY_PUBLIC_KEY:}") String relayKey,
-                           SeatingRepository seating, EventBus events) {
-        this(encoded.equals(relayKey) ? "" : encoded, seating, events, Clock.systemUTC());
-    }
-
-    InstagramOffice(String encoded, SeatingRepository seating, EventBus events, Clock clock) {
-        this.clock = clock;
+                           SeatingRepository seating, EventBus events, OfficeWorkJournal journal, InstagramRelay relay) {
+        this.clock = Clock.systemUTC();
         this.seating = seating;
         this.events = events;
-        this.key = decode(encoded);
+        this.journal = journal;
+        this.relay = relay;
+        this.key = decode(encoded.equals(relayKey) ? "" : encoded);
     }
 
     private static PublicKey decode(String encoded) {
@@ -106,8 +125,9 @@ public class InstagramOffice {
         long time = Long.parseLong(h.time());
         if (Math.abs(clock.instant().getEpochSecond() - time) > SKEW) throw denied();
         try {
-            byte[] body = in.readNBytes(513);
-            if (body.length > 512) throw denied();
+            int limit = REPORT.equals(path) ? REPORT_LIMIT : 512;
+            byte[] body = in.readNBytes(limit + 1);
+            if (body.length > limit) throw denied();
             var verifier = Signature.getInstance("Ed25519");
             verifier.initVerify(key);
             message(verifier, path, h.time(), h.nonce(), body);
@@ -160,11 +180,28 @@ public class InstagramOffice {
         if (!present(now, p.seatId(), p.avatar())
                 || p.partnerSeatId() != null && !present(now, p.partnerSeatId(), p.partnerAvatar()))
             throw new ApiException(409, "IG-SLOT");
+        journal.record(p);
         if (p.analysisStartedAt() == null) {
             events.social(p.avatar(), p.kind(), null, p.seatId());
         } else {
             events.analysis(new EventBus.Analysis(p.avatar(), p.seatId(), p.partnerAvatar(),
                     p.partnerSeatId(), p.analysisStartedAt()), p.kind(), p.delta());
         }
+    }
+
+    public void report(Headers headers, InputStream body) {
+        Report report;
+        try {
+            report = JSON.readValue(verify(REPORT, headers, body), Report.class);
+        } catch (IOException e) {
+            throw denied();
+        }
+        if (report == null || !report.valid(clock.millis())) throw denied();
+        if (!present(current(), report.seatId(), report.avatar())) throw new ApiException(409, "IG-SLOT");
+        // 写真の一時URLは延長しない。ログイン後にのみ取得できる縮小版を履歴へ保存する。
+        byte[] thumbnail = relay.photo(report.photoId()).map(InstagramJpeg::thumbnail).orElse(null);
+        journal.report(report.seatId(), report.avatar(), report.publishedAt(), report.observation(),
+                report.guidance(), report.caption(), report.instruction(), thumbnail);
+        events.social(report.avatar(), "PUBLISHED", null, report.seatId());
     }
 }

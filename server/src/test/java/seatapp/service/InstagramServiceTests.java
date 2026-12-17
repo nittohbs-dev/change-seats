@@ -731,6 +731,11 @@ class InstagramServiceTests {
         em.clear();
     }
 
+    private static InstagramWriter.PhotoDraft draft(String caption) {
+        return new InstagramWriter.PhotoDraft("窓際の机に青い丸がある", caption,
+                "しずくの目線で投稿文を作成", "実測待ち。職場の様子を伝える。");
+    }
+
     @Test
     void 写真原稿は投稿先の照合後に該当枠の検査済み画像を渡し同じ写真と生成文を一度だけ公開する() throws IOException {
         enablePhotoWriter();
@@ -749,7 +754,7 @@ class InstagramServiceTests {
             List<InstagramService.Post> recent = call.getArgument(2);
             assertThat(recent).extracting(InstagramService.Post::caption).containsExactly("前回の投稿");
             assertThat(call.getArgument(4, byte[].class)).isEqualTo(photo.jpeg);
-            return caption;
+            return draft(caption);
         });
         expectPublished(DYNAMIC.replace("{photo}", photo.photoId.toString()), caption, 999);
         due.runDue();
@@ -778,12 +783,14 @@ class InstagramServiceTests {
         var photo = photos.findAll().getFirst();
         assertThat(due.photo(photo.photoId)).isEmpty();
         String text = "しずくです。\n机の上に積まれた資料に付箋を貼ります。";
-        when(writer.writeFromPhoto(eq("shizuku"), eq(1), anyList(), eq(5L), eq(photo.jpeg))).thenReturn(text);
+        when(writer.writeFromPhoto(eq("shizuku"), eq(1), anyList(), eq(5L), eq(photo.jpeg))).thenReturn(draft(text));
         expectPublished(InstagramService.RELAY.replace("{photo}", publicId.toString()), text, 999);
         due.runDue();
         due.runDue();
         assertThat(received.get()).isEqualTo(photo.jpeg);
         assertThat(service.posts().getFirst().caption()).isEqualTo(text);
+        Mockito.verify(events, Mockito.never()).published(Mockito.any());
+        Mockito.verify(events).social("shizuku", "PUBLISHED", null, 5L);
     }
 
     @Test
@@ -798,7 +805,7 @@ class InstagramServiceTests {
         when(camera.capture(worker, List.of(worker))).thenReturn(jpeg(640, 640).readAllBytes());
         when(writer.usesCodex()).thenReturn(true);
         when(writer.writeFromPhoto(eq("shizuku"), eq(8), anyList(), eq(6L), Mockito.any(byte[].class)))
-                .thenReturn("テスト & +");
+                .thenReturn(draft("テスト & +"));
         UUID publicId = UUID.randomUUID();
         service = new InstagramService(true, "instagram", "123", "demo", InstagramService.RELAY, "mock-token",
                 history, observations, events, seating, () -> builder, bytes -> publicId);
@@ -818,6 +825,190 @@ class InstagramServiceTests {
         assertThat(service.posts()).hasSize(1);
         assertThat(service.posts().getFirst().mediaId()).isEqualTo("982");
         assertThat(service.posts().getFirst().avatar()).isEqualTo("shizuku");
+        var expected = draft("テスト & +");
+        Mockito.verify(events).published(new InstagramOffice.Report(6L, "shizuku", clock.millis(),
+                expected.observation(), expected.guidance(), expected.caption(), expected.instruction(), publicId));
+        Mockito.verify(events, Mockito.never()).social("shizuku", "PUBLISHED", null, 6L);
+    }
+
+    private static final Instant FIRST_NINE = Instant.parse("2026-12-17T09:00:00+09:00");
+    private static final InstagramOfficeClient.Worker REPORTER = new InstagramOfficeClient.Worker(6L, "shizuku", "chef");
+    private static final UUID WEEK_RELAY = UUID.randomUUID();
+
+    private InstagramOfficeClient weekOffice() {
+        var office = mock(InstagramOfficeClient.class);
+        when(office.enabled()).thenReturn(true);
+        when(office.workers()).thenReturn(List.of(REPORTER));
+        when(writer.usesCodex()).thenReturn(true);
+        service = new InstagramService(true, "instagram", "123", "demo", InstagramService.RELAY, "mock-token",
+                history, observations, events, seating, () -> builder, bytes -> WEEK_RELAY);
+        service.connectOffice(office);
+        return office;
+    }
+
+    private InstagramAutomation firstWeek(Clock clock) {
+        var job = new InstagramAutomation(service, history, photos, writer, "2026-12-17", "continuous", "", "demo", clock);
+        job.background = "publish";
+        job.firstWeekHours = "9-17";
+        return job;
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"公開失敗", "結果不明", "通知失敗", "送信対象外"})
+    void 公開が確定した業務だけを通知し通知失敗でも再投稿しない(String mode) throws IOException {
+        weekOffice();
+        var job = firstWeek(Clock.fixed(FIRST_NINE, ZoneOffset.UTC));
+        long openAt = job.status().photoOpenAt();
+        job.receive("demo", "shizuku", 6L, openAt, jpeg(320, 320));
+        String caption = "テスト & +";
+        var generated = mode.equals("送信対象外")
+                ? new InstagramWriter.PhotoDraft("3番席の写真", caption, "原稿を作成", "実測待ち") : draft(caption);
+        when(writer.writeFromPhoto(eq("shizuku"), eq(1), anyList(), eq(6L), Mockito.any(byte[].class)))
+                .thenReturn(generated);
+        expectAccount();
+        if (!mode.equals("公開失敗")) {
+            expectImage(InstagramService.RELAY.replace("{photo}", WEEK_RELAY.toString()), caption);
+            expect(HttpMethod.GET, STATUS).andRespond(withSuccess("{\"status_code\":\"FINISHED\"}", MediaType.APPLICATION_JSON));
+            expectAccount();
+            var publish = expect(HttpMethod.POST, "/123/media_publish");
+            if (mode.equals("結果不明")) publish.andRespond(withServerError());
+            else publish.andRespond(withSuccess("{\"id\":\"991\"}", MediaType.APPLICATION_JSON));
+        }
+        if (mode.equals("通知失敗"))
+            Mockito.doThrow(new IllegalStateException()).when(events).published(Mockito.any());
+        job.runBackgroundDue(openAt, () -> !mode.equals("公開失敗"));
+        job.runBackgroundDue(openAt, () -> true);
+        var expected = switch (mode) {
+            case "公開失敗" -> InstagramPost.Stage.SKIPPED;
+            case "結果不明" -> InstagramPost.Stage.UNKNOWN;
+            default -> InstagramPost.Stage.PUBLISHED;
+        };
+        assertThat(history.findAll()).extracting(p -> p.stage).containsExactly(expected);
+        Mockito.verify(events, Mockito.times(mode.equals("通知失敗") ? 1 : 0)).published(Mockito.any());
+        Mockito.verify(events, Mockito.times(mode.equals("送信対象外") ? 1 : 0))
+                .social("shizuku", "PUBLISHED", null, 6L);
+    }
+
+    @Test
+    void 業務記録は他の進捗と同じ順に送信し応答がなくても別の完了通知を重ねない() {
+        var office = mock(InstagramOfficeClient.class);
+        when(office.enabled()).thenReturn(true);
+        var report = new InstagramOffice.Report(6L, "shizuku", System.currentTimeMillis(),
+                "窓際の机", "実測待ち", "投稿本文", "しずくの目線で", WEEK_RELAY);
+        Mockito.doThrow(new IllegalStateException()).when(office).report(report);
+        var bus = new EventBus();
+        try {
+            bus.connectOffice(office);
+            bus.social("shizuku", "PUBLISHING", null, 6L);
+            bus.published(report);
+            bus.social("ren", "PHOTO", null, 1L);
+            var ordered = Mockito.inOrder(office);
+            ordered.verify(office, Mockito.timeout(3000)).send("shizuku", 6L, "PUBLISHING", null, null, null, null);
+            ordered.verify(office, Mockito.timeout(3000)).report(report);
+            ordered.verify(office, Mockito.timeout(3000)).send("ren", 1L, "PHOTO", null, null, null, null);
+            Mockito.verify(office, Mockito.never()).send("shizuku", 6L, "PUBLISHED", null, null, null, null);
+        } finally {
+            bus.close();
+        }
+    }
+
+    @Test
+    void 常駐版は十二月十七日から七日間だけ毎日九枠を一度ずつ公開し二十四日以降は正午だけに戻る(
+            @org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws IOException {
+        var office = weekOffice();
+        var camera = mock(InstagramCamera.class);
+        when(camera.capture(REPORTER, List.of(REPORTER))).thenReturn(jpeg(320, 320).readAllBytes());
+        var eighthNoon = Instant.parse("2026-12-24T12:00:00+09:00");
+        // 12/17～23の63枠と、12/24の正午。固定の開始日を保持したまま、各枠で常駐処理を作り直す。
+        for (int i = 0; i < 64; i++) {
+            int day = i / 9 + 1;
+            var at = i == 63 ? eighthNoon : FIRST_NINE.plus(Duration.ofDays(day - 1)).plus(Duration.ofHours(i % 9));
+            var clock = Clock.fixed(at, ZoneOffset.UTC);
+            var job = firstWeek(clock);
+            var state = job.status();
+            assertThat(state.awaitingPhoto()).as("撮影枠 %s", at).isTrue();
+            assertThat(state.photoOpenAt()).isEqualTo(at.minusSeconds(300).toEpochMilli());
+            assertThat(state.count()).isEqualTo(i % 9);
+            String caption = "今週のオフィス " + i;
+            when(writer.writeFromPhoto(eq("shizuku"), eq(day), anyList(), eq(6L), Mockito.any(byte[].class)))
+                    .thenReturn(draft(caption));
+            expectAccount();
+            expectImage(InstagramService.RELAY.replace("{photo}", WEEK_RELAY.toString()), caption);
+            expect(HttpMethod.GET, STATUS).andRespond(withSuccess("{\"status_code\":\"FINISHED\"}", MediaType.APPLICATION_JSON));
+            expectAccount();
+            expect(HttpMethod.POST, "/123/media_publish").andRespond(withSuccess(
+                    "{\"id\":\"" + (5000 + i) + "\"}", MediaType.APPLICATION_JSON));
+            var worker = new InstagramBackground(office, camera, job, service, "publish", clock, dir);
+            worker.tick();
+            worker.tick();
+            graph.verify();
+            graph.reset();
+            assertThat(job.status().count()).isEqualTo(i % 9 + 1);
+            if (i % 9 == 3 || i == 63) {
+                // 正午は従来の日次設定で再起動しても同一枠。
+                var daily = new InstagramAutomation(service, history, photos, writer, "2026-12-17", "continuous", "", "demo", clock);
+                daily.background = "publish";
+                assertThat(daily.status().awaitingPhoto()).isFalse();
+                assertThat(daily.status().nextAt()).isEqualTo(at.plus(Duration.ofDays(1)).toEpochMilli());
+            }
+            if (i == 62) assertThat(job.status().nextAt()).isEqualTo(eighthNoon.toEpochMilli());
+            if (i == 63) assertThat(job.status().nextAt()).isEqualTo(eighthNoon.plus(Duration.ofDays(1)).toEpochMilli());
+        }
+        Mockito.verify(camera, Mockito.times(64)).capture(REPORTER, List.of(REPORTER));
+        assertThat(history.count()).isEqualTo(64);
+    }
+
+    @Test
+    void AWSに出勤者がいない日や九時の欠席を繰り越さず初週の終了日も延ばさない(
+            @org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws IOException {
+        var office = weekOffice();
+        when(office.workers()).thenReturn(List.of());
+        var camera = mock(InstagramCamera.class);
+        for (int i = 0; i < 9; i++) {
+            var clock = Clock.fixed(FIRST_NINE.plus(Duration.ofHours(i)), ZoneOffset.UTC);
+            new InstagramBackground(office, camera, firstWeek(clock), service, "publish", clock, dir).tick();
+        }
+        var secondNine = FIRST_NINE.plus(Duration.ofDays(1));
+        var nine = Clock.fixed(secondNine, ZoneOffset.UTC);
+        new InstagramBackground(office, camera, firstWeek(nine), service, "publish", nine, dir).tick();
+        Mockito.verify(office, Mockito.times(10)).workers();
+        when(office.workers()).thenReturn(List.of(REPORTER));
+        var deadline = Clock.fixed(secondNine.plusSeconds(840), ZoneOffset.UTC);
+        var missed = firstWeek(deadline);
+        new InstagramBackground(office, camera, missed, service, "publish", deadline, dir).tick();
+        assertThat(missed.status().awaitingPhoto()).isFalse();
+        assertThat(missed.status().nextAt()).isEqualTo(secondNine.plus(Duration.ofHours(1)).toEpochMilli());
+        var eighthNine = Clock.fixed(FIRST_NINE.plus(Duration.ofDays(7)), ZoneOffset.UTC);
+        var daily = firstWeek(eighthNine);
+        new InstagramBackground(office, camera, daily, service, "publish", eighthNine, dir).tick();
+        assertThat(daily.status().nextAt()).isEqualTo(Instant.parse("2026-12-24T12:00:00+09:00").toEpochMilli());
+        Mockito.verifyNoInteractions(camera);
+        assertThat(photos.count()).isZero();
+        assertThat(history.count()).isZero();
+    }
+
+    @Test
+    void 初週の時間帯や運用設定に矛盾があれば受領済みの正午の写真も公開しない() throws IOException {
+        weekOffice();
+        var clock = Clock.fixed(FIRST_NINE.plus(Duration.ofHours(3)), ZoneOffset.UTC);
+        var noon = firstWeek(clock);
+        long openAt = noon.status().photoOpenAt();
+        noon.receive("demo", "shizuku", 6L, openAt, jpeg(320, 320));
+        for (String[] config : new String[][] {
+                {"publish", "continuous", "", "9-18"}, {"publish", "continuous", "", "8-17"},
+                {"publish", "continuous", "", "invalid"}, {"publish", "continuous", "9-17", "9-17"},
+                {"publish", "1", "", "9-17"}, {"publish", "7", "", "9-17"},
+                {"publish", "0", "", "9-17"}, {"preview", "continuous", "", "9-17"},
+                {"", "continuous", "", "9-17"}
+        }) {
+            var invalid = new InstagramAutomation(service, history, photos, writer, "2026-12-17", config[1], config[2], "demo", clock);
+            invalid.background = config[0];
+            invalid.firstWeekHours = config[3];
+            assertThat(invalid.status().enabled()).as("運用設定 %s", String.join("/", config)).isFalse();
+            invalid.runDue();
+            invalid.runBackgroundDue(openAt, () -> true);
+        }
+        assertThat(history.count()).isZero();
     }
 
     @Test
@@ -832,7 +1023,7 @@ class InstagramServiceTests {
         var due = photoJob("demo");
         receivePhoto(due);
         expectAccount();
-        when(writer.writeFromPhoto(eq("shizuku"), eq(1), anyList(), eq(5L), Mockito.any(byte[].class))).thenReturn("原稿");
+        when(writer.writeFromPhoto(eq("shizuku"), eq(1), anyList(), eq(5L), Mockito.any(byte[].class))).thenReturn(draft("原稿"));
         due.runDue();
         assertThat(history.findAll().getFirst().stage).isEqualTo(InstagramPost.Stage.SKIPPED);
         assertThat(service.posts()).isEmpty();
@@ -902,8 +1093,8 @@ class InstagramServiceTests {
         when(writer.writeFromPhoto(anyString(), anyInt(), anyList(), Mockito.anyLong(), Mockito.any(byte[].class)))
                 .thenAnswer(call -> switch (reason) {
                     case "生成失敗" -> throw new IllegalStateException("private");
-                    case "本文重複" -> "前回の投稿";
-                    case "空欄" -> " ";
+                    case "本文重複" -> draft("前回の投稿");
+                    case "空欄" -> draft(" ");
                     default -> throw new AssertionError("照合に成功した写真だけを送信");
                 });
         due.runDue();
@@ -1264,6 +1455,9 @@ class InstagramAccessTests {
         events.social("nukumo", "CHECKING");
         events.social("nukumo", "CODEX_ANALYZING");
         long started = System.currentTimeMillis();
+        var photoId = UUID.randomUUID();
+        events.published(new InstagramOffice.Report(6L, "nukumo", started, "private-observation",
+                "private-guidance", "private-caption", "private-instruction", photoId));
         events.analysis(new EventBus.Analysis("ren", 5L, "ren", 5L, started), "ANALYZING", null);
         events.analysis(new EventBus.Analysis("ren", 5L, "account-name", 6L, started), "ANALYZING", null);
         events.analysis(new EventBus.Analysis("ren", 5L, null, null, started), "ANALYZING", null);
@@ -1271,8 +1465,8 @@ class InstagramAccessTests {
         org.awaitility.Awaitility.await().atMost(3, TimeUnit.SECONDS)
                 .until(() -> response.getContentAsString().contains("\"delta\":3"));
         var body = response.getContentAsString();
-        assertThat(body).doesNotContain("account-name", "untrusted", "member", "LIKES");
-        assertThat(body.lines().filter("event:office-social"::equals).count()).isEqualTo(4);
+        assertThat(body).doesNotContain("account-name", "untrusted", "member", "LIKES", "private-", photoId.toString());
+        assertThat(body.lines().filter("event:office-social"::equals).count()).isEqualTo(5);
         var messages = body.lines().filter(l -> l.startsWith("data:{")).toList();
         var json = new ObjectMapper();
         for (var line : messages) {
@@ -1291,15 +1485,19 @@ class InstagramAccessTests {
                     assertThat(event.has("partnerAvatar")).isFalse();
                     assertThat(event.has("partnerSeatId")).isFalse();
                 }
+                case "PUBLISHED" -> {
+                    assertThat(event.size()).isEqualTo(6);
+                    assertThat(event.path("seatId").asLong()).isEqualTo(6L);
+                }
                 default -> assertThat(event.size()).isEqualTo(5);
             }
             assertThat(UUID.fromString(event.path("id").asText()).version()).isEqualTo(4);
             assertThat(event.path("avatar").asText()).isIn("nukumo", "ren");
-            assertThat(event.path("kind").asText()).isIn("CHECKING", "CODEX_ANALYZING", "ANALYZING", "FOLLOWERS");
+            assertThat(event.path("kind").asText()).isIn("CHECKING", "CODEX_ANALYZING", "PUBLISHED", "ANALYZING", "FOLLOWERS");
             assertThat(event.path("at").asLong()).isPositive();
             assertThat(event.has("delta")).isTrue();
         }
-        assertThat(messages).hasSize(4);
+        assertThat(messages).hasSize(5);
         events.changed();
         var versions = response.getContentAsString().lines().filter(l -> l.matches("data:[0-9]+"))
                 .map(l -> Long.parseLong(l.substring(5))).toList();

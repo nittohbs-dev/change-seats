@@ -5,10 +5,12 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -27,6 +29,12 @@ import seatapp.service.InstagramOfficeClient.Worker;
 class InstagramBackground {
     private static final Logger log = LoggerFactory.getLogger(InstagramBackground.class);
     private static final ZoneId TOKYO = ZoneId.of("Asia/Tokyo");
+    private static final long POLL = Duration.ofMinutes(2).toMillis();
+    private static final long MAX_GAP = Duration.ofMinutes(3).toMillis();
+    // 最後に確認できた席・分身・衣装の組合せと時刻だけ。変化する前の名簿は残さない。
+    private record Observation(long slot, Set<Worker> workers, long fromMs, long atMs) {}
+    private Observation observed;
+    private long lastPollAt;
     private final InstagramOfficeClient office;
     private final InstagramCamera camera;
     private final InstagramAutomation automation;
@@ -62,7 +70,10 @@ class InstagramBackground {
     @Scheduled(initialDelay = 15000, fixedDelay = 45000)
     void tick() {
         try {
-            if (Files.exists(dir.resolve("STOP"))) return;
+            if (Files.exists(dir.resolve("STOP"))) {
+                observed = null;
+                return;
+            }
             if (mode.equals("preview")) {
                 int hour = clock.instant().atZone(TOKYO).getHour();
                 if (hour < 9 || hour > 17 || clock.millis() < retryPreviewAt) return;
@@ -72,15 +83,48 @@ class InstagramBackground {
                 return;
             }
             // スリープ復帰時も受付中の枠だけを処理。過去の枠は取り戻さない。
-            var now = clock.instant().atZone(TOKYO);
-            if (now.getHour() < 9 || now.getHour() > 17 || now.getMinute() >= 14) return;
+            var local = clock.instant().atZone(TOKYO);
+            if (local.getHour() < 8 || local.getHour() > 17) {
+                observed = null;
+                return;
+            }
             var state = automation.status();
-            if (state.enabled() && state.awaitingPhoto() && state.nextAt() != null && state.nextAt() <= clock.millis()
-                    && state.photoOpenAt() != null && state.photoCloseAt() > clock.millis())
+            long now = clock.millis();
+            if (!state.enabled() || state.nextAt() == null || state.photoOpenAt() == null || state.photoCloseAt() == null
+                    || state.photoCloseAt() <= now || state.nextAt() - now > InstagramCamera.LOOKBACK) {
+                observed = null;
+                return;
+            }
+            if (state.nextAt() > now) {
+                observe(state.photoOpenAt(), now);
+            } else if (state.awaitingPhoto() && local.getHour() >= 9 && local.getMinute() < 14) {
                 shoot(state.photoOpenAt());
+            } else {
+                observed = null;
+            }
         } catch (IOException | RuntimeException e) {
+            observed = null;
             log.warn("AWSの出勤状況または撮影処理を確認できませんでした。未確定の枠だけ受付時間内に再確認します");
         }
+    }
+
+    private void observe(long slot, long now) {
+        if (observed != null && observed.slot() != slot) observed = null;
+        if (now >= lastPollAt && now - lastPollAt < POLL) return;
+        lastPollAt = now;
+        Set<Worker> workers = Set.copyOf(office.workers());
+        long at = clock.millis();
+        if (workers.isEmpty() || Files.exists(dir.resolve("STOP"))) {
+            observed = null;
+            return;
+        }
+        observed = new Observation(slot, workers, from(slot, workers, at), at);
+    }
+
+    private long from(long slot, Set<Worker> workers, long now) {
+        if (observed == null || observed.slot() != slot || now < observed.atMs()
+                || now - observed.atMs() > MAX_GAP || !observed.workers().equals(workers)) return now;
+        return Math.max(observed.fromMs(), now - InstagramCamera.LOOKBACK);
     }
 
     @EventListener(ApplicationReadyEvent.class)
@@ -95,6 +139,9 @@ class InstagramBackground {
             try {
                 instagram.verify(instagram.preview().username());
                 var state = automation.status();
+                LocalDate through = automation.hourlyThrough();
+                if (state.enabled() && through != null && !LocalDate.now(clock).isAfter(through))
+                    log.info("{}まで9時から17時の毎時、以降は毎日正午。AWSに出勤者がいない枠は見送ります", through);
                 log.info("Instagramの接続確認済み。{} 次回 {}",
                         state.status(), state.nextAt() == null ? "-" :
                         java.time.Instant.ofEpochMilli(state.nextAt()).atZone(TOKYO).toLocalDateTime());
@@ -107,13 +154,17 @@ class InstagramBackground {
     private boolean shoot(Long openAt) throws IOException {
         List<Worker> workers = List.copyOf(office.workers());
         if (workers.isEmpty()) {
+            observed = null;
             if (!waiting) log.info("AWSオフィスの出勤者を待っています");
             waiting = true;
             return false;
         }
         waiting = false;
         Worker actor = workers.get(ThreadLocalRandom.current().nextInt(workers.size()));
-        byte[] jpeg = camera.capture(actor, workers);
+        long now = clock.millis();
+        long fromMs = openAt == null ? now : from(openAt, Set.copyOf(workers), now);
+        observed = null;
+        byte[] jpeg = fromMs < now ? camera.capture(actor, workers, fromMs, now) : camera.capture(actor, workers);
         if (!current(workers)) return false;
         if (openAt == null) {
             Files.write(dir.resolve("preview.jpg"), InstagramJpeg.read(new ByteArrayInputStream(jpeg)));

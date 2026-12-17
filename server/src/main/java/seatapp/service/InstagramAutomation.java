@@ -24,7 +24,7 @@ import seatapp.entity.InstagramPost.Stage;
 import seatapp.repository.InstagramPhotoRepository;
 import seatapp.repository.InstagramPostRepository;
 
-/** 東京の正午に1日1枠。明示した場合だけ開始日の9時〜17時に各1枠。再起動しても初日は変えない。 */
+/** 東京の正午に1日1枠。明示した場合だけ初日または常駐版の最初の7暦日に毎時の枠を追加する。 */
 @Service
 public class InstagramAutomation {
     // 継続運用は limit = -1、plannedCount = 0。count は日本時間の当日分だけを返す。
@@ -56,6 +56,8 @@ public class InstagramAutomation {
     private final String photoTarget;
     @Value("${SEAT_IG_BACKGROUND:}")
     String background = "";
+    @Value("${SEAT_IG_FIRST_WEEK_HOURS:}")
+    String firstWeekHours = "";
     private final LocalDate start;
     private final List<Slot> fixedSlots;
 
@@ -120,8 +122,18 @@ public class InstagramAutomation {
         return LocalDate.ofInstant(Instant.ofEpochMilli(at), TOKYO);
     }
 
+    private boolean validWeekSetting() {
+        return firstWeekHours.isEmpty() || (HOURLY.equals(firstWeekHours) && firstDayHours.isEmpty()
+                && "publish".equals(background) && limit == CONTINUOUS);
+    }
+
+    LocalDate hourlyThrough() {
+        return start != null && validWeekSetting() && HOURLY.equals(firstWeekHours) ? start.plusDays(6) : null;
+    }
+
     // 継続運用は当日・翌日だけを作る。開始日前は初日・翌日を表示し、過ぎた枠の補完はしない。
     private List<Slot> slots(long now) {
+        if (!validWeekSetting()) return List.of();
         if (limit != CONTINUOUS || start == null) return fixedSlots;
         LocalDate today = tokyoDate(now);
         return schedule(today.isBefore(start) ? start : today, 2);
@@ -130,10 +142,13 @@ public class InstagramAutomation {
     private List<Slot> schedule(LocalDate first, int days) {
         if (first == null || (!firstDayHours.isEmpty() && !HOURLY.equals(firstDayHours))) return List.of();
         var result = new ArrayList<Slot>();
+        LocalDate through = hourlyThrough();
         for (int offset = 0; offset < days; offset++) {
             LocalDate date = first.plusDays(offset);
             int day = Math.toIntExact(date.toEpochDay() - start.toEpochDay() + 1);
-            boolean hourly = day == 1 && HOURLY.equals(firstDayHours);
+            // 無人・未起動の日も経過日数に含める。投稿実績やプロセスの起動日で期間を延ばさない。
+            boolean hourly = (day == 1 && HOURLY.equals(firstDayHours))
+                    || (through != null && day >= 1 && !date.isAfter(through));
             for (int hour = hourly ? 9 : 12; hour <= (hourly ? 17 : 12); hour++) {
                 // 正午のIDは旧バージョンと共通。途中で設定を切り替えても二重に投稿しない。
                 String key = "instagram:" + instagram.userId() + ":" + date + (hour == 12 ? "" : ":" + hour);
@@ -168,9 +183,10 @@ public class InstagramAutomation {
                 HOURLY.equals(firstDayHours) ? HOURLY : "", fixedSlots.size(), null, null);
     }
 
-    /** 読み取りだけ。期間中の最大15枠を確認し、過ぎた枠は繰り越さない。 */
+    /** 読み取りだけ。継続運用中は2日分、最大18枠だけを確認する。 */
     public Status status() {
         if (!instagram.preview().enabled()) return stopped("Instagram未接続", 0);
+        if (!validWeekSetting()) return stopped("停止中。初週の毎時投稿は常駐版の継続運用専用で、初日設定と併用できません", 0);
         if (!photoConfigValid()) return stopped("停止中。写真からの原稿作成にはCodex CLI、当日撮影、指定のテスト用投稿先が必要です", 0);
         if (!firstDayHours.isEmpty() && !HOURLY.equals(firstDayHours)) return stopped("停止中。初日の設定は空欄または9-17です", 0);
         long now = clock.millis();
@@ -285,6 +301,8 @@ public class InstagramAutomation {
         } catch (DataIntegrityViolationException otherServer) {
             return;
         }
+        InstagramWriter.PhotoDraft draft = null;
+        UUID publicPhoto = null;
         try {
             instagram.announce(row.avatar, seatId, "CHECKING");
             instagram.verify(writesFromPhoto() ? photoTarget : instagram.preview().username());
@@ -302,7 +320,8 @@ public class InstagramAutomation {
                         || photo.jpeg == null || photo.jpeg.length == 0)
                     throw new IllegalStateException();
                 jpeg = photo.jpeg;
-                caption = writer.writeFromPhoto(row.avatar, slot.day(), posts, seatId, jpeg);
+                draft = writer.writeFromPhoto(row.avatar, slot.day(), posts, seatId, jpeg);
+                caption = draft.caption();
             } else {
                 caption = writer.write(row.avatar, slot.day(), posts, seatId);
             }
@@ -313,7 +332,7 @@ public class InstagramAutomation {
             row.stage = Stage.PREPARING;
             row = history.saveAndFlush(row);
             instagram.announce(row.avatar, seatId, "PREPARING");
-            UUID publicPhoto = instagram.usesRelay() ? instagram.relayImage(jpeg) : photoId;
+            publicPhoto = instagram.usesRelay() ? instagram.relayImage(jpeg) : photoId;
             String container = instagram.prepareImage(row.avatar, caption, publicPhoto);
             if (stillCurrent != null) {
                 instagram.verify(photoTarget);
@@ -345,7 +364,13 @@ public class InstagramAutomation {
             instagram.announce(row.avatar, seatId, row.stage == Stage.SKIPPED ? "FAILED" : "UNKNOWN");
             throw failed;
         }
-        instagram.announce(row.avatar, seatId, row.stage == Stage.SKIPPED ? "FAILED" : row.stage.name());
+        // Instagramの公開結果がDBに確定した後、常駐版だけが公開済みの1枚と原稿の作成内容を共有する。
+        if (stillCurrent != null && row.stage == Stage.PUBLISHED && draft != null && publicPhoto != null) {
+            instagram.announcePublished(new InstagramOffice.Report(seatId, row.avatar, row.publishedAt,
+                    draft.observation(), draft.guidance(), row.caption, draft.instruction(), publicPhoto), clock.millis());
+        } else {
+            instagram.announce(row.avatar, seatId, row.stage == Stage.SKIPPED ? "FAILED" : row.stage.name());
+        }
         if (stillCurrent != null)
             org.slf4j.LoggerFactory.getLogger(InstagramAutomation.class).info("Instagram自動投稿の結果 {}", row.stage);
     }

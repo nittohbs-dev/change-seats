@@ -81,17 +81,21 @@ public class EventBus {
     }
 
     void social(String avatar, String kind, Long delta, Long seatId) {
-        send(avatar, kind, delta, seatId, null);
+        send(avatar, kind, delta, seatId, null, null);
+    }
+
+    void published(InstagramOffice.Report report) {
+        send(report.avatar(), "PUBLISHED", null, report.seatId(), null, report);
     }
 
     void analysis(Analysis team, String kind, Long delta) {
         if ((team.partnerSeatId() == null) != (team.partnerAvatar() == null)) return;
         if (team.partnerSeatId() != null && (team.seatId() == null || team.partnerSeatId().equals(team.seatId())
                 || !AccountService.AVATARS.contains(team.partnerAvatar()))) return;
-        send(team.avatar(), kind, delta, team.seatId(), team);
+        send(team.avatar(), kind, delta, team.seatId(), team, null);
     }
 
-    private void send(String avatar, String kind, Long delta, Long seatId, Analysis team) {
+    private void send(String avatar, String kind, Long delta, Long seatId, Analysis team, InstagramOffice.Report report) {
         if ((clients.isEmpty() && office == null) || avatar == null || !AccountService.AVATARS.contains(avatar)
                 || kind == null || !SOCIAL.contains(kind)) return;
         boolean increase = "LIKES".equals(kind) || "FOLLOWERS".equals(kind);
@@ -103,7 +107,9 @@ public class EventBus {
             broadcast(SseEmitter.event().name("office-social").data(data, MediaType.APPLICATION_JSON));
             if (office != null && seatId != null) {
                 try {
-                    office.send(avatar, seatId, kind, delta, data.partnerSeatId(), data.partnerAvatar(), data.analysisStartedAt());
+                    // 公開完了は業務記録と1件にまとめる。SSEには従来の進捗だけを流す。
+                    if (report != null) office.report(report);
+                    else office.send(avatar, seatId, kind, delta, data.partnerSeatId(), data.partnerAvatar(), data.analysisStartedAt());
                 } catch (RuntimeException ignored) {
                     log.warn("オフィスへの進捗通知を見送りました");
                 }

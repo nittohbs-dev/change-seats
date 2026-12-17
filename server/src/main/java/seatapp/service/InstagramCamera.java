@@ -22,10 +22,11 @@ import seatapp.service.InstagramOfficeClient.Worker;
 @ConditionalOnProperty(name = "seat.instagram.worker-only", havingValue = "true")
 class InstagramCamera {
     private static final int MAX = 2 * 1024 * 1024;
+    static final long LOOKBACK = Duration.ofHours(1).toMillis();
     private static final Set<String> ENV = Set.of("SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "LOCALAPPDATA",
             "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "TEMP", "TMP", "USERPROFILE", "SEAT_IG_THREE_DIR");
     private static final ObjectMapper JSON = new ObjectMapper();
-    private record Frame(Long seatId, String avatar, List<Worker> workers) {}
+    private record Frame(Long seatId, String avatar, List<Worker> workers, long fromMs, long nowMs) {}
     private final Path node;
     private final Path renderer;
 
@@ -45,9 +46,19 @@ class InstagramCamera {
     }
 
     byte[] capture(Worker actor, List<Worker> workers) throws IOException {
-        if (!workers.contains(actor)) throw new IOException();
-        byte[] request = JSON.writeValueAsBytes(new Frame(actor.seatId(), actor.avatar(), workers));
+        long now = System.currentTimeMillis();
+        return capture(actor, workers, now, now);
+    }
+
+    byte[] capture(Worker actor, List<Worker> workers, long fromMs, long nowMs) throws IOException {
+        byte[] request = frame(actor, workers, fromMs, nowMs);
         return render(command().start(), request, Duration.ofSeconds(85));
+    }
+
+    static byte[] frame(Worker actor, List<Worker> workers, long fromMs, long nowMs) throws IOException {
+        if (!workers.contains(actor) || fromMs < 0 || fromMs > nowMs || nowMs > System.currentTimeMillis()
+                || nowMs - fromMs > LOOKBACK) throw new IOException();
+        return JSON.writeValueAsBytes(new Frame(actor.seatId(), actor.avatar(), workers, fromMs, nowMs));
     }
 
     static byte[] render(Process process, byte[] request, Duration timeout) throws IOException {

@@ -34,6 +34,14 @@ public class InstagramOfficeController {
                 .header("X-Office-Nonce", headers.nonce()).build();
     }
 
+    @PostMapping(InstagramOffice.REPORT)
+    ResponseEntity<Void> report(HttpServletRequest request) throws IOException {
+        var headers = headers(request);
+        office.report(headers, request.getInputStream());
+        return ResponseEntity.noContent().cacheControl(CacheControl.noStore())
+                .header("X-Office-Nonce", headers.nonce()).build();
+    }
+
     private static InstagramOffice.Headers headers(HttpServletRequest request) {
         if (request.getQueryString() != null) throw new ApiException(403, "FORBIDDEN");
         String type = request.getContentType();

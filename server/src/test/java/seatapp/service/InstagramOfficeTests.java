@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
@@ -17,6 +18,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static seatapp.service.InstagramOffice.EVENT;
+import static seatapp.service.InstagramOffice.REPORT;
 import static seatapp.service.InstagramOffice.WORKERS;
 
 import java.nio.charset.StandardCharsets;
@@ -64,6 +66,8 @@ class InstagramOfficeTests {
     @Autowired MockMvc mvc;
     @MockitoBean SeatingRepository seating;
     @MockitoBean EventBus events;
+    @MockitoBean OfficeWorkJournal journal;
+    @MockitoBean InstagramRelay relay;
     private final RestClient.Builder builder = RestClient.builder();
     private final MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
     private final InstagramOfficeClient client = new InstagramOfficeClient(PRIVATE, Clock.systemUTC(), builder.build());
@@ -141,6 +145,60 @@ class InstagramOfficeTests {
         return post(path).contentType(MediaType.APPLICATION_JSON).content(payload)
                 .header("X-Office-Time", time).header("X-Office-Nonce", nonce)
                 .header("X-Office-Signature", Base64.getEncoder().encodeToString(signer.sign()));
+    }
+
+    @Test
+    void 業務記録は署名を確認して保存し通知には詳細を含めない() throws Exception {
+        var id = UUID.randomUUID();
+        var image = new java.awt.image.BufferedImage(1080, 1080, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        var bytes = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(image, "jpeg", bytes);
+        when(relay.photo(id)).thenReturn(java.util.Optional.of(bytes.toByteArray()));
+        var actor = worker(4, "ren", "suit");
+        when(seating.workers()).thenReturn(List.of(actor));
+        long now = System.currentTimeMillis();
+        var report = new InstagramOffice.Report(4L, "ren", now, "窓際に椅子が並ぶ。", "挨拶を短めに。",
+                "レンです。窓の先には遠くの山が見えます。", "座席や席番号を出さないこと。".repeat(30), id);
+        bridge(REPORT);
+        client.report(report);
+        var thumbnail = org.mockito.ArgumentCaptor.forClass(byte[].class);
+        var order = org.mockito.Mockito.inOrder(journal, events);
+        order.verify(journal).report(eq(4L), eq("ren"), eq(now), eq(report.observation()), eq(report.guidance()),
+                eq(report.caption()), eq(report.instruction()), thumbnail.capture());
+        order.verify(events).social("ren", "PUBLISHED", null, 4L);
+        var result = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(thumbnail.getValue()));
+        assertThat(result.getWidth()).isEqualTo(384);
+        assertThat(result.getHeight()).isEqualTo(384);
+        assertThat(thumbnail.getValue().length).isLessThanOrEqualTo(86 * 1024);
+        server.verify();
+    }
+
+    @Test
+    void 業務記録は詳細専用の経路で署名と項目と担当者の一致を要求する() throws Exception {
+        var actor = worker(1, "ren", "suit");
+        when(seating.workers()).thenReturn(List.of(actor));
+        long now = System.currentTimeMillis();
+        var id = UUID.randomUUID();
+        var good = new InstagramOffice.Report(1L, "ren", now, "窓際に椅子", "改善案", "投稿済み", "指示", id);
+        String payload = InstagramOffice.JSON.writeValueAsString(good);
+        mvc.perform(post(REPORT).contentType(MediaType.APPLICATION_JSON).content(payload)
+                .with(user("admin").roles("ADMIN")).with(csrf())).andExpect(status().isForbidden());
+        mvc.perform(signed(REPORT, payload, 0, InstagramRelayTests.KEYS)).andExpect(status().isForbidden());
+        mvc.perform(signed(EVENT, payload, 0, KEYS).with(r -> { r.setRequestURI(REPORT); return r; }))
+                .andExpect(status().isForbidden());
+        mvc.perform(signed(REPORT, payload.replace("ren", "momone"), 0, KEYS)).andExpect(status().isConflict());
+        for (String bad : List.of(
+                payload.replace("窓際に椅子", "1番席"),
+                payload.replace("窓際に椅子", "https://example.org"),
+                payload.replace("窓際に椅子", "x".repeat(601)),
+                payload.replace("窓際に椅子", "@tester"),
+                payload.replace("投稿済み", ""),
+                payload.replace("instruction", "rawLog"),
+                payload.replace(Long.toString(now), "0"),
+                payload.replace("改善案", "x".repeat(InstagramOffice.REPORT_LIMIT)))) {
+            mvc.perform(signed(REPORT, bad, 0, KEYS)).andExpect(status().isForbidden());
+        }
+        verifyNoInteractions(journal, relay, events);
     }
 
     @Test

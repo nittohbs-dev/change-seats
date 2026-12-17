@@ -9,10 +9,12 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -21,6 +23,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.function.BooleanSupplier;
@@ -43,6 +46,7 @@ class InstagramBackgroundTests {
     private final InstagramCamera camera = mock(InstagramCamera.class);
     private final InstagramAutomation automation = mock(InstagramAutomation.class);
     private final InstagramService instagram = mock(InstagramService.class);
+    private final Clock clock = mock(Clock.class);
     @TempDir Path dir;
 
     @BeforeEach
@@ -58,6 +62,19 @@ class InstagramBackgroundTests {
     private InstagramBackground job(String mode, Instant now) {
         automation.background = mode;
         return new InstagramBackground(office, camera, automation, instagram, mode, Clock.fixed(now, ZoneOffset.UTC), dir);
+    }
+
+    private InstagramBackground observing() {
+        when(clock.withZone(ZoneId.of("Asia/Tokyo"))).thenReturn(clock);
+        automation.background = "publish";
+        return new InstagramBackground(office, camera, automation, instagram, "publish", clock, dir);
+    }
+
+    private void tickAt(InstagramBackground job, long secondsFromNoon) {
+        var instant = NOON.plusSeconds(secondsFromNoon);
+        when(clock.instant()).thenReturn(instant);
+        when(clock.millis()).thenReturn(instant.toEpochMilli());
+        job.tick();
     }
 
     private void noSubmission() {
@@ -152,12 +169,82 @@ class InstagramBackgroundTests {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"2027-01-11T23:00:00Z", "2027-01-12T02:00:00Z", "2027-01-12T03:14:00Z", "2027-01-12T09:00:00Z"})
-    void 営業時間外や正午の予定より前や締切後に撮影しない(String instant) {
+    @ValueSource(strings = {"2027-01-11T23:00:00Z", "2027-01-12T01:59:59Z", "2027-01-12T03:14:00Z", "2027-01-12T09:00:00Z"})
+    void 営業時間外や観測期間前や締切後に撮影しない(String instant) {
         job("publish", Instant.parse(instant)).tick();
         verify(office, never()).workers();
         verifyNoInteractions(camera);
         noSubmission();
+    }
+
+    @Test
+    void 観測は二分以上空けて名簿だけを照会し順番を問わず最大一時間分を撮影に渡す() throws IOException {
+        var job = observing();
+        var roster = List.of(ACTOR, new Worker(8L, "ren", "none"), new Worker(9L, "shizuku", "chef"));
+        when(office.workers()).thenReturn(roster.reversed()).thenReturn(roster);
+        for (int i = -3600; i < 0; i += 30) tickAt(job, i);
+        verify(office, times(30)).workers();
+        verifyNoInteractions(camera);
+        verify(instagram, never()).verify(any());
+        verify(instagram, never()).refreshDue();
+        noSubmission();
+        long now = NOON.plusSeconds(30).toEpochMilli();
+        when(camera.capture(any(), eq(roster), anyLong(), anyLong())).thenReturn(jpeg());
+        tickAt(job, 30);
+        var actor = ArgumentCaptor.forClass(Worker.class);
+        verify(camera).capture(actor.capture(), eq(roster), eq(now - 3_600_000L), eq(now));
+        assertThat(roster).contains(actor.getValue());
+        verify(automation).receive(eq("demo"), eq(actor.getValue().avatar()), eq(actor.getValue().seatId()), eq(OPEN), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"衣装", "分身", "席", "無人", "取得失敗", "停止", "別の枠"})
+    void 観測が途切れたら同じ名簿に戻っても以前の時刻を使わない(String change) throws IOException {
+        var job = observing();
+        tickAt(job, -360);
+        switch (change) {
+            case "衣装" -> when(office.workers()).thenReturn(List.of(new Worker(7L, "nukumo", "chef"))).thenReturn(STAFF);
+            case "分身" -> when(office.workers()).thenReturn(List.of(new Worker(7L, "ren", "none"))).thenReturn(STAFF);
+            case "席" -> when(office.workers()).thenReturn(List.of(new Worker(8L, "nukumo", "none"))).thenReturn(STAFF);
+            case "無人" -> when(office.workers()).thenReturn(List.of()).thenReturn(STAFF);
+            case "取得失敗" -> when(office.workers()).thenThrow(new IllegalStateException()).thenReturn(STAFF);
+            case "停止" -> Files.createFile(dir.resolve("STOP"));
+            case "別の枠" -> {
+                var original = automation.status();
+                when(automation.status()).thenReturn(new InstagramAutomation.Status(true, "", NOON.toEpochMilli(),
+                        -1, 0, null, null, false, true, "", 0, OPEN + 1, NOON.plusSeconds(840).toEpochMilli()))
+                        .thenReturn(original);
+            }
+        }
+        tickAt(job, -240);
+        if (change.equals("停止")) Files.delete(dir.resolve("STOP"));
+        tickAt(job, -120);
+        when(camera.capture(eq(ACTOR), eq(STAFF), anyLong(), anyLong())).thenReturn(jpeg());
+        tickAt(job, 0);
+        verify(camera).capture(ACTOR, STAFF, NOON.minusSeconds(120).toEpochMilli(), NOON.toEpochMilli());
+    }
+
+    @Test
+    void スリープ相当の空白をまたぐ場合は撮影時点だけを使う() throws IOException {
+        var job = observing();
+        tickAt(job, -181);
+        when(camera.capture(ACTOR, STAFF)).thenReturn(jpeg());
+        tickAt(job, 0);
+        verify(camera).capture(ACTOR, STAFF);
+        verify(camera, never()).capture(any(), any(), anyLong(), anyLong());
+    }
+
+    @Test
+    void 撮影要求は席と分身と衣装と観測時刻に絞り未来や一時間を超す期間を拒否する() throws IOException {
+        long now = System.currentTimeMillis();
+        var frame = new ObjectMapper().readTree(InstagramCamera.frame(ACTOR, STAFF, now, now));
+        assertThat(frame.size()).isEqualTo(5);
+        assertThat(frame.path("fromMs").asLong()).isEqualTo(now);
+        assertThat(frame.path("nowMs").asLong()).isEqualTo(now);
+        assertThat(frame.path("workers").get(0).size()).isEqualTo(3);
+        assertThatThrownBy(() -> InstagramCamera.frame(ACTOR, STAFF, now + 1, now)).isInstanceOf(IOException.class);
+        assertThatThrownBy(() -> InstagramCamera.frame(ACTOR, STAFF, now, now + 60_000)).isInstanceOf(IOException.class);
+        assertThatThrownBy(() -> InstagramCamera.frame(ACTOR, STAFF, now - 3_600_001L, now)).isInstanceOf(IOException.class);
     }
 
     @Test

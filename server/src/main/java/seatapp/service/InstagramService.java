@@ -178,6 +178,19 @@ public class InstagramService {
         } catch (RuntimeException ignored) { }
     }
 
+    void announcePublished(InstagramOffice.Report report, long now) {
+        // 送信に適さないメモ等があるときは従来の定型通知のみ。通知の失敗は公開処理に戻さない。
+        if (office == null || !report.valid(now)) {
+            announce(report.avatar(), report.seatId(), "PUBLISHED");
+            return;
+        }
+        try {
+            events.published(report);
+        } catch (RuntimeException ignored) {
+            log.warn("オフィスへの公開済み業務記録の通知を見送りました");
+        }
+    }
+
     private void announce(EventBus.Analysis team, String kind, Long delta) {
         try {
             events.analysis(team, kind, delta);

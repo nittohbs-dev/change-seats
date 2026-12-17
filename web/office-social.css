@@ -204,3 +204,64 @@
 @media (max-height: 530px) {
   .ig-job:has(.ig-card:not([hidden])) { inset: 6px auto 6px 6px; width: min(332px, 100% - 64px); height: auto; }
 }
+
+/* 分身を選んでいる間だけ表示する Instagram 業務履歴・プロフィール */
+.office-profile.office-work:not([hidden]) {
+  display: flex; flex-direction: column; z-index: 4;
+  inset: 10px auto auto 10px; width: min(368px, calc(100% - 76px)); max-height: calc(100% - 20px);
+  overflow: hidden; border: 0; border-radius: 15px; padding: 0;
+  box-shadow: 0 8px 30px #122f3f35, 0 1px 5px #132d351f;
+  color: #172f3c; font-size: 13px;
+}
+.office-work button { border: 0; font-size: 13px; font-weight: 700; border-radius: 0; padding: 8px 4px; color: inherit; }
+.office-work :focus-visible { outline: 2px solid #20ab98; outline-offset: -2px; }
+.ow-head, .ow-tabs { flex: none; display: flex; align-items: center; gap: 11px; padding: 11px 15px; }
+.ow-head { background: #133944; color: white; }
+.ow-head .ig-avatar { box-shadow: 0 0 0 2px #ffffff38; }
+.ow-head b { font-size: 17px; }
+.ow-head small { display: block; font-size: 11px; color: #a9eada; font-weight: 600; }
+.office-work .ow-head .close { position: static; margin-left: auto; background: transparent; color: #fff; font-size: 23px; padding: 0; width: 34px; height: 34px; border-radius: 50%; }
+.office-work .ow-head .close:hover { background: #ffffff1f; }
+.ow-tabs { padding-block: 0; gap: 14px; border-bottom: 1px solid #dce6e7; }
+.ow-tabs button { color: #526873; border-bottom: 3px solid transparent; }
+.ow-tabs button[aria-pressed="true"] { color: #07665f; border-color: #0e8d78; }
+.ow-tabs .ow-refresh { margin-left: auto; font-size: 12px; color: #07665f; }
+.ow-refresh:hover { text-decoration: underline; }
+.ow-notice:not(:empty) { margin: 12px 15px; }
+.ow-main { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; min-height: 0; }
+.office-work .ow-person { padding: 12px 16px; }
+.ow-day { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px; padding: 6px 16px; font-weight: 700; font-size: 12px; color: #536d78; background: #f2f6f7; }
+.ow-day small { font-weight: 400; font-size: 11px; }
+.ow-entry { display: flex; gap: 12px; padding: 7px 14px; line-height: 1.5; }
+.ow-entry time { display: flex; align-items: center; align-self: start; gap: 6px; font-variant-numeric: tabular-nums; font-size: 12px; color: #536d78; padding-top: 1px; }
+.ow-entry time::before { content: ''; width: 6px; height: 6px; background: #adbfca; border-radius: 50%; }
+.ow-entry.active, .ow-entry:has(+ .ow-detail) { color: #07665f; font-weight: 700; }
+.ow-entry.warning { color: #a44017; }
+.ow-entry.active time::before, .ow-entry:has(+ .ow-detail) time::before { background: #0e8d78; }
+.ow-entry.active time::before { box-shadow: 0 0 0 3px #dbf2ec; }
+.ow-entry.warning time::before { background: #cb6234; }
+.ow-muted { color: #526873; display: block; font-size: 12px; font-weight: 400; }
+.ow-detail { border: 1px solid #dce6e7; border-radius: 10px; margin: 0 12px 10px; }
+.ow-detail summary { cursor: pointer; padding: 9px 11px; font-weight: 700; font-size: 12px; background: #edf8f5; color: #07665f; border-radius: 10px; }
+.ow-detail[open] > summary { border-radius: 10px 10px 0 0; }
+.ow-report { padding: 11px 12px; line-height: 1.65; display: flow-root; }
+.ow-report b { font-size: 12px; color: #315660; }
+.ow-report p { margin: 3px 0 10px; white-space: pre-wrap; }
+.ow-report p:last-child { margin-bottom: 0; }
+.ow-report .ow-caption { display: block; clear: both; }
+.office-work .ow-zoom { background: #eef4f5; padding: 0; width: 35%; float: left; margin: 0 12px 8px 0; border-radius: 8px; cursor: zoom-in; }
+.ow-zoom img { display: block; aspect-ratio: 1; width: 100%; border-radius: 8px; }
+.ow-zoom.expanded { width: 100%; float: none; cursor: zoom-out; }
+.ow-instruction summary { padding: 4px 0; background: none; }
+.ow-instruction p { color: #526873; font-size: 12px; }
+.ow-empty { text-align: center; padding: 26px 22px; }
+.ow-empty p { margin: 8px 0 0; color: #526873; }
+@media (max-width: 650px) and (min-height: 531px) {
+  .office-profile.office-work:not([hidden]) { inset: auto 8px 8px; width: auto; max-height: 76%; }
+}
+@media (max-height: 530px), (max-width: 480px) {
+  .ow-head { padding-block: 6px; }
+  .ow-head b { font-size: 15px; }
+  .ow-head .ig-avatar { width: 34px; height: 34px; }
+  .ow-tabs { padding-inline: 10px; gap: 6px; }
+}

@@ -1,0 +1,286 @@
+import { AVATARS } from './office-avatar.js';
+import { messageFor } from './office-activity.js';
+
+// InstancedMesh の instanceId は着席者の入れ替わりやポーズで変わる。
+// 押した瞬間だけ、表示中の各部品の行列と共有メッシュを組み合わせて判定する。
+export function onAvatarClick(THREE, canvas, camera, figures, obstacles, open, enabled) {
+  const ray = new THREE.Raycaster();
+  const mesh = new THREE.Mesh();
+  let tap, hit;
+  function pick(x, y) {
+    const box = canvas.getBoundingClientRect();
+    ray.setFromCamera(new THREE.Vector2((x - box.left) * 2 / box.width - 1, 1 - (y - box.top) * 2 / box.height), camera);
+    ray.near = camera.near;
+    ray.far = camera.far;
+    let seat;
+    const hits = [];
+    for (const [id, f] of figures) {
+      f.root.traverseVisible(node => {
+        if (node.batch) {
+          mesh.geometry = node.batch.geometry;
+          mesh.material = node.batch.material;
+          mesh.matrixWorld.copy(node.matrixWorld);
+          mesh.raycast(ray, hits);
+        } else if (node.isSkinnedMesh) {
+          // レンの手足がポーズで動いた後の範囲を使う。
+          node.computeBoundingSphere();
+          node.raycast(ray, hits);
+        }
+      });
+      for (const h of hits) {
+        if (h.distance < ray.far) { ray.far = h.distance; seat = id; }
+      }
+      hits.length = 0;
+    }
+    if (!seat) return;
+    // 壁や机の向こうを誤って選択しない。透明なガラス越しなら選べる。
+    for (const root of obstacles) {
+      root.traverseVisible(o => {
+        if (o.isMesh && !(o.material.transparent && o.material.opacity < 0.5)) o.raycast(ray, hits);
+      });
+      if (hits.length) return;
+    }
+    return seat;
+  }
+  canvas.addEventListener('pointerdown', e => {
+    hit = false;
+    tap = e.isPrimary && e.button === 0 && enabled() ? e : null;
+  });
+  function moved(e) {
+    if (tap && (tap.pointerId !== e.pointerId || Math.hypot(e.clientX - tap.clientX, e.clientY - tap.clientY) > 6)) tap = null;
+  }
+  canvas.addEventListener('pointermove', moved);
+  canvas.addEventListener('pointercancel', () => { tap = null; });
+  canvas.addEventListener('pointerup', e => {
+    moved(e);
+    if (!tap) return;
+    tap = null;
+    if (!enabled()) return;
+    hit = pick(e.clientX, e.clientY);
+    if (hit) open(hit);
+  });
+  canvas.addEventListener('dblclick', e => { if (hit) e.stopImmediatePropagation(); }, true);
+}
+
+function el(tag, cls, text) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text != null) node.textContent = text;
+  return node;
+}
+function button(cls, label, action) {
+  const b = el('button', cls, label);
+  b.type = 'button';
+  b.onclick = action;
+  return b;
+}
+
+const day = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'long', day: 'numeric' });
+const time = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', timeStyle: 'medium', hourCycle: 'h23' });
+const actor = id => AVATARS.find(a => a.id === id);
+const starts = {
+  CHECKING: '投稿先の確認を開始', WRITING: '投稿文の作成を開始', CODEX_ANALYZING: 'Codexが写真の分析を開始',
+  PREPARING: '写真の準備を開始', PUBLISHING: 'Instagramへの投稿を開始', ANALYZING: '投稿への反応の分析を開始',
+};
+
+export function workEventFor(event, member) {
+  return !!event && ((event.seatId === member.deskId && event.avatar === member.character) ||
+    (event.partnerSeatId === member.deskId && event.partnerAvatar === member.character));
+}
+
+export function workTimeline(result, member) {
+  if (!result || result.avatar !== member.character || result.since !== member.since || !Array.isArray(result.items)) return null;
+  return result.items.filter(item => item && typeof item.id === 'string' && Number.isSafeInteger(item.at)
+    && Number.isFinite(new Date(item.at).getTime()) && messageFor(item.kind, item.delta)).sort((a, b) => b.at - a.at);
+}
+
+function report(row, seatId) {
+  const content = el('div', 'ow-report');
+  if (row.photo === true && /^[a-zA-Z0-9-]+$/.test(row.id)) {
+    const img = el('img');
+    img.alt = 'Instagramに投稿したオフィスの写真';
+    const zoom = button('ow-zoom', '', () => {
+      const zoomed = zoom.classList.toggle('expanded');
+      zoom.setAttribute('aria-label', zoomed ? '写真を縮小' : '写真を拡大');
+    });
+    zoom.setAttribute('aria-label', '写真を拡大');
+    img.onerror = () => zoom.replaceWith(el('small', 'ow-muted', '写真を読み込めませんでした'));
+    img.src = '/api/seats/' + seatId + '/work/' + row.id + '/photo.jpg';
+    zoom.append(img);
+    content.append(zoom);
+  }
+  if (row.observation) content.append(el('b', '', 'Codexの写真分析'), el('p', '', row.observation));
+  if (row.caption) content.append(el('b', 'ow-caption', '投稿した文章'), el('p', '', row.caption));
+  if (row.guidance) content.append(el('b', '', '原稿作成の方針'), el('p', '', row.guidance));
+  if (row.instruction) {
+    const instruction = el('details', 'ow-instruction');
+    instruction.append(el('summary', '', 'Codexへの指示'), el('p', '', row.instruction));
+    content.append(instruction);
+  }
+  return content;
+}
+
+function profile(p) {
+  const article = el('div', 'ow-person');
+  const dl = el('dl');
+  dl.append(el('dt', '', '現状の個人の課題'), el('dd', '', p.issue || '（未入力）'),
+    el('dt', '', '課題解決にむけて取り組んでいること'), el('dd', '', p.effort || '（未入力）'));
+  article.append(el('div', 'name', p.name || '（名前なし）'), dl);
+  return article;
+}
+
+// 実運用のログだけを表示。撮影テスト、模擬投稿や画面上の当番の演出は履歴に混ぜない。
+export function openOfficePanel(panel, member, { fetchWork, fetchPerson }, close, now) {
+  const { deskId } = member;
+  const who = actor(member.character);
+  const exit = button('close', '×', close);
+  exit.setAttribute('aria-label', '閉じる');
+  const main = el('div', 'ow-main');
+  const notice = el('div', 'ow-notice');
+  notice.setAttribute('role', 'status');
+  const history = button('', '業務履歴', () => select(true));
+  const person = button('', 'プロフィール', () => select(false));
+  const refresh = button('ow-refresh', '更新', () => load());
+  const tabs = el('div', 'ow-tabs');
+  const head = el('div', 'ow-head');
+  panel.classList.toggle('office-work', !!fetchWork);
+  if (fetchWork) {
+    const avatar = el('i', 'ig-avatar');
+    avatar.style.backgroundPositionX = AVATARS.indexOf(who) * 100 / (AVATARS.length - 1) + '%';
+    const title = el('div');
+    title.append(el('b', '', who.name), el('small', '', 'Instagram 運用'));
+    head.append(avatar, title, exit);
+    tabs.append(history, person, refresh);
+    panel.replaceChildren(head, tabs, notice, main);
+  } else panel.replaceChildren(exit, notice, main);
+
+  let request, updateTimer, statusTimer, disposed = false;
+  let showingWork;
+  function timeline(items) {
+    clearTimeout(statusTimer);
+    if (!items.length) {
+      const empty = el('div', 'ow-empty');
+      empty.append(el('b', '', '業務履歴はまだありません'),
+        el('p', '', who.name + 'が投稿や分析を担当すると、ここに記録が残ります。'));
+      main.replaceChildren(empty);
+      return;
+    }
+    // 通知が続いても同じ写真は取り直さず、利用者が開いた詳細を維持する。
+    const reports = new Map([...main.querySelectorAll('.ow-detail')].map(d => [d.dataset.id, d]));
+    const list = el('div', 'ow-timeline');
+    let date;
+    let firstReport = true;
+    for (const item of items) {
+      const d = day.format(item.at);
+      if (d !== date) {
+        const header = el('div', 'ow-day', d);
+        if (!date) header.append(el('small', '', '過去30日・最新60件まで'));
+        list.append(header);
+        date = d;
+      }
+      const entry = el('div', 'ow-entry');
+      const label = starts[item.kind] || messageFor(item.kind, item.delta);
+      const text = el('div', 'ow-text', label);
+      if (item.partnerAvatar && actor(item.partnerAvatar))
+        text.append(el('small', 'ow-muted', actor(item.partnerAvatar).name + 'と共同で担当'));
+      entry.append(el('time', '', time.format(item.at)), text);
+      if (item.kind === 'FAILED' || item.kind === 'UNKNOWN') entry.classList.add('warning');
+      const expires = item.at + 120000 - now();
+      if (item === items[0] && starts[item.kind] && expires > 0) {
+        entry.classList.add('active');
+        text.firstChild.textContent = messageFor(item.kind, item.delta);
+        statusTimer = setTimeout(() => {
+          text.firstChild.textContent = label;
+          entry.classList.remove('active');
+        }, expires);
+      }
+      list.append(entry);
+      if (item.kind !== 'PUBLISHED' ||
+          !(item.photo || item.caption || item.observation || item.instruction || item.guidance)) continue;
+      // 最新の成果物だけを開く。過去の写真は各行を開いたときに初めて取得する。
+      if (reports.has(item.id)) {
+        list.append(reports.get(item.id));
+        firstReport = false;
+        continue;
+      }
+      const detail = el('details', 'ow-detail');
+      detail.dataset.id = item.id;
+      detail.append(el('summary', '', '投稿とCodexの処理内容'));
+      const ensureReport = () => {
+        if (detail.open && !detail.querySelector('.ow-report')) detail.append(report(item, deskId));
+      };
+      detail.open = firstReport;
+      firstReport = false;
+      ensureReport();
+      detail.ontoggle = () => {
+        if (!panel.contains(detail)) return;
+        ensureReport();
+      };
+      list.append(detail);
+    }
+    main.replaceChildren(list);
+  }
+
+  function select(work) {
+    if (showingWork === work) return;
+    showingWork = work;
+    clearTimeout(updateTimer);
+    clearTimeout(statusTimer);
+    refresh.hidden = !work;
+    history.setAttribute('aria-pressed', work);
+    person.setAttribute('aria-pressed', !work);
+    main.replaceChildren();
+    main.scrollTop = 0;
+    load();
+  }
+
+  async function load() {
+    if (disposed) return;
+    clearTimeout(updateTimer);
+    request?.abort();
+    const { signal } = request = new AbortController();
+    refresh.disabled = true;
+    notice.textContent = main.firstChild ? '' : '読み込み中…';
+    try {
+      const data = await (showingWork ? fetchWork : fetchPerson)(deskId, signal);
+      if (signal.aborted) return;
+      notice.textContent = '';
+      if (!showingWork) return main.replaceChildren(profile(data));
+      const items = workTimeline(data, member);
+      if (!items) {
+        main.replaceChildren();
+        notice.textContent = '座席の情報が変わりました。分身を選び直してください。';
+        return;
+      }
+      timeline(items);
+    } catch (err) {
+      if (signal.aborted) return;
+      if (['EMPTY', 'IG-NOT-FOUND', 'AUTH'].includes(err?.error)) main.replaceChildren();
+      notice.textContent = showingWork ? '業務履歴を取得できませんでした。「更新」で再試行できます。'
+        : err?.message || 'プロフィールを取得できませんでした';
+    } finally {
+      if (!signal.aborted) refresh.disabled = false;
+    }
+  }
+  select(!!fetchWork);
+
+  // 再表示時に一度だけ取得し直す。閉じたときや別タブ表示中は通信しない。
+  function refreshHistory() {
+    if (!showingWork || document.hidden) return;
+    clearTimeout(updateTimer);
+    updateTimer = setTimeout(load, 250);
+  }
+  if (fetchWork) document.addEventListener('visibilitychange', refreshHistory);
+  return {
+    notify(event) {
+      if (workEventFor(event, member)) refreshHistory();
+    },
+    dispose() {
+      document.removeEventListener('visibilitychange', refreshHistory);
+      disposed = true;
+      request?.abort();
+      clearTimeout(updateTimer);
+      clearTimeout(statusTimer);
+    },
+  };
+}

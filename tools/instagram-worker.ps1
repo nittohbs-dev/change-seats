@@ -17,6 +17,10 @@ if ($settings.mode -cnotin @('preview','publish')) { throw 'Choose preview or pu
 if ($settings.mode -ceq 'publish') {
     if ($settings.username -cnotmatch '^[a-zA-Z0-9_.]{1,30}$' -or $settings.accountId -notmatch '^[0-9]{1,32}$') { throw 'Invalid target.' }
     [void][DateTime]::ParseExact($settings.start,'yyyy-MM-dd',[cultureinfo]::InvariantCulture)
+    if ($settings.PSObject.Properties['hourlyFirstWeekFrom'] -and
+        ($settings.hourlyFirstWeekFrom -cne $settings.start -or $settings.PSObject.Properties['hourlyOn'])) {
+        throw 'The hourly week must match the original start date and cannot overlap a first-day setting.'
+    }
 }
 $startup = [Environment]::GetFolderPath('Startup')
 $shortcut = Join-Path $startup 'NBS Virtual Office Instagram.lnk'
@@ -125,6 +129,11 @@ try {
         $vars['SEAT_IG_CODEX_PHOTO'] = $settings.username
         $vars['SEAT_IG_AUTO_START'] = $settings.start
         $vars['SEAT_IG_AUTO_LIMIT'] = 'continuous'
+        if ($settings.PSObject.Properties['hourlyFirstWeekFrom']) {
+            $vars['SEAT_IG_FIRST_WEEK_HOURS'] = '9-17'
+        } elseif ($settings.PSObject.Properties['hourlyOn'] -and $settings.hourlyOn -ceq $settings.start) {
+            $vars['SEAT_IG_FIRST_DAY_HOURS'] = '9-17'
+        }
         $vars['SEAT_IG_TEST_TOKEN'] = Read-OfficeSecret $settings.token
         $vars['SEAT_IG_RELAY_PRIVATE_KEY'] = Read-OfficeSecret $settings.photoKey
     }

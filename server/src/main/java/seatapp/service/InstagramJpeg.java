@@ -1,5 +1,7 @@
 package seatapp.service;
 
+import java.awt.RenderingHints;
+import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -32,6 +34,33 @@ final class InstagramJpeg {
             }
         } catch (IOException | RuntimeException e) {
             throw invalid();
+        } finally {
+            reader.dispose();
+        }
+    }
+
+    // 一時配信サービスが形式・寸法を検査済みのJPEGだけを縮小する。失敗時も本文は残す。
+    static byte[] thumbnail(byte[] validated) {
+        var reader = ImageIO.getImageReadersByFormatName("jpeg").next();
+        try (var input = new MemoryCacheImageInputStream(new ByteArrayInputStream(validated));
+             var bytes = new ByteArrayOutputStream();
+             var output = new MemoryCacheImageOutputStream(bytes)) {
+            reader.setInput(input, true, true);
+            var image = reader.read(0);
+            double scale = Math.min(1, 384.0 / Math.max(image.getWidth(), image.getHeight()));
+            var preview = new BufferedImage((int) Math.round(image.getWidth() * scale),
+                    (int) Math.round(image.getHeight() * scale), BufferedImage.TYPE_INT_RGB);
+            var g = preview.createGraphics();
+            try {
+                g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+                g.drawImage(image, 0, 0, preview.getWidth(), preview.getHeight(), null);
+            } finally {
+                g.dispose();
+            }
+            if (!ImageIO.write(preview, "jpeg", output) || bytes.size() > 86 * 1024) return null;
+            return bytes.toByteArray();
+        } catch (IOException | RuntimeException e) {
+            return null;
         } finally {
             reader.dispose();
         }

@@ -49,7 +49,7 @@ function csrfToken() {
   return m ? decodeURIComponent(m[1]) : '';
 }
 
-async function serverApi(url, { method = 'GET', data } = {}) {
+async function serverApi(url, { method = 'GET', data, signal } = {}) {
   let res;
   try {
     const headers = {};
@@ -59,6 +59,7 @@ async function serverApi(url, { method = 'GET', data } = {}) {
     res = await fetch('/api' + url, {
       method,
       headers,
+      signal,
       body: binary ? data : data ? new URLSearchParams(data) : undefined,
     });
   } catch {
@@ -135,15 +136,16 @@ function fail(el) {
 /**
  * 3Dの座席配置図を container に作る（office-view.js を読み込む）。
  * 戻り値の update(seatMap) に /api/seat-map の結果を渡すと、着席者の模型と名前が更新される。
- * 名前を押すとプロフィール（/api/seats/{id}/person）を表示する。
+ * 分身や名前を押すと、実運用の業務履歴とプロフィールを確認できる。
  */
 async function createSeatMap(container, { admin = false } = {}) {
   container.replaceChildren(el('div', 'office-loading', '座席配置図を読み込み中…'));
   try {
     const { createOfficeView } = await import('/static/office-view.js');
+    const server = await backendReady === 'server';
     return await createOfficeView(container, {
       // 管理画面だけが当日分の撮影と運用状況の確認を行う。公開はサーバーの定期処理に任せる。
-      instagram: admin && await backendReady === 'server' ? {
+      instagram: admin && server ? {
         preview: () => api('/admin/instagram'),
         automation: () => api('/admin/instagram/automation'),
         photo: (info, jpeg) => api('/admin/instagram/photo?' + new URLSearchParams(info),
@@ -151,7 +153,8 @@ async function createSeatMap(container, { admin = false } = {}) {
         verify: (data) => api('/admin/instagram/verify', { method: 'POST', data }),
         posts: () => api('/admin/instagram/posts'),
       } : null,
-      fetchPerson: (id) => api(`/seats/${id}/person`),
+      fetchPerson: (id, signal) => api(`/seats/${id}/person`, { signal }),
+      fetchWork: server ? (id, signal) => api(`/seats/${id}/work`, { signal }) : null,
       startKaiju: () => api('/kaiju', { method: 'POST' }),   // 怪獣ボタン（押せる人にだけ、ボタンが出る）
     });
   } catch (e) {

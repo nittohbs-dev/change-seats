@@ -1,7 +1,7 @@
 // オフィスの3D座席配置図（Three.js）
 // - office.glb（Blenderの office.blend から書き出し）を表示する
 // - 席の位置・向き・座面の高さは office-seats.json（同じく書き出し）を使う
-// - 着席者の分身（簡単な人型）が、決まったルートを歩いて席に戻る。頭上に名前を出し、押すとプロフィールを表示する
+// - 着席者の分身が決まったルートを歩いて席に戻る。分身か名前を押すと業務履歴・プロフィールを表示する
 //   動きは office-nav.js が「サーバーの時刻」から計算するので、全端末で同じ動きになる
 // - 左下のボタンで別の部屋へ移れる（yogibo部屋：yogibo.blend のランニングマシン ＋ Meshy_AI_Office_T_Pose_Running.glb の走る人）
 // - ドラッグで回転、右ドラッグ／2本指で移動、ホイール／ピンチで拡大縮小。ボタンと矢印キーでも操作できる
@@ -27,6 +27,7 @@ import { createDiscussion } from '/static/office-discussion.js';
 import { createRoutine } from '/static/office-routine.js';
 import { createWindowView, windowView } from '/static/office-himeji.js';
 import { createInstagramTask } from '/static/office-instagram.js';
+import { openOfficePanel, onAvatarClick } from '/static/office-work.js';
 
 // 家具の色（モデルにマテリアルがないので、名前の種類で塗り分ける）
 const COLORS = {
@@ -46,6 +47,7 @@ const ROOMS = [
 /**
  * container に3Dの座席配置図を作る。
  * opts.fetchPerson(seatId) … 名前を押した時にプロフィールを取得する関数（{name, issue, effort} を返す）
+ * opts.fetchWork(seatId, signal) … 署名済みの実運用の履歴だけを取得する。デモ版は省略。
  * opts.deskPhoto … バックグラウンド撮影専用。座席のスナップショットを受け取り、JPEGのBlobを返す。
  * 戻り値の update(seatMap) に /api/seat-map の結果を渡すと、着席者の模型を更新する。
  */
@@ -218,7 +220,8 @@ export async function createOfficeView(container, opts = {}) {
       invalidate();
     } else flyTo(destination, 850);
   }
-  const hint = el('div', 'office-hint', 'ドラッグ：回転　右ドラッグ／2本指：移動　ホイール／ピンチ：拡大縮小　ダブルクリック：その場所へ移動');
+  const hint = el('div', 'office-hint', (opts.fetchWork ? 'キャラを押すと業務履歴を表示　' : '') +
+    'ドラッグ：回転　右ドラッグ／2本指：移動　ホイール／ピンチ：拡大縮小　ダブルクリック：その場所へ移動');
   // 対戦の案内と結果は全員に、怪獣ボタンは権限がある人にだけ見せる。
   const result = el('div', 'office-battle');
   result.setAttribute('role', 'status');
@@ -290,6 +293,8 @@ export async function createOfficeView(container, opts = {}) {
   container.tabIndex = 0;
   container.addEventListener('keydown', (e) => {
     if (e.target.closest('.ig-job')) return;
+    if (e.key === 'Escape' && panelSeat != null) closeProfile();
+    if (e.target.closest('.office-profile')) return;
     const k = { ArrowUp: [0, 1], ArrowDown: [0, -1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key];
     if (k) { e.preventDefault(); pan(...k); }
     if (e.key === '+' || e.key === ';') zoom(0.7);
@@ -307,44 +312,42 @@ export async function createOfficeView(container, opts = {}) {
     flyTo({ target: controls.target.clone().add(move), position: camera.position.clone().add(move).lerp(hit.point, 0.35) });
   });
 
-  // ---- プロフィールの小ウィンドウ（オフィスのみ） ----
+  // ---- 業務履歴・プロフィール（オフィスのみ） ----
   const panel = el('div', 'office-profile');
   panel.hidden = true;
   container.append(panel);
   let panelSeat = null;
+  let openPanel = null;
   function closeProfile() {
+    openPanel?.dispose();
+    openPanel = null;
+    panel.replaceChildren();
     panel.hidden = true;
     panelSeat = null;
     for (const f of figures.values()) f.label.element.classList.remove('selected');
   }
-  async function openProfile(seatId) {
+  function openProfile(seatId) {
+    const member = figures.get(seatId);
+    if (!member || room !== office || switching) return;
     instagram.minimize();
     leaveWindow();
     closeProfile();
     panelSeat = seatId;
-    figures.get(seatId)?.label.element.classList.add('selected');
-    const close = el('button', 'close', '×');
-    close.type = 'button';
-    close.setAttribute('aria-label', '閉じる');
-    close.addEventListener('click', closeProfile);
-    panel.replaceChildren(close, el('div', 'name', '読み込み中…'));
+    member.label.element.classList.add('selected');
     panel.hidden = false;
+    openPanel = openOfficePanel(panel, member, opts, closeProfile, () => Date.now() + clockOffset);
     // 押した人に視点を寄せる
-    const at = figures.get(seatId)?.root.position ?? seats.get(seatId).pos;
+    const at = member.root.position;
     const off = camera.position.clone().sub(controls.target);
     const dist = Math.min(off.length(), office.span * 0.35);
-    flyTo({ target: at.clone().setY(0), position: at.clone().setY(0).add(off.setLength(dist)) });
-    try {
-      const p = await opts.fetchPerson(seatId);
-      if (panelSeat !== seatId) return;
-      const dl = el('dl');
-      dl.append(el('dt', null, '現状の個人の課題'), el('dd', null, p.issue || '（未入力）'),
-                el('dt', null, '課題解決にむけて取り組んでいること'), el('dd', null, p.effort || '（未入力）'));
-      panel.replaceChildren(close, el('div', 'name', p.name || '（名前なし）'), dl);
-    } catch (e) {
-      if (panelSeat !== seatId) return;
-      panel.replaceChildren(close, el('div', 'name', e?.message || 'プロフィールを取得できませんでした'));
+    const target = at.clone().setY(0);
+    if (opts.fetchWork && container.clientWidth > 650) {
+      // 左側のカードの分だけ、分身が右寄りに見えるようにする。
+      target.y = 0.9 * k;
+      const shift = dist * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * panel.offsetWidth / container.clientHeight;
+      target.addScaledVector(new THREE.Vector3(off.z, 0, -off.x).normalize(), -shift);
     }
+    flyTo({ target, position: target.clone().add(off.setLength(dist)) });
   }
 
   // ---- 分身（オフィスの着席者） ----
@@ -429,14 +432,19 @@ export async function createOfficeView(container, opts = {}) {
   };
 
   // 通常のカメラや画面の大きさを変えず、分身の現在の視線で3D部分だけを1枚撮る。
-  async function capture(member) {
+  async function capture(member, shot = null) {
     const size = 1080;
-    const lens = new THREE.PerspectiveCamera(73, 1, 0.025 * k, camera.far);
+    const lens = new THREE.PerspectiveCamera(shot?.fov ?? 73, 1, 0.025 * k, camera.far);
     function aim() {
       if (!running || switching || room !== office || !result.hidden || renderer.getContext().isContextLost() ||
           !member || ![...figures.values()].includes(member) || !member.root.visible ||
           member.lids.visible || member.anger.visible || member.battling) {
         throw new Error('今はこの分身の視点で撮影できません。');
+      }
+      if (shot) {
+        lens.position.copy(shot.position);
+        lens.lookAt(shot.target);
+        return;
       }
       const forward = member.eyes.getWorldDirection(new THREE.Vector3());
       member.eyes.getWorldPosition(lens.position);
@@ -840,7 +848,7 @@ export async function createOfficeView(container, opts = {}) {
       const name = (s.state === 'mine' ? '自分：' : '') + (s.name || s.initial || '');
       if (tag.textContent !== name) {
         tag.textContent = name;
-        tag.setAttribute('aria-label', (s.name || '着席者') + 'のプロフィールを表示');
+        tag.setAttribute('aria-label', (s.name || '着席者') + (opts.fetchWork ? 'の業務履歴とプロフィールを表示' : 'のプロフィールを表示'));
       }
     }
     instagram.refreshRoster();
@@ -888,7 +896,7 @@ export async function createOfficeView(container, opts = {}) {
   }
   fitRoom(office);
   if (opts.deskPhoto) {
-    // 画面を開かず、AWSの座席とキャラを机に配置した1フレームだけを描く。
+    // 常駐版だけで構図を探す。通常の3D画面の読み込みや描画には影響させない。
     // レンの読込失敗時は代役で公開しない。氏名・プロフィール・操作UIは撮影に使わない。
     const { seatId, avatar, seats: roster } = opts.deskPhoto;
     await update({ seats: roster });
@@ -896,9 +904,14 @@ export async function createOfficeView(container, opts = {}) {
     if (!member || member.character !== avatar || figures.size !== roster.length ||
         [...figures.values()].some(f => f.character === 'ren' && !f.sync)) throw new Error('撮影対象を確認できません。');
     running = true;
-    return capture(member);
+    const { composeOfficePhoto } = await import('/static/office-photo-frame.js');
+    const shot = composeOfficePhoto({ THREE, k, nav, seatedList, figures, applyPose, officeModel,
+      laptopGroup, scene: office.scene, photo: opts.deskPhoto });
+    return capture(member, shot);
   }
   jumpTo({ target: office.center.clone(), position: office.center.clone().add(new THREE.Vector3(0, office.span, -office.span)) });
+  onAvatarClick(THREE, renderer.domElement, camera, figures, [officeModel, laptopGroup], openProfile,
+    () => room === office && !switching && result.hidden);
   new ResizeObserver(resize).observe(container);
   new IntersectionObserver((entries) => {
     inView = entries.at(-1).isIntersecting;
@@ -1070,7 +1083,10 @@ export async function createOfficeView(container, opts = {}) {
   controls.addEventListener('start', () => { flight = priorView = beforeTask = null; });
 
   return { update, openProfile, closeProfile, switchRoom, seatCount: seats.size, nav,
-    socialActivity: (event) => instagram.receive(event, Date.now() + clockOffset) };
+    socialActivity(event) {
+      instagram.receive(event, Date.now() + clockOffset);
+      openPanel?.notify(event);
+    } };
 }
 
 // キャンバスと一緒に、名前・プロフィール・操作ボタンも全画面にする。

@@ -225,8 +225,13 @@ class InstagramWriterTests {
             return process;
         }, Duration.ofSeconds(3));
         var past = sample(1, 24, 42, 2L, "private-history?\n高橋です。");
-        String text = codex.writeFromPhoto("nukumo", 2, List.of(past), 314159L, jpeg);
-        assertThat(text).isEqualTo("ぬくもです。\n" + BODY + "\n\n#バーチャルオフィス #ぬくも");
+        var draft = codex.writeFromPhoto("nukumo", 2, List.of(past), 314159L, jpeg);
+        assertThat(draft.caption()).isEqualTo("ぬくもです。\n" + BODY + "\n\n#バーチャルオフィス #ぬくも");
+        assertThat(draft.observation()).isEqualTo(OBSERVATION);
+        assertThat(draft.instruction()).contains("ぬくも", "添付写真").doesNotContain("運用2日目", "リーチ42");
+        assertThat(draft.guidance()).contains("運用2日目", "リーチ42", "質問型");
+        assertThat(draft.instruction() + draft.guidance()).isEqualTo(stdin.toString(StandardCharsets.UTF_8));
+        assertThat(draft.toString()).doesNotContain("private", "高橋", "314159", "7654321", "9876543");
         assertThat(stdin.toString(StandardCharsets.UTF_8)).contains("運用2日目", "リーチ42", "質問型")
                 .doesNotContain("private-", "高橋", "314159", "7654321", "9876543", OBSERVATION, BODY);
         Mockito.verify(events).social("nukumo", "CODEX_ANALYZING", null, 314159L);

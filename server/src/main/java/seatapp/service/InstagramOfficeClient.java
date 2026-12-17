@@ -22,7 +22,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import seatapp.service.InstagramOffice.Progress;
 
-/** PC専用。署名済みの2種類のリクエストだけを固定ホストへ送る。座席情報は永続化しない。 */
+/** PC専用。署名済みの分身照会・進捗・公開済み業務記録だけを固定ホストへ送る。 */
 @Component
 public class InstagramOfficeClient {
     public record Worker(Long seatId, String avatar, String costume) {}
@@ -96,6 +96,17 @@ public class InstagramOfficeClient {
         }
     }
 
+    public void report(InstagramOffice.Report report) {
+        if (report == null || !report.valid(clock.millis())) throw failed();
+        try {
+            byte[] body = InstagramOffice.JSON.writeValueAsBytes(report);
+            if (body.length > InstagramOffice.REPORT_LIMIT) throw failed();
+            post(InstagramOffice.REPORT, body);
+        } catch (IOException | GeneralSecurityException | RuntimeException e) {
+            throw failed();
+        }
+    }
+
     private byte[] post(String path, byte[] body) throws GeneralSecurityException {
         if (!enabled()) throw failed();
         String time = Long.toString(clock.instant().getEpochSecond());
@@ -113,7 +124,7 @@ public class InstagramOfficeClient {
                     if (!nonce.equals(headers.getFirst("X-Office-Nonce"))
                             || !headers.getValuesAsList(HttpHeaders.CACHE_CONTROL).contains("no-store")) throw failed();
                     int status = response.getStatusCode().value();
-                    if (path.equals(InstagramOffice.EVENT)) {
+                    if (path.equals(InstagramOffice.EVENT) || path.equals(InstagramOffice.REPORT)) {
                         if (status != 204) throw failed();
                         return new byte[0];
                     }
