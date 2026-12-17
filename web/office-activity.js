@@ -30,6 +30,7 @@ const lines = {
 const reelMs = {
   REEL_SCRIPT: 300000, REEL_CREATING: 300000, REEL_EDITING: 300000, REEL_PUBLISHING: 480000, REEL_ANALYZING: 300000,
 };
+const postStage = { CAPTURING: 1, CHECKING: 2, WRITING: 3, CODEX_ANALYZING: 3, PREPARING: 4, PUBLISHING: 5 };
 export const isWarning = kind => ['FAILED', 'UNKNOWN', 'REEL_FAILED', 'REEL_STOPPED'].includes(kind);
 
 export function messageFor(kind, delta) {
@@ -85,13 +86,20 @@ export function createOfficeActivity(actors, log) {
       return true;
     }
     lastAt.set(key, at);
+    // 投稿の引き継ぎで前工程の吹き出しと紙を片付ける。原稿の完了通知が抜けても次の工程で追いつく。
+    const stage = ['PUBLISHED', 'FAILED', 'UNKNOWN'].includes(kind) ? Infinity : postStage[kind];
+    if (stage) {
+      for (const item of active.values()) {
+        if (item.at <= at && postStage[item.kind] < stage) item.until = now;
+      }
+    }
     const old = active.get(key);
     // 集計結果の直後に「集計完了」が来ても増加数を読めるようにする。
     if (kind === 'MEASURED' && old?.tone === 'heart' && old.until > now) return;
     const keep = { CAPTURING: 30000, WRITING: 185000, CODEX_ANALYZING: 185000, PREPARING: 30000, PUBLISHING: 14000, ANALYZING: 30000 };
     const until = at + (keep[kind] ?? 7500);
     const combined = reaction && old?.tone === 'heart' && old.kind !== kind && old.until > now && old.seatId === seatId;
-    active.set(key, { avatar, text: combined ? old.single + ' ' + text : text, single: text, kind, tone, until, seatId, speaker: old?.speaker });
+    active.set(key, { avatar, at, text: combined ? old.single + ' ' + text : text, single: text, kind, tone, until, seatId, speaker: old?.speaker });
     return true;
   }
 
@@ -104,7 +112,8 @@ export function createOfficeActivity(actors, log) {
         active.delete(key);
         continue;
       }
-      const eligible = f => f.character === avatar && f.root.visible && !f.battling && !f.lids.visible && !f.anger.visible;
+      const eligible = f => f.character === avatar && !(f.since > item.at) &&
+        f.root.visible && !f.battling && !f.lids.visible && !f.anger.visible;
       let next;
       for (const [id, f] of figures) {
         if (item.seatId != null && id !== item.seatId) continue;

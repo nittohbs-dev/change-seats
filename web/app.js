@@ -99,7 +99,10 @@ function watchSeatMap(refresh, viewReady) {
         es.addEventListener('open', async () => {
           const view = await viewReady;
           view.clearReel?.();
-          if (opened) view.refreshTv?.();
+          if (opened) {
+            view.refreshTv?.();
+            view.refreshWorkCounts?.();
+          }
           opened = true;
         });
         es.addEventListener('instagram-tv', async () => (await viewReady).refreshTv?.());
@@ -171,6 +174,7 @@ async function createSeatMap(container, { admin = false } = {}) {
       } : null,
       fetchPerson: (id, signal) => api(`/seats/${id}/person`, { signal }),
       fetchWork: server ? (id, signal) => api(`/seats/${id}/work`, { signal }) : null,
+      fetchWorkCounts: server ? signal => api('/office/work-counts', { signal }) : null,
       fetchTv: server ? signal => api('/office/tv', { signal }) : null,
       startKaiju: () => api('/kaiju', { method: 'POST' }),   // 怪獣ボタン（押せる人にだけ、ボタンが出る）
     });

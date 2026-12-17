@@ -1,16 +1,17 @@
 // 机の上の書類。1段を薄い紙の束として扱い、全席の紙と付箋をそれぞれ一括描画する。
 const LEVEL = {
-  PHOTO: 0.18, CHECKING: 0.25, ANALYZING: 0.65, WRITING: 0.6, CODEX_DONE: 1,
+  CAPTURING: 0.18, CHECKING: 0.25, ANALYZING: 0.65, WRITING: 0.6,
   CODEX_ANALYZING: 0.88, PREPARING: 0.9, PUBLISHING: 1,
   REEL_SCRIPT: 0.38, REEL_CREATING: 0.6, REEL_EDITING: 0.82, REEL_PUBLISHING: 1, REEL_ANALYZING: 0.75,
 };
 const LAYERS = 12;
 const LANDING = 0.36, STAGGER = 0.1; // 1束が着地する秒数と、次の束が動き始めるまでの秒数
 
-function amount(f) {
-  if (f.consulting) return 0;
+// 実運用の進行中だけ。完了報告や見本、撮影テスト、普段の仕草には積まない。
+export function taskPaperLevel(f) {
+  if (f.consulting || f.battling) return 0;
   if (f.notice) return LEVEL[f.notice.kind] ?? 0;
-  return f.paperLevel ?? (f.tourLine || f.taskLine ? 0.6 : f.routine?.papers ?? 0);
+  return f.automationLine && f.automationLine === f.taskLine ? 0.6 : 0;
 }
 
 // 1枚のテクスチャに報告書の表と、断面の白・生成りの紙の層をまとめる。
@@ -81,8 +82,8 @@ export function createPaperwork(THREE, k, seats, group) {
   }
 
   function draw({ laptop, small, layers }) {
-    const w = small ? 0.075 : 0.216, d = small ? 0.122 : 0.278, h = small ? 0.006 : 0.017;
-    const x = small ? -0.237 : -0.304, z = small ? -0.109 : 0.031;
+    const w = small ? 0.044 : 0.216, d = small ? 0.122 : 0.278, h = small ? 0.006 : 0.017;
+    const x = small ? -0.237 : -0.304, z = small ? -0.073 : 0.031;
     let y = 0.002;
     laptop.updateMatrix();
     for (let i = 0; i < LAYERS; i++) {
@@ -122,7 +123,7 @@ export function createPaperwork(THREE, k, seats, group) {
     }
     for (const [id, f] of figures) {
       if (!f.laptop?.visible) continue;
-      const goal = Math.round(Math.min(1, Math.max(0, amount(f))) * LAYERS);
+      const goal = Math.round(taskPaperLevel(f) * LAYERS);
       let s = stacks.get(id);
       if (!s && !goal) continue;
       if (!s) {

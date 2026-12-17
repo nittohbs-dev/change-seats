@@ -6,7 +6,7 @@ import { OfficeNav, TURN_MS, speechAt, SPEECH_SLOT_S } from '../web/office-nav.j
 import { personalities, personalityOf, walkingLine } from '../web/office-mbti.js';
 import { createRoutine } from '../web/office-routine.js';
 import { createDiscussion } from '../web/office-discussion.js';
-import { createPaperwork } from '../web/office-paperwork.js';
+import { createPaperwork, taskPaperLevel } from '../web/office-paperwork.js';
 
 const read = name => JSON.parse(readFileSync(new URL('../web/' + name, import.meta.url), 'utf8'));
 const seats = read('office-seats.json'), chair = seats.seats[0];
@@ -152,10 +152,10 @@ test('満席でも着席を続ける全員に1分以内に発言の番が回る'
   assert.deepEqual(spoken, new Set(figures.keys()));
 });
 
-test('短いセリフを4回。間に資料を読み、積み上がった紙と付箋を片付けて退勤する', () => {
+test('普段の短いセリフを4回。間に資料を読むが、紙や付箋は積まない', () => {
   const o = office([1]), batches = [];
   const paper = createPaperwork(THREE, k, nav.seats, { add: m => batches.push(m) });
-  const lines = new Set(), counts = [];
+  const lines = new Set();
   for (let ms = 0; ms < TURN_MS; ms += 500) {
     o.frame(start + ms);
     const work = o.figures.get(1).routine;
@@ -169,12 +169,26 @@ test('短いセリフを4回。間に資料を読み、積み上がった紙と�
     if (offset === 10000) assert.equal(work.read, 1);
     if (offset < 8000 || offset >= 13500) assert.equal(work.read, 0);
     paper.update(o.figures, 0.5, true);
-    assert.equal(batches[0].count, batches[1].count);
-    counts.push(batches[0].count);
+    assert.equal(batches.length, 0);
   }
   assert.equal(lines.size, 4);
-  assert.ok(counts[0] > 0 && counts[0] < counts[40] && counts[40] < counts[85]);
-  assert.ok(counts[85] > counts[105] && counts[105] > counts.at(-1));
+});
+
+test('実行中の席だけに工程に合わせて紙と付箋を積み、完了や退勤で両方片付ける', () => {
+  const o = office([1, 4]), batches = [];
+  const paper = createPaperwork(THREE, k, nav.seats, { add: m => batches.push(m) });
+  function count(kind) {
+    o.figures.get(1).notice = { kind };
+    o.frame(minute(1));
+    paper.update(o.figures, 0.5, true);
+    assert.equal(batches[0].count, batches[1].count);
+    return batches[0].count;
+  }
+  const draft = count('WRITING');
+  assert.ok(draft > 0 && draft < count('CODEX_ANALYZING'));
+  assert.equal(count('CODEX_DONE'), 0);
+  assert.ok(batches.every(m => !m.visible));
+  assert.equal(count('PUBLISHING'), 12);
   o.leave(1);
   paper.update(o.figures, 0.5, true);
   assert.ok(batches.every(m => !m.visible && !m.count));
@@ -312,7 +326,7 @@ test('4分ごとに2名が1回だけ相談し、会議室とテレキューブ2�
 
 test('実業務、手動デモ、撮影中の人を優先し、開始機会を逃しても途中で相談を始めない', () => {
   for (const job of [{ taskLine: '撮影中' }, { tourLine: '見本' }, { print: {} }, { shotTime: 0 }, { remoteShot: {} },
-      { notice: { kind: 'WRITING' } }, { consulting: true }, { paperLevel: 0 }, { battling: true }]) {
+      { notice: { kind: 'WRITING' } }, { consulting: true }, { battling: true }]) {
     const o = office([1, 4]);
     Object.assign(o.figures.get(1), job);
     o.frame(start);
@@ -337,7 +351,7 @@ test('実際の撮影に入る間も、別のメンバーは担当を維持し�
   o.frame(t + 100);
   assert.equal(a.routine, null);
   assert.equal(b.routine.role, other);
-  assert.ok(b.routine.papers > 0);
+  assert.equal(taskPaperLevel(b), 0);
   assert.equal(b.routine.line, '');
   a.remoteShot = null;
   o.frame(t + 300);
@@ -359,7 +373,7 @@ test('怪獣戦は机の当番と相談に優先し、戦闘参加の名簿は�
   assert.ok(o.workers().length);
 });
 
-test('同じサーバー時刻・座席なら受信順と描画頻度に関係なく当番・紙・セリフ・相談が一致する', () => {
+test('同じサーバー時刻・座席なら受信順と描画頻度に関係なく当番・セリフ・相談が一致する', () => {
   const ids = [1, 4, 5, 9, 12, 14, 18, 20, 23];
   const a = office(ids), b = office([...ids].reverse());
   for (const turn of [0, 1, 4, 8]) {

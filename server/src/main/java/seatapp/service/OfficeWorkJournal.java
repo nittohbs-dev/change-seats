@@ -1,6 +1,8 @@
 package seatapp.service;
 
 import java.time.Duration;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -18,6 +20,7 @@ import seatapp.repository.OfficeWorkRepository.Actor;
 /** AWS内だけで座席を利用者と対応付ける。PCや履歴APIに氏名・社員IDを含めない。 */
 @Service
 public class OfficeWorkJournal {
+    private static final ZoneId JST = ZoneId.of("Asia/Tokyo");
     private static final long KEEP = Duration.ofDays(30).toMillis();
     private static final PageRequest LATEST = PageRequest.of(0, 60);
     private final OfficeWorkRepository entries;
@@ -27,6 +30,19 @@ public class OfficeWorkJournal {
     }
 
     public record History(String avatar, long since, List<OfficeWorkItem> items) {}
+    public record Count(long seatId, String avatar, long since, long completed) {}
+    public record WorkCounts(LocalDate day, List<Count> counts) {}
+
+    @Transactional(readOnly = true)
+    public WorkCounts counts() {
+        var day = LocalDate.now(JST);
+        long start = day.atStartOfDay(JST).toInstant().toEpochMilli();
+        long end = day.plusDays(1).atStartOfDay(JST).toInstant().toEpochMilli();
+        var counts = entries.completions(start, end, AccountService.AVATARS, Account.DEFAULT_AVATAR).stream()
+                .map(c -> new Count(c.getSeatId(), c.getAvatar(), c.getSeatedAt().toEpochMilli(), c.getCompleted()))
+                .toList();
+        return new WorkCounts(day, counts);
+    }
 
     private static String avatarOf(Actor actor) {
         String avatar = actor.getAvatar();
