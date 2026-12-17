@@ -1,5 +1,6 @@
 import { AVATARS } from './office-avatar.js';
 import { isWarning, messageFor } from './office-activity.js';
+import { drinkCount } from './office-work-counts.js';
 
 // InstancedMesh の instanceId は着席者の入れ替わりやポーズで変わる。
 // 押した瞬間だけ、表示中の各部品の行列と共有メッシュを組み合わせて判定する。
@@ -145,7 +146,7 @@ function profile(p, mbti) {
 }
 
 // 実運用のログだけを表示。撮影テスト、模擬投稿や画面上の当番の演出は履歴に混ぜない。
-export function openOfficePanel(panel, member, { fetchWork, fetchPerson }, close, now, reelFor) {
+export function openOfficePanel(panel, member, { fetchWork, fetchPerson }, close, now, reelFor, refreshCounts) {
   const { deskId } = member;
   const who = actor(member.character);
   const exit = button('close', '×', close);
@@ -161,15 +162,24 @@ export function openOfficePanel(panel, member, { fetchWork, fetchPerson }, close
   reel.setAttribute('role', 'status');
   const history = button('', '業務履歴', () => select(true));
   const person = button('', 'プロフィール', () => select(false));
-  const refresh = button('ow-refresh', '更新', () => load());
+  const refresh = button('ow-refresh', '更新', () => {
+    refreshCounts?.();
+    load();
+  });
   const tabs = el('div', 'ow-tabs');
   const head = el('div', 'ow-head');
+  const count = el('small');
+  function refreshCount() {
+    const tasks = member.completedToday;
+    count.textContent = tasks == null ? 'Instagram 運用' : `本日 ${tasks}件完了　エナドリ ${drinkCount(tasks)}本`;
+  }
   panel.classList.toggle('office-work', !!fetchWork);
   if (fetchWork) {
     const avatar = el('i', 'ig-avatar');
     avatar.style.backgroundPositionX = AVATARS.indexOf(who) * 100 / (AVATARS.length - 1) + '%';
     const title = el('div');
-    title.append(el('b', '', who.name), el('small', '', 'Instagram 運用'));
+    refreshCount();
+    title.append(el('b', '', who.name), count);
     head.append(avatar, title, exit);
     tabs.append(history, person, refresh);
     panel.replaceChildren(head, tabs, reel, notice, main);
@@ -316,6 +326,7 @@ export function openOfficePanel(panel, member, { fetchWork, fetchPerson }, close
   }
   if (fetchWork) document.addEventListener('visibilitychange', refreshHistory);
   return {
+    refreshCount,
     refreshMbti,
     refreshReel,
     notify(event) {

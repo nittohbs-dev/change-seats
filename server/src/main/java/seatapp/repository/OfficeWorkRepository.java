@@ -3,6 +3,7 @@ package seatapp.repository;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -23,6 +24,25 @@ public interface OfficeWorkRepository extends JpaRepository<OfficeWorkEntry, Lon
             from Seating s, Account a where a.accountId = s.accountId and s.seatId = ?1
             """)
     Optional<Actor> actor(long seatId);
+
+    interface Completion {
+        Long getSeatId();
+        String getAvatar();
+        Instant getSeatedAt();
+        long getCompleted();
+    }
+
+    // 席替え前の成果も本人の同じ分身に集約する。進捗や反応の通知は成果に含めない。
+    @Query("""
+            select s.seatId as seatId, e.avatar as avatar, s.seatedAt as seatedAt, count(e) as completed
+            from OfficeWorkEntry e join Seating s on s.accountId = e.accountId
+                join Account a on a.accountId = s.accountId
+            where e.occurredAt >= ?1 and e.occurredAt < ?2
+                and e.avatar = case when a.avatar in ?3 then a.avatar else ?4 end
+                and e.kind in ('PUBLISHED', 'PHOTO_USED', 'DRAFT_USED', 'MEASURED', 'REEL_PUBLISHED', 'REEL_ANALYZED')
+            group by s.seatId, e.avatar, s.seatedAt order by s.seatId
+            """)
+    List<Completion> completions(long start, long end, Set<String> avatars, String defaultAvatar);
 
     @Query("""
             select new seatapp.entity.OfficeWorkItem(e.itemId, e.occurredAt, e.kind, e.delta, e.partnerAvatar,

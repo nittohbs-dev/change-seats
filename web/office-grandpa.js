@@ -175,7 +175,7 @@ export function grandpaReactions(visit, figures, poses, reduced) {
   for (const [id, f] of figures) {
     const p = poses.get(id);
     if (!p || !['sit', 'idle', 'walk'].includes(p.state) || p.hidden || p.angry || p.kaiju || p.outing ||
-        f.consulting || f.notice || f.taskLine || f.tourLine || f.remoteShot || f.shotTime != null || f.print || f.paperLevel != null) continue;
+        f.consulting || f.notice || f.taskLine || f.tourLine || f.remoteShot || f.shotTime != null || f.print) continue;
     if (t < MURMUR_S) lines.set(id, ''); // この間だけ普段の独り言を休む
     if (reduced || p.state === 'walk') continue;
     const delay = hash32(start, id, 173) % 3100 / 1000;

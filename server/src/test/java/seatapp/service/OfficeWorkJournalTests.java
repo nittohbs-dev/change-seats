@@ -7,6 +7,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -34,6 +36,7 @@ import seatapp.service.InstagramOffice.Progress;
 @AutoConfigureMockMvc
 @Transactional
 class OfficeWorkJournalTests {
+    private static final String COUNTS = "/api/office/work-counts";
     private static final String PATH = "/api/seats/1/work";
     private static final byte[] PHOTO = new byte[] { (byte) 0xff, (byte) 0xd8, (byte) 0xff, (byte) 0xd9 };
     private final Instant since = Instant.now().minusSeconds(300).truncatedTo(ChronoUnit.MILLIS);
@@ -57,6 +60,54 @@ class OfficeWorkJournalTests {
     private void published(long at) {
         journal.report(new InstagramOffice.Report(1L, "nukumo", at, "窓辺に仲間が2人", "前回好評だった書き出しを試す",
                 "公開されたキャプション", "仲間のしぐさに注目", UUID.randomUUID()), PHOTO);
+    }
+
+    @Test
+    void 日本時間の当日だけ成果を数え進捗や反応を除き本人の履歴は返さない() throws Exception {
+        var zone = ZoneId.of("Asia/Tokyo");
+        var day = LocalDate.now(zone);
+        long start = day.atStartOfDay(zone).toInstant().toEpochMilli();
+        long end = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli();
+        for (long at : new long[] {start - 1, start, end - 1, end}) {
+            entries.save(new OfficeWorkEntry("staff1", "nukumo", at, "REEL_ANALYZED", null, null));
+        }
+        for (var kind : new String[] {"PHOTO_USED", "DRAFT_USED", "PUBLISHED", "REEL_PUBLISHED", "MEASURED",
+                "PHOTO", "CODEX_DONE", "REEL_EDITING", "LIKES", "FOLLOWERS", "FAILED", "UNKNOWN", "REEL_STOPPED"}) {
+            entries.save(new OfficeWorkEntry("staff1", "nukumo", start + 1, kind, null, null));
+        }
+        // 履歴の表示件数（60件）に埋もれた分も数える。
+        for (int i = 0; i < 61; i++) {
+            entries.save(new OfficeWorkEntry("staff1", "nukumo", start + 2, "WRITING", null, null));
+        }
+        entries.save(new OfficeWorkEntry("staff1", "ren", start, "MEASURED", null, null));
+        mvc.perform(get(COUNTS)).andExpect(status().isUnauthorized());
+        var json = mvc.perform(get(COUNTS).with(user("reader"))).andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                .andExpect(jsonPath("$.day").value(day.toString()))
+                .andExpect(jsonPath("$.counts.length()").value(1))
+                .andExpect(jsonPath("$.counts[0].seatId").value(1))
+                .andExpect(jsonPath("$.counts[0].avatar").value("nukumo"))
+                .andExpect(jsonPath("$.counts[0].since").value(since.toEpochMilli()))
+                .andExpect(jsonPath("$.counts[0].completed").value(7))
+                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        assertThat(json).doesNotContain("accountId", "staff1", "プロフィールの氏名", "kind", "items", "caption");
+    }
+
+    @Test
+    void 公開の再送は一度だけ数え共同分析の件数は席替え後も各人に付く() {
+        long at = System.currentTimeMillis();
+        published(at);
+        published(at);
+        journal.record(new Progress("nukumo", 1L, "MEASURED", null, 2L, "nukumo", at));
+        var first = seats.findBySeatId(1L).orElseThrow();
+        first.seatId = 3L;
+        seats.saveAndFlush(first);
+        assertThat(journal.counts().counts()).containsExactly(
+                new OfficeWorkJournal.Count(2, "nukumo", since.toEpochMilli(), 1),
+                new OfficeWorkJournal.Count(3, "nukumo", since.toEpochMilli(), 2));
+        accounts.findById("staff1").orElseThrow().avatar = "ren";
+        seats.deleteById("staff2");
+        assertThat(journal.counts().counts()).isEmpty();
     }
 
     @Test

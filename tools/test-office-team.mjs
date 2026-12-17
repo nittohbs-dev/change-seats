@@ -29,6 +29,7 @@ async function open(t) {
   await page.clock.pauseAt(new Date('2026-12-17T01:00:05Z'));
   await page.evaluate(async () => {
     const { createInstagramTask } = await import('/static/office-instagram.js');
+    const { taskPaperLevel } = await import('/static/office-paperwork.js');
     const { photograph } = await import('/static/office-shutter.js');
     const $ = selector => document.querySelector('.ig-' + selector);
     const figures = new Map(), focus = [], shots = [];
@@ -44,8 +45,9 @@ async function open(t) {
       (f, end) => { if (f || end) focus.push(f?.deskId ?? null); },
       f => photograph(f, async m => { shots.push(m.deskId); return jpeg; }),
       { testing: () => false, routine: () => false, active: () => false, receive() {} }, Date.now);
-    window.demo = { $, app, figures, focus, shots, active: () => [...figures.values()]
-      .filter(f => f.taskLine || f.tourLine || f.paperLevel || f.print).map(f => f.deskId) };
+    window.demo = { $, app, figures, focus, shots,
+      papers: () => [...figures.values()].filter(taskPaperLevel).map(f => f.deskId),
+      active: () => [...figures.values()].filter(f => f.taskLine || f.tourLine || f.print).map(f => f.deskId) };
     $('start').click();
     $('assignee').value = '3:10';
     $('assignee').onchange();
@@ -78,6 +80,32 @@ test('プロフィールを開いたまま選んだ分身のMBTIだけを更新�
     return { requests, values, issue: panel.querySelector('dd').textContent };
   });
   assert.deepEqual(result, { requests: [2], values: ['ENFP-A', 'ENFP-T', 'ENFP', '未設定'], issue: '発表' });
+});
+
+test('履歴を開いたまま本日の完了件数とエナドリを更新し、手動更新でも両方を読み直す', async t => {
+  const page = await open(t);
+  const result = await page.evaluate(async () => {
+    const { openOfficePanel } = await import('/static/office-work.js');
+    const panel = document.createElement('div'), member = demo.figures.get(2);
+    let counts = 0, histories = 0;
+    member.completedToday = 5;
+    const view = openOfficePanel(panel, member, {
+      fetchWork: async () => {
+        histories++;
+        return { avatar: member.character, since: member.since, items: [] };
+      },
+    }, () => {}, Date.now, null, () => counts++);
+    await Promise.resolve();
+    const read = () => panel.querySelector('.ow-head small').textContent;
+    const before = read();
+    member.completedToday++;
+    view.refreshCount();
+    panel.querySelector('.ow-refresh').click();
+    await Promise.resolve();
+    view.dispose();
+    return { before, after: read(), counts, histories };
+  });
+  assert.deepEqual(result, { before: '本日 5件完了　エナドリ 1本', after: '本日 6件完了　エナドリ 2本', counts: 1, histories: 2 });
 });
 
 test('撮影動作だけの見本は選んだ1席で12秒間。撮影も投稿も通知も行わない', async t => {
@@ -119,6 +147,7 @@ test('同じキャラの席が複数あるときも別席を使い、人数に�
 test('模擬投稿は4人で引き継ぎ、選んだ写真の名乗りと担当一覧を履歴に残す', async t => {
   const page = await open(t);
   await page.evaluate(() => demo.$('create').click());
+  assert.deepEqual(await page.evaluate(() => [demo.active(), demo.papers()]), [[3], []]);
   await page.clock.runFor(12000);
   const result = await page.evaluate(() => {
     const { $, active, focus, shots } = demo;
@@ -140,6 +169,7 @@ test('模擬投稿は4人で引き継ぎ、選んだ写真の名乗りと担当�
 test('7場面では原稿へ飛んでも指定の席から1枚だけ撮影し、担当交代で前任の吹き出しを消す', async t => {
   const page = await open(t);
   await page.evaluate(() => { demo.$('tour-start').click(); demo.$('track').children[2].click(); });
+  assert.deepEqual(await page.evaluate(() => demo.papers()), []);
   await page.clock.runFor(1450);
   const result = await page.evaluate(() => {
     const { $, active, focus, shots } = demo;
@@ -213,6 +243,7 @@ test('受信した進捗はキャラが同じでも活動欄で席ごとに区�
       tasks: [1, 2].map(id => figures.get(id).notice?.kind) };
   });
   assert.deepEqual(result.tasks, ['PHOTO', 'WRITING']);
+  assert.deepEqual(await page.evaluate(() => demo.papers()), [2]);
   assert.match(result.log[0], /こむぎ（席2）.*Instagram/);
   assert.match(result.log[1], /こむぎ（席1）.*Instagram/);
 });

@@ -25,18 +25,21 @@ export function setupAutomation({ box, figures, account, capture, available, sho
     <h4 style="margin:16px 0 3px">公開履歴</h4>
     <div data-history></div>`;
   const get = key => panel.querySelector('[data-' + key + ']');
-  let target, timer, speaking, line, lastCount;
+  let target, timer, speaking, lastCount;
   let checking = false, historyDue = true, historyRequest = 0;
 
   function silence() {
-    if (speaking && speaking.taskLine === line) speaking.taskLine = '';
+    if (!speaking) return;
+    if (speaking.taskLine === speaking.automationLine) speaking.taskLine = '';
+    speaking.automationLine = '';
     speaking = null;
   }
 
   function speak(member, message) {
     if (!member || !available() || member.taskLine) return;
     speaking = member;
-    member.taskLine = line = message;
+    // taskLine は撮影テストでも使う。自動運用が担当している間のセリフを区別する。
+    member.taskLine = member.automationLine = message;
   }
 
   async function takePhoto(id, member, avatar, photoOpenAt) {

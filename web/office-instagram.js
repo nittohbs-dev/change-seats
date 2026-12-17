@@ -420,7 +420,6 @@ export function createInstagramTask(container, figures, account, focus, capture,
         if (!working) return;
         clearPrint(working);
         working.taskLine = '';
-        working.paperLevel = null;
       };
       const progress = (step, line, speech) => {
         const next = team[step];
@@ -433,7 +432,6 @@ export function createInstagramTask(container, figures, account, focus, capture,
         identity(next.actor, label + '　/　席 ' + next.id, (idx + 1) + ' / ' + lineup.length, next.actor.name);
         $('progress').firstChild.style.width = ((idx + (step + 1) / 4) * 100 / lineup.length) + '%';
         working.taskLine = 'テスト ｜ ' + label + '　' + speech;
-        working.paperLevel = [0.2, 0.55, 1, 0.7][step];
         appendEvent(next.actor, label + '　' + speech, 'work', Date.now(), true, next.id);
         if (moved && !drawer.hidden && tab === 'board') focus(working);
       };
@@ -469,7 +467,6 @@ export function createInstagramTask(container, figures, account, focus, capture,
             measuredAt: publishedAt + 86400000, reach, follows, profileVisits, saved, shares, likes, comments });
           const reaction = '♥ いいね ' + likes + '件';
           working.taskLine = 'テスト ｜ ' + reaction;
-          working.paperLevel = 0;
           appendEvent(team[3].actor, reaction, 'heart', publishedAt, true, team[3].id);
           await wait(1100);
           if (history.length > 20) URL.revokeObjectURL(history.pop().image);

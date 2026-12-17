@@ -21,6 +21,8 @@ import { createAvatarPool, costumeOf, avatarOf } from '/static/office-avatar.js'
 import { visitPose, visitLine } from '/static/office-visits.js';
 import { createLaptops } from '/static/office-laptop.js';
 import { createPaperwork } from '/static/office-paperwork.js';
+import { createDeskDrinks } from '/static/office-drinks.js';
+import { watchWorkCounts } from '/static/office-work-counts.js';
 import { createPhotographer } from '/static/office-camera.js';
 import { clearPrint, photograph, updateShot } from '/static/office-shutter.js';
 import { createDiscussion } from '/static/office-discussion.js';
@@ -51,6 +53,7 @@ const ROOMS = [
  * container に3Dの座席配置図を作る。
  * opts.fetchPerson(seatId) … 名前を押した時にプロフィールを取得する関数（{name, issue, effort} を返す）
  * opts.fetchWork(seatId, signal) … 署名済みの実運用の履歴だけを取得する。デモ版は省略。
+ * opts.fetchWorkCounts(signal) … 出勤中の分身の当日完了件数を取得する。デモ版は省略。
  * opts.deskPhoto … バックグラウンド撮影専用。座席のスナップショットを受け取り、JPEGのBlobを返す。
  * 戻り値の update(seatMap) に /api/seat-map の結果を渡すと、着席者の模型を更新する。
  */
@@ -389,7 +392,8 @@ export async function createOfficeView(container, opts = {}) {
     panelSeat = seatId;
     member.label.element.classList.add('selected');
     panel.hidden = false;
-    openPanel = openOfficePanel(panel, member, opts, closeProfile, () => Date.now() + clockOffset, instagram.reelFor);
+    openPanel = openOfficePanel(panel, member, opts, closeProfile, () => Date.now() + clockOffset,
+      instagram.reelFor, workCounts?.notify);
     // 押した人に視点を寄せる
     const at = member.root.position;
     const off = camera.position.clone().sub(controls.target);
@@ -420,6 +424,12 @@ export async function createOfficeView(container, opts = {}) {
   let collapse = null, scattered = null, closeUp = false;
   const kaiju = createKaiju({ scene: office.scene, k });
   const figures = new Map();           // 席ID → 分身
+  const drinks = createDeskDrinks(THREE, k, seats, laptopGroup);
+  const workCounts = watchWorkCounts(figures, opts.fetchWorkCounts, () => Date.now() + clockOffset, () => {
+    drinks.update(figures);
+    openPanel?.refreshCount();
+    invalidate();
+  });
   // 会議のカメラ移動は手元のデモに限定。実際の通知で閲覧者の視点を動かさない。
   const discussion = createDiscussion({
     model: officeModel, tvResults: () => tv?.results(),
@@ -941,6 +951,7 @@ export async function createOfficeView(container, opts = {}) {
       }
     }
     openPanel?.refreshMbti();
+    workCounts?.sync();
     instagram.refreshRoster();
     if (needsRen) return dressRen();
   }
@@ -1204,12 +1215,14 @@ export async function createOfficeView(container, opts = {}) {
 
   return { update, openProfile, closeProfile, switchRoom, seatCount: seats.size, nav,
     refreshTv() { tv?.notify(); },
+    refreshWorkCounts() { workCounts?.notify(); },
     clearReel() {
       instagram.clearReel();
       openPanel?.refreshReel();
     },
     socialActivity(event) {
       instagram.receive(event, Date.now() + clockOffset);
+      workCounts?.notify(event);
       openPanel?.notify(event);
     } };
 }

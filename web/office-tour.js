@@ -120,7 +120,6 @@ export function createOfficeTour(panel, capture, focus) {
   function release() {
     if (!person) return;
     person.member.tourLine = '';
-    person.member.paperLevel = null;
     clearPrint(person.member);
     person = null;
   }
@@ -145,7 +144,6 @@ export function createOfficeTour(panel, capture, focus) {
       : kind === 'CODEX_ANALYZING' ? '写真に添える言葉を考えています'
       : kind === 'PUBLISHING' ? 'この写真を模擬投稿中！' : messageFor(kind);
     person.member.tourLine = '見本 ｜ ' + role + '担当　' + line;
-    person.member.paperLevel = [0.48, 0.22, 0.78, 1, 0.32, 0, 0.84][i];
     if (image && i >= 1 && i <= 3) showPrint(person.member, image, i === 3 ? '模擬投稿中' : '撮った写真');
     fill();
     if (i >= 1 && i <= 3 && !image && !error && !capturing) {

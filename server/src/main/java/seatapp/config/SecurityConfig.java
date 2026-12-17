@@ -103,7 +103,8 @@ public class SecurityConfig {
                 .requestMatchers(new RegexRequestMatcher(relayPhoto, "GET"),
                         new RegexRequestMatcher(relayPhoto, "HEAD")).permitAll()
                 .requestMatchers("/api/admin/**").hasRole("ADMIN")
-                .requestMatchers("/api/events", "/api/office/tv", "/api/office/tv/**").hasAnyRole("USER", "ADMIN")
+                .requestMatchers("/api/events", "/api/office/work-counts", "/api/office/tv", "/api/office/tv/**")
+                    .hasAnyRole("USER", "ADMIN")
                 .requestMatchers("/api/**").authenticated()
                 .anyRequest().permitAll())                                                         // 画面と /static/**
             .exceptionHandling((e) -> e

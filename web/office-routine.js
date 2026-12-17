@@ -103,7 +103,7 @@ function deskLine(task, profile, turn, id, round) {
 
 function free(f) {
   return f && !f.consulting && !f.battling && !f.notice && !f.taskLine && !f.tourLine &&
-    !f.remoteShot && f.shotTime == null && !f.print && f.paperLevel == null;
+    !f.remoteShot && f.shotTime == null && !f.print;
 }
 
 export function createRoutine(figures, discussion) {
@@ -162,15 +162,12 @@ export function createRoutine(figures, discussion) {
         f.routine = null;
         continue;
       }
-      // 紙の描画を更新するタイミングは従来と同じ3通りに抑える。
-      const elapsed = (ms + ((id - 1) % 3) * 5000) % TURN_MS;
-      const time = elapsed % 15000;
+      const time = (ms + ((id - 1) % 3) * 5000) % 15000;
       const work = f.routine ??= {};
       const task = tasks[(turn + id - 1) % tasks.length];
       work.role = task.role;
       work.line = speak && Math.floor(i / 2) === slot % groups
         ? task.role + '｜' + deskLine(task, f.personality, turn, id, Math.floor(slot / groups)) : '';
-      work.papers = 0.15 + 0.64 * Math.min(1, elapsed / 42500, (TURN_MS - elapsed) / 14500);
       // 読み合わせの時にキーボードから手を離して資料に体を向ける。
       // Jは早めに確認し、Pは手を動かしてから。Sは資料を少し長く読み込む。
       const startRead = f.personality ? (f.personality.approach === 'J' ? 6200 : 9000) : 8300;
