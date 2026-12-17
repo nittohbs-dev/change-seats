@@ -576,7 +576,13 @@ class InstagramServiceTests {
             assertThat(state.seatId()).isNull();
             String avatar = i % 2 == 0 ? "shizuku" : "ren";
             long seatId = i % 2 == 0 ? 5L : 6L;
-            capture.receive("demo", avatar, seatId, state.photoOpenAt(), jpeg(320, 320));
+            if (i > 0) {
+                int previous = i - 1;
+                assertThatThrownBy(() -> capture.receive("demo", avatar, seatId, state.photoOpenAt(), distinctPhoto(previous)))
+                        .hasFieldOrPropertyWithValue("code", "IG-DUPLICATE");
+                assertThat(capture.status().awaitingPhoto()).isTrue();
+            }
+            capture.receive("demo", avatar, seatId, state.photoOpenAt(), distinctPhoto(i));
             assertThat(capture.status().awaitingPhoto()).isFalse();
             assertThat(capture.status().seatId()).isEqualTo(seatId);
             capture.runDue();
@@ -707,6 +713,18 @@ class InstagramServiceTests {
         account.avatar = avatar;
         em.persist(account);
         em.persistAndFlush(new Seating(account.accountId, id, NOON));
+    }
+
+    // 投稿枠テストでは64通りの異なる画像を用意する。1色の差でも平均差が閾値を上回る。
+    private ByteArrayInputStream distinctPhoto(int index) throws IOException {
+        var image = new BufferedImage(320, 320, BufferedImage.TYPE_INT_RGB);
+        var g = image.createGraphics();
+        g.setColor(new java.awt.Color(index % 4 * 80, index / 4 % 4 * 80, index / 16 * 80));
+        g.fillRect(0, 0, 320, 320);
+        g.dispose();
+        var bytes = new ByteArrayOutputStream();
+        ImageIO.write(image, "jpeg", bytes);
+        return new ByteArrayInputStream(bytes.toByteArray());
     }
 
     private ByteArrayInputStream jpeg(int w, int h) throws IOException {
@@ -968,10 +986,10 @@ class InstagramServiceTests {
             @org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws IOException {
         var office = weekOffice();
         var camera = mock(InstagramCamera.class);
-        when(camera.capture(REPORTER, List.of(REPORTER))).thenReturn(jpeg(320, 320).readAllBytes());
         var eighthNoon = Instant.parse("2026-12-24T12:00:00+09:00");
         // 12/17～23の63枠と、12/24の正午。固定の開始日を保持したまま、各枠で常駐処理を作り直す。
         for (int i = 0; i < 64; i++) {
+            when(camera.capture(REPORTER, List.of(REPORTER))).thenReturn(distinctPhoto(i).readAllBytes());
             int day = i / 9 + 1;
             var at = i == 63 ? eighthNoon : FIRST_NINE.plus(Duration.ofDays(day - 1)).plus(Duration.ofHours(i % 9));
             var clock = Clock.fixed(at, ZoneOffset.UTC);

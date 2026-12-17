@@ -118,6 +118,35 @@ class InstagramBackgroundTests {
     }
 
     @Test
+    void 重複時だけ観測期間を維持して撮り直し公開処理は一度だけ() throws IOException {
+        var job = observing();
+        long now = NOON.toEpochMilli(), from = now - 120000;
+        when(camera.capture(ACTOR, STAFF, from, now)).thenReturn(jpeg());
+        when(camera.capture(ACTOR, STAFF, from, now, 1)).thenReturn(jpeg());
+        doThrow(new ApiException(409, "IG-DUPLICATE")).doNothing()
+                .when(automation).receive(any(), any(), any(), any(), any());
+        tickAt(job, -120);
+        tickAt(job, 0);
+        verify(camera).capture(ACTOR, STAFF, from, now, 1);
+        verify(automation, times(2)).receive(eq("demo"), eq("nukumo"), eq(7L), eq(OPEN), any());
+        verify(automation).runBackgroundDue(eq(OPEN), any(), any());
+    }
+
+    @Test
+    void 全候補が類似したら同じ枠の次の確認でも再試行しない() throws IOException {
+        var job = job("publish", NOON);
+        long now = NOON.toEpochMilli();
+        when(camera.capture(ACTOR, STAFF)).thenReturn(jpeg());
+        for (int i = 1; i <= 3; i++) when(camera.capture(ACTOR, STAFF, now, now, i)).thenReturn(jpeg());
+        doThrow(new ApiException(409, "IG-DUPLICATE")).when(automation).receive(any(), any(), any(), any(), any());
+        job.tick();
+        job.tick();
+        verify(camera).capture(ACTOR, STAFF);
+        verify(automation, times(4)).receive(any(), any(), any(), any(), any());
+        verify(automation, never()).runBackgroundDue(anyLong(), any(), any());
+    }
+
+    @Test
     void 出勤者がいなければ撮影も送信もしない() {
         when(office.workers()).thenReturn(List.of());
         job("publish", NOON).tick();
@@ -241,6 +270,9 @@ class InstagramBackgroundTests {
         long now = System.currentTimeMillis();
         var frame = new ObjectMapper().readTree(InstagramCamera.frame(ACTOR, STAFF, now, now));
         assertThat(frame.size()).isEqualTo(5);
+        var retry = new ObjectMapper().readTree(InstagramCamera.frame(ACTOR, STAFF, now, now, 2));
+        assertThat(retry.path("retake").asInt()).isEqualTo(2);
+        assertThatThrownBy(() -> InstagramCamera.frame(ACTOR, STAFF, now, now, 4)).isInstanceOf(IOException.class);
         assertThat(frame.path("fromMs").asLong()).isEqualTo(now);
         assertThat(frame.path("nowMs").asLong()).isEqualTo(now);
         assertThat(frame.path("workers").get(0).size()).isEqualTo(3);

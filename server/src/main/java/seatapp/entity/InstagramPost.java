@@ -30,6 +30,9 @@ public class InstagramPost {
     public String caption;
     @Column(length = 24)
     public String avatar;
+    // 公開済み写真との比較用。元のJPEGは従来通り期限切れで削除する。
+    @Column(length = 1024)
+    public String photoGrid;
     public Long publishedAt;
     public Long measuredAt;
     public Long nextMeasureAt;

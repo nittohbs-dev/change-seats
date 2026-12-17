@@ -13,11 +13,14 @@ export const PHOTO_PLACES = [
 ];
 
 // 時刻は投稿枠の日本時間。毎時でも翌日の正午でも場所が変わり、再試行で順番がずれない。
-export function photoPlan(nowMs, count) {
+export function photoPlan(nowMs, count, retake = 0) {
   const jst = Math.floor(nowMs / 3600000) + 9;
   const day = Math.floor(jst / 24);
   const offset = jst % 24 - 9;
   const style = ['visit', 'place', 'group', 'fight', 'group'];
-  const place = PHOTO_PLACES[(day * 2 + offset + PHOTO_PLACES.length) % PHOTO_PLACES.length];
-  return { place, style: count === 1 ? 'place' : style[(day + offset + 10) % style.length] };
+  // 同じ枠での撮り直しは別の部屋へ。人物を狙う場合も最初とは違う行動を優先する。
+  const place = PHOTO_PLACES[(day * 2 + offset + retake * 4 + PHOTO_PLACES.length) % PHOTO_PLACES.length];
+  const first = style[(day + offset + 10) % style.length];
+  const next = first === 'visit' ? 'fight' : 'visit';
+  return { place, style: count === 1 ? 'place' : [first, next, 'place', 'place'][retake] };
 }

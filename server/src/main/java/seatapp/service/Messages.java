@@ -22,6 +22,7 @@ public final class Messages {
             Map.entry("IG-INVALID", "投稿内容を確認してください。キャプションは2200文字までです"),
             Map.entry("IG-PHOTO", "写真には2MiB以内、各辺320〜1440px、横縦比0.8〜1.91のJPEGを使用してください"),
             Map.entry("IG-SLOT", "現在の投稿枠ではこの写真を受け付けていません"),
+            Map.entry("IG-DUPLICATE", "公開済みの写真と似ています。別の場所や構図で撮り直してください"),
             Map.entry("IG-TARGET", "アカウントまたは画像がサーバー設定と一致しません。設定を確認してください"),
             Map.entry("IG-VERIFY", "Instagramの接続を確認できませんでした。認証期限とアクセス権を確認してください"),
             Map.entry("IG-FAILED", "投稿を確認できませんでした。再送する前にInstagramで投稿状況を確認してください"),

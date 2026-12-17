@@ -236,6 +236,15 @@ public class InstagramAutomation {
                 dynamic && pending ? next.closeAt() : null);
     }
 
+    private String checkComposition(byte[] jpeg) {
+        var grid = InstagramPhotoGrid.compute(jpeg);
+        InstagramPhotoGrid.rejectSimilar(grid, history.publishedPhotoGrids(instagram.userId()));
+        if ("publish".equals(background)) {
+            InstagramPhotoGrid.checkImported(grid, java.nio.file.Path.of("photo-history-" + instagram.userId() + ".txt"));
+        }
+        return java.util.Base64.getEncoder().encodeToString(grid);
+    }
+
     /** 画像の受け取りで投稿は開始しない。スケジューラだけが公開する。 */
     public void receive(String username, String avatar, Long seatId, Long photoOpenAt, InputStream jpeg) {
         Status state = status();
@@ -243,6 +252,7 @@ public class InstagramAutomation {
                 || !instagram.preview().username().equals(username) || !instagram.active(avatar, seatId))
             throw new ApiException(409, "IG-SLOT");
         byte[] cleaned = InstagramJpeg.read(jpeg);
+        checkComposition(cleaned);
         long now = clock.millis();
         Slot slot = currentSlot(now);
         if (slot == null || slot.openAt() != state.photoOpenAt() || now >= slot.closeAt() || unresolved()
@@ -318,7 +328,7 @@ public class InstagramAutomation {
             var posts = instagram.writerHistory();
             String caption;
             byte[] jpeg = null;
-            if (writesFromPhoto()) {
+            if (assignment != null) {
                 // 投稿先の照合後、公開する写真と同じ受付枠・写真IDの検査済みJPEGだけを渡す。
                 var photo = photos.findBySlotAndPhotoIdAndExpiresAtGreaterThan(slot.id(), photoId, clock.millis())
                         .orElseThrow(IllegalStateException::new);
@@ -326,6 +336,9 @@ public class InstagramAutomation {
                         || photo.jpeg == null || photo.jpeg.length == 0)
                     throw new IllegalStateException();
                 jpeg = photo.jpeg;
+                row.photoGrid = checkComposition(jpeg);
+            }
+            if (writesFromPhoto()) {
                 draft = author.equals(source) ? writer.writeFromPhoto(row.avatar, slot.day(), posts, seatId, jpeg)
                         : writer.writeForPhotographer(row.avatar, slot.day(), posts, author, jpeg);
                 caption = draft.caption();

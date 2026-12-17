@@ -5,6 +5,20 @@ import { readFileSync } from 'node:fs';
 import { FIGHT_PHASES, OfficeNav, TURN_MS } from '../web/office-nav.js';
 import { createRoutine } from '../web/office-routine.js';
 import { photoMoments } from '../web/office-photo-moments.js';
+import { photoPlan } from '../web/office-photo-places.js';
+
+test('重複時は同じ投稿枠でも撮影場所を変え、一人でも別の場所から撮り直せる', () => {
+  for (const count of [1, 8]) {
+    for (let hour = 9; hour <= 17; hour++) {
+      const now = Date.UTC(2026, 11, 17, hour - 9);
+      const plans = [0, 1, 2, 3].map(n => photoPlan(now, count, n));
+      assert.deepEqual(plans[0], photoPlan(now, count));
+      assert.equal(new Set(plans.map(p => p.place.id)).size, 4);
+      if (count === 1) assert.ok(plans.every(p => p.style === 'place'));
+      else assert.notEqual(plans[0].style, plans[1].style);
+    }
+  }
+});
 
 const read = name => JSON.parse(readFileSync(new URL('../web/' + name, import.meta.url), 'utf8'));
 const seats = read('office-seats.json');

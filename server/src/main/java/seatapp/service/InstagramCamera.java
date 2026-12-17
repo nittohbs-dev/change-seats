@@ -1,5 +1,6 @@
 package seatapp.service;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -26,7 +27,9 @@ class InstagramCamera {
     private static final Set<String> ENV = Set.of("SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "LOCALAPPDATA",
             "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "TEMP", "TMP", "USERPROFILE", "SEAT_IG_THREE_DIR");
     private static final ObjectMapper JSON = new ObjectMapper();
-    private record Frame(Long seatId, String avatar, List<Worker> workers, long fromMs, long nowMs) {}
+    static final int MAX_RETAKES = 3;
+    private record Frame(Long seatId, String avatar, List<Worker> workers, long fromMs, long nowMs,
+                         @JsonInclude(JsonInclude.Include.NON_DEFAULT) int retake) {}
     private final Path node;
     private final Path renderer;
 
@@ -51,14 +54,23 @@ class InstagramCamera {
     }
 
     byte[] capture(Worker actor, List<Worker> workers, long fromMs, long nowMs) throws IOException {
-        byte[] request = frame(actor, workers, fromMs, nowMs);
+        return capture(actor, workers, fromMs, nowMs, 0);
+    }
+
+    byte[] capture(Worker actor, List<Worker> workers, long fromMs, long nowMs, int retake) throws IOException {
+        byte[] request = frame(actor, workers, fromMs, nowMs, retake);
         return render(command().start(), request, Duration.ofSeconds(85));
     }
 
     static byte[] frame(Worker actor, List<Worker> workers, long fromMs, long nowMs) throws IOException {
-        if (!workers.contains(actor) || fromMs < 0 || fromMs > nowMs || nowMs > System.currentTimeMillis()
+        return frame(actor, workers, fromMs, nowMs, 0);
+    }
+
+    static byte[] frame(Worker actor, List<Worker> workers, long fromMs, long nowMs, int retake) throws IOException {
+        if (retake < 0 || retake > MAX_RETAKES || !workers.contains(actor)
+                || fromMs < 0 || fromMs > nowMs || nowMs > System.currentTimeMillis()
                 || nowMs - fromMs > LOOKBACK) throw new IOException();
-        return JSON.writeValueAsBytes(new Frame(actor.seatId(), actor.avatar(), workers, fromMs, nowMs));
+        return JSON.writeValueAsBytes(new Frame(actor.seatId(), actor.avatar(), workers, fromMs, nowMs, retake));
     }
 
     static byte[] render(Process process, byte[] request, Duration timeout) throws IOException {

@@ -44,6 +44,7 @@ class InstagramBackground {
     private LocalDate previewDay;
     private boolean waiting;
     private long retryPreviewAt;
+    private Long skippedPhotoSlot;
 
     @Autowired
     InstagramBackground(InstagramOfficeClient office, InstagramCamera camera, InstagramAutomation automation,
@@ -97,7 +98,7 @@ class InstagramBackground {
             if (state.nextAt() > now) {
                 observe(state.photoOpenAt(), now);
             } else if (state.awaitingPhoto() && local.getHour() >= 9 && local.getMinute() < 14) {
-                shoot(state.photoOpenAt());
+                if (!state.photoOpenAt().equals(skippedPhotoSlot)) shoot(state.photoOpenAt());
             } else {
                 observed = null;
             }
@@ -172,8 +173,28 @@ class InstagramBackground {
             log.info("バックグラウンドの試写を保存しました。投稿は行いません");
             return true;
         }
-        automation.receive(instagram.preview().username(), actor.avatar(), actor.seatId(), openAt,
-                new ByteArrayInputStream(jpeg));
+        // 重複判定だけを撮り直す。観測した時間・担当者を固定し、原稿作成や公開を再試行しない。
+        for (int retake = 0; ; retake++) {
+            if (retake > 0) {
+                if (!current(workers)) return false;
+                var state = automation.status();
+                if (!state.awaitingPhoto() || !openAt.equals(state.photoOpenAt())) return false;
+                jpeg = camera.capture(actor, workers, fromMs, now, retake);
+                if (!current(workers)) return false;
+            }
+            try {
+                automation.receive(instagram.preview().username(), actor.avatar(), actor.seatId(), openAt,
+                        new ByteArrayInputStream(jpeg));
+                break;
+            } catch (ApiException e) {
+                if (e.status != 409 || !"IG-DUPLICATE".equals(e.code)) throw e;
+                if (retake == InstagramCamera.MAX_RETAKES) {
+                    skippedPhotoSlot = openAt;
+                    log.info("撮り直した写真も公開済みの写真に似ていたため、今回の投稿を見送りました");
+                    return false;
+                }
+            }
+        }
         automation.runBackgroundDue(openAt, team, () -> current(workers));
         return true;
     }

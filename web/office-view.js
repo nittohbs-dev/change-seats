@@ -191,6 +191,8 @@ export async function createOfficeView(container, opts = {}) {
   // 通常のカメラ操作でも外窓の景色は見える。窓際ボタンは城が正面に来る位置への近道。
   let beforeWindow = null;
   let beforeMeeting = null;
+  // 常駐版の撮影はテレビを作らずに先に capture で戻る。
+  let tv = null;
   const meetingBtn = button('会議室へ', '会議室のテレビを見る', toggleMeeting, 'office-room-btn tv-room');
   const zoomTvBtn = button('TVを拡大', 'Instagramの運用結果を拡大', () => tv?.open(), 'office-room-btn tv-room');
   zoomTvBtn.hidden = true;
@@ -971,7 +973,7 @@ export async function createOfficeView(container, opts = {}) {
     return capture(member, shot);
   }
   jumpTo({ target: office.center.clone(), position: office.center.clone().add(new THREE.Vector3(0, office.span, -office.span)) });
-  const tv = createOfficeTv({
+  tv = createOfficeTv({
     THREE, model: officeModel, container, fetchTv: opts.fetchTv, invalidate, reducedMotion,
     beforeOpen() { closeProfile(); instagram.minimize(); },
     active: () => room === office && !switching && result.hidden,

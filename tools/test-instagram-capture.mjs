@@ -20,6 +20,7 @@ test('無人・担当不一致・座席重複・未登録のキャラや服・�
     { workers: [{ ...subject, seatId: 25 }], seatId: 25 }, { name: 'a'.repeat(8200) },
     { nowMs: 1 }, { fromMs: 100 }, { fromMs: 2, nowMs: 1 },
     { fromMs: 1, nowMs: 3600002 }, { fromMs: '0', nowMs: 10 },
+    { retake: -1 }, { retake: 4 }, { retake: 1.5 }, { retake: '1' },
   ]) {
     const result = render({ ...config, ...change });
     assert.equal(result.status, 1);
@@ -50,13 +51,14 @@ test('座席だけで担当の視点を撮影し、1080pxのJPEGを返して専�
   assert.ok(!photos[0].equals(photos[1]));
 });
 
-test('1人出勤で9時と10時に撮ると別の場所のJPEGになる', { skip: !enabled }, () => {
-  const photos = [9, 10].map(hour => {
+test('1人出勤でも別の時刻や同じ時刻の撮り直しで違う構図になる', { skip: !enabled }, () => {
+  const photos = [[9, 0], [10, 0], [9, 1]].map(([hour, retake]) => {
     const nowMs = Date.UTC(2026, 11, 17, hour - 9);
-    const result = render({ ...config, fromMs: nowMs, nowMs });
+    const result = render({ ...config, fromMs: nowMs, nowMs, retake });
     assert.equal(result.status, 0, result.stderr.toString());
     assert.equal(result.stdout.readUInt16BE(0), 0xffd8);
     return result.stdout;
   });
   assert.ok(!photos[0].equals(photos[1]));
+  assert.ok(!photos[0].equals(photos[2]));
 });

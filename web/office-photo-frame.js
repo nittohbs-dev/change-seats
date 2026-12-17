@@ -6,7 +6,7 @@ import { hash32 } from './office-nav.js';
 export function composeOfficePhoto({ THREE, k, nav, seatedList, figures, applyPose, officeModel,
                                      laptopGroup, scene, photo }) {
   const { seatId, nowMs } = photo;
-  const { place, style } = photoPlan(nowMs, figures.size);
+  const { place, style } = photoPlan(nowMs, figures.size, photo.retake);
   const moments = photoMoments(nav, seatedList, photo);
   const home = nav.sitting(seatedList);
   const owner = figures.get(seatId);
@@ -67,6 +67,7 @@ export function composeOfficePhoto({ THREE, k, nav, seatedList, figures, applyPo
   const candidates = [];
   if (style === 'place') return wideShot();
   for (const moment of moments) {
+    if (photo.retake && moment.kind !== style) continue;
     if (moment.kind === 'fight' && style !== 'fight') continue;
     poseScene(moment);
     const subjects = [];
