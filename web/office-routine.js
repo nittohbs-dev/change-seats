@@ -57,13 +57,45 @@ const perspectives = {
   紹介文: { S: '普段の仕事ぶりを例にしよう', N: 'まだ知られていない一面は？', T: '得意なことを一言で表すと？', F: 'あの人の優しさを伝えたいな' },
 };
 
+// 同じ仕事の次の一手。Aはまず進めてみる、Tは見直しや相談を挟む。
+const nextSteps = {
+  構図: { A: 'この構図で一枚撮ってみよう', T: '端に余計なものが入っていないかな' },
+  原稿案: { A: 'この書き出しで最後まで書いてみよう', T: '最初の一文、誰かに読んでもらおう' },
+  分析準備: { A: '比較する項目はこれでいこう', T: '見落とした項目はないかな' },
+  企画: { A: 'この案、次の会議で提案しよう！', T: 'この案の気になる点を聞いてみよう' },
+  校正: { A: 'ここを直したら次の段落へ', T: '声に出してもう一度読んでみよう' },
+  撮影場所: { A: '最初の候補から見に行こう', T: '混んでいたら、どこで撮ろう？' },
+  見出し: { A: 'この一言で決まり！', T: 'どっちが伝わるか聞いてみたいな' },
+  振り返り: { A: '次はこの工夫を試してみよう', T: 'もう少し良くできたところは？' },
+  取材準備: { A: '最初の質問はこれでいこう', T: '答えにくい質問がないか確かめよう' },
+  写り込み: { A: 'まず映りそうな書類を片付けよう', T: '奥の画面も拡大して確認しよう' },
+  光の調整: { A: '今の光で一枚試そう', T: '顔に影がかからないかな' },
+  タグ候補: { A: 'この言葉を軸に選ぼう', T: '別の意味に取られないかな' },
+  投稿計画: { A: 'この日程でみんなに提案しよう', T: 'ほかの予定と重なってないかな' },
+  採用企画: { A: '初日の密着企画を出してみよう', T: '新人さんにも感想を聞いてみよう' },
+  写真選び: { A: 'この一枚を推そう！', T: 'もう一枚と並べて見比べよう' },
+  並べ替え: { A: 'この順で一度通してみよう', T: '場面のつながりは自然かな？' },
+  文章整理: { A: 'この段落を先頭に移そう', T: '削った部分に大切な言葉はなかった？' },
+  集計準備: { A: 'この表に試しに記入してみよう', T: '入力例を作って使い勝手を確かめよう' },
+  会議準備: { A: '進行役、引き受けてみよう', T: 'みんなの質問を先に集めておこう' },
+  写真説明: { A: 'この場面の魅力を一言で伝えよう', T: '写真を見ずに読んでも伝わるかな？' },
+  画角: { A: 'この高さで撮ってみよう！', T: 'もう少し引いた方が見やすいかな？' },
+  読者目線: { A: '一番知りたいことを冒頭に出そう', T: '初めて読む人の感想を聞きたいな' },
+  資料整理: { A: 'この分け方で棚を整理しよう', T: 'この名前でみんな探せるかな？' },
+  紹介文: { A: 'このエピソードを紹介したい！', T: 'ご本人の思いとずれていないかな？' },
+};
+
 function deskLine(task, profile, turn, id, round) {
   if (!profile) return task.lines[round];
-  if (round === 1) return task.lines[1];
   if (round === 3) return profile.approach === 'J' ? task.lines[3] : task.lines[2];
   // 満席では各席の出番は1分に1回。最初のひと言でも毎回違う面が出るようにする。
   const view = perspectives[task.role];
   const first = hash32(turn, id, 89) % 3;
+  if (profile.variant) {
+    if (round === 0) return first === 0 ? profile.thought : nextSteps[task.role][profile.variant];
+    return round === 1 ? view[profile.focus] : view[profile.decision];
+  }
+  if (round === 1) return task.lines[1];
   if (round === 2) return first === 2 ? view[profile.focus] : view[profile.decision];
   if (first === 0) return profile.thought;
   return first === 1 ? view[profile.focus] : view[profile.decision];
@@ -102,8 +134,9 @@ export function createRoutine(figures, discussion) {
       if (turn % 4 === 0 && canMeet && !discussion.active() && now - start < 2000) {
         // 先頭が相談を持ちかける。机の当番や経路は動かさず、誰にでも機会が残る重みで選ぶ。
         const rank = p => {
-          const social = figures.get(p.id).personality?.social;
-          return hash32(turn, p.id, 83) / (social === 'E' ? 1.4 : social === 'I' ? 0.8 : 1);
+          const { social, variant } = figures.get(p.id).personality ?? {};
+          const weight = social === 'E' ? 1.4 : social === 'I' ? 0.8 : 1;
+          return hash32(turn, p.id, 83) / (variant === 'A' ? weight * 1.25 : weight);
         };
         const pair = order.slice(order.length > 2 ? 1 : 0)
           .filter(p => p.since <= start && free(figures.get(p.id)))
@@ -142,7 +175,12 @@ export function createRoutine(figures, discussion) {
       // Jは早めに確認し、Pは手を動かしてから。Sは資料を少し長く読み込む。
       const startRead = f.personality ? (f.personality.approach === 'J' ? 6200 : 9000) : 8300;
       const duration = f.personality ? (f.personality.focus === 'S' ? 5900 : 4000) : 4900;
-      work.read = Math.max(0, Math.min(1, (time - startRead) / 850, (startRead + duration - time) / 850));
+      // Aは資料に目を通すと早めに入力に戻り、Tは入力の途中にも一度資料に目を戻す。
+      const variant = f.personality?.variant;
+      const endRead = startRead + duration - (variant === 'A' ? 1100 : 0);
+      const read = Math.min(time - startRead, endRead - time);
+      const recheck = variant === 'T' ? Math.min(time - 1600, 4200 - time) : 0;
+      work.read = Math.min(1, Math.max(0, read, recheck) / 850);
     }
   }
   return { prepare, apply };

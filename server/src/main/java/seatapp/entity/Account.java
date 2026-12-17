@@ -29,6 +29,10 @@ public class Account {
     @Column(length = 4)
     public String mbti = "";
 
+    /** 4文字のタイプに任意で付けるA・T。既存の行の null は未設定。 */
+    @Column(name = "mbti_variant", length = 1)
+    public String mbtiVariant = "";
+
     /** 現状の個人の課題（任意） */
     @Column(length = 200)
     public String issue = "";

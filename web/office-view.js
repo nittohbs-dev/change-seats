@@ -25,7 +25,7 @@ import { createPhotographer } from '/static/office-camera.js';
 import { clearPrint, photograph, updateShot } from '/static/office-shutter.js';
 import { createDiscussion } from '/static/office-discussion.js';
 import { createRoutine } from '/static/office-routine.js';
-import { personalities } from '/static/office-mbti.js';
+import { personalityOf, walkingLine } from '/static/office-mbti.js';
 import { createWindowView, windowView } from '/static/office-himeji.js';
 import { createInstagramTask } from '/static/office-instagram.js';
 import { openOfficePanel, onAvatarClick } from '/static/office-work.js';
@@ -706,7 +706,7 @@ export async function createOfficeView(container, opts = {}) {
     } else if (!f.consulting && !f.routine && pose?.state !== 'fight') {
       const line = speechAt(nowMs, id, LINES.length, f.personality?.social);
       if (line >= 0) {
-        text = f.personality && line % 3 === 0 ? f.personality.walk : LINES[line];
+        text = walkingLine(f.personality, line, LINES[line]);
         key = 'n' + text;
       }
     }
@@ -912,7 +912,7 @@ export async function createOfficeView(container, opts = {}) {
         applyPose(f, { x: seat.x, y: seat.y, yaw: seat.rot, state: 'sit', t: 0, phase: 0 }, 0);
       }
       const person = figures.get(id);
-      person.personality = personalities.get(s.mbti);
+      person.personality = personalityOf(s.mbti, s.mbtiVariant);
       if (person.character === 'ren' && !person.sync) needsRen = true;
       const tag = person.label.element;
       const name = (s.state === 'mine' ? '自分：' : '') + (s.name || s.initial || '');

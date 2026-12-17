@@ -16,6 +16,8 @@ export function visitLine(p, profile) {
   if (p.activity === 'telecube' && t > 3 && t < 5 && p.seat?.[0] > 33) return '聞こえますか？';
   if (p.activity === 'meeting' && t > 2 && t < 5) {
     if (!profile) return p.seat ? 'なるほど…' : 'ここがポイントです！';
+    if (profile.variant === 'A') return p.seat ? 'それ、やってみます！' : 'この案を提案します！';
+    if (profile.variant === 'T') return p.seat ? '一点、確認してもいいですか？' : '気になる点はありますか？';
     if (p.seat) return profile.decision === 'T' ? '前回との違いは？' : 'みんなはどう感じた？';
     return profile.focus === 'S' ? '具体例をお見せします！' : 'この先を想像してみてください';
   }

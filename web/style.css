@@ -61,6 +61,25 @@ input[type="text"], input[type="password"], textarea, #mbti {
 textarea { font-family: inherit; line-height: 1.5; resize: vertical; }
 input:focus, textarea:focus, #mbti:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 #mbti { font-family: inherit; }
+#mbti-variant { border: 0; padding: 0; margin: 10px 0 0; min-width: 0; }
+#mbti-variant legend { padding: 0; color: var(--muted); font-size: 13px; }
+.variant-options { display: grid; grid-template-columns: 0.8fr 1.25fr 1fr; gap: 6px; }
+.variant-options label { position: relative; margin: 4px 0 0; }
+.variant-options input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.variant-options span {
+  display: grid;
+  place-items: center;
+  min-height: 42px;
+  text-align: center;
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.variant-options input:checked + span { background: var(--accent-bg); color: #185fa5; border-color: var(--accent); font-weight: 600; }
+.variant-options input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 1px; }
+.variant-options input:disabled { cursor: default; }
+.variant-options input:disabled + span { color: #736963; border-color: var(--line); }
+.variant-options input:disabled:checked + span { background: var(--disabled); }
 #mbti-preview { margin: 6px 0 0; font-size: 13px; color: #07665f; }
 #mbti-note { margin-top: 2px; color: #71645c; }
 

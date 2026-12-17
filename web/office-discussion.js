@@ -8,8 +8,10 @@ const topics = [
     lines: [
       { base: '窓ぎわから撮ってみる？', S: '窓ぎわ、今ちょうど光が入るよ', N: '窓を額縁に見立ててみない？' },
       { base: '街並みも少し入れたいね', T: '逆光なら横から撮るのはどう？', F: 'うん、光がやわらかくていいね' },
-      { base: '机の高さからならどうかな', E: '誰かにモデルを頼んでみようか', I: '撮りたい角度を描いてみたよ' },
-      { base: 'じゃあ、構図を試してみよう', J: 'じゃあ、まずは窓の横からね', P: 'いろんな角度を試してみよう！' },
+      { base: '机の高さからならどうかな', E: '誰かにモデルを頼んでみようか', I: '撮りたい角度を描いてみたよ',
+        variants: { A: 'まず窓の横から撮ってみるよ', T: '窓の横からの一枚も比べてみない？' } },
+      { base: 'じゃあ、構図を試してみよう', J: 'じゃあ、まずは窓の横からね', P: 'いろんな角度を試してみよう！',
+        variants: { A: 'じゃあ、次はこっちの角度を任せて！', T: '撮れたら一緒に見比べようか？' } },
     ],
     closing: '窓ぎわを見てくるね！',
   },
@@ -18,8 +20,10 @@ const topics = [
     lines: [
       { base: '最初の一文、少し長いかな？', T: '最初の一文に要点が二つあるね', F: '出だしで読む人が迷わないかな？' },
       { base: '二つに分けてみようか', S: 'この読点で区切ると読みやすいよ', N: '冒頭を短い問いかけにするのは？' },
-      { base: '写真の説明は後にしよう', J: 'じゃあ、写真の説明は次の段落に', P: 'もう一案、書き出してみようか' },
-      { base: 'うん、これなら読みやすいね', E: 'みんなにも読んでもらおうよ', I: '一度通して読んでみるね' },
+      { base: '写真の説明は後にしよう', J: 'じゃあ、写真の説明は次の段落に', P: 'もう一案、書き出してみようか',
+        variants: { A: 'いいね、さっそく書き直してみる！', T: '書き直したら、もう一度読んでくれる？' } },
+      { base: 'うん、これなら読みやすいね', E: 'みんなにも読んでもらおうよ', I: '一度通して読んでみるね',
+        variants: { A: 'うん、仕上げの確認は任せて！', T: 'うん、読みづらいところを一緒に探そう' } },
     ],
     closing: '下書きを直しておくね！',
   },
@@ -28,7 +32,8 @@ const topics = [
 function routineReply(topic, part, profile) {
   const line = topic.lines[part];
   if (!profile) return line.base;
-  return line[profile.focus] ?? line[profile.decision] ?? line[profile.social] ?? line[profile.approach] ?? line.base;
+  return line.variants?.[profile.variant] ?? line[profile.focus] ?? line[profile.decision]
+    ?? line[profile.social] ?? line[profile.approach] ?? line.base;
 }
 
 // 机の上の見開き資料。推移を表す挿絵だけを使い、数値や個人情報は印刷しない。

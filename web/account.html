@@ -17,8 +17,16 @@
     <select id="mbti" name="mbti" aria-describedby="mbti-preview mbti-note" disabled>
       <option value="">未設定</option>
     </select>
+    <fieldset id="mbti-variant" aria-describedby="mbti-preview mbti-note" disabled>
+      <legend>末尾のA・T（任意）</legend>
+      <div class="variant-options">
+        <label><input type="radio" name="mbtiVariant" value="" checked><span>未設定</span></label>
+        <label><input type="radio" name="mbtiVariant" value="A"><span>-A　自己主張型</span></label>
+        <label><input type="radio" name="mbtiVariant" value="T"><span>-T　激動型</span></label>
+      </div>
+    </fieldset>
     <p id="mbti-preview" aria-live="polite"></p>
-    <p class="note" id="mbti-note">動きをそろえるため、選んだタイプはログイン中の全員に共有されます。</p>
+    <p class="note" id="mbti-note">動きをそろえるため、タイプとA・Tの設定はログイン中の全員に共有されます。</p>
     <label>今日のお題</label>
     <div class="readonly-box" id="topic"></div>
     <label for="issue">現状の個人の課題（任意・200文字まで）</label>
@@ -74,7 +82,7 @@
 
   api('/me').then((me) => {
     document.getElementById('name').value = me.name;
-    initMbtiPicker(me.mbti);
+    initMbtiPicker(me.mbti, me.mbtiVariant);
     document.getElementById('issue').value = me.issue ?? '';
     document.getElementById('effort').value = me.effort ?? '';
     document.getElementById('topic').textContent = me.topic ?? 'お題なし';
