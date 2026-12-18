@@ -418,7 +418,7 @@ class InstagramWriterTests {
     }
 
     @ParameterizedTest
-    @CsvSource({"nukumo,ぬくも,高橋", "komugi,こむぎ,木村", "shizuku,しずく,佐藤", "momone,ももね,田中", "ren,レン,鈴木"})
+    @CsvSource({"nukumo,ぬくも,高橋", "komugi,こむぎ,木村", "shizuku,しずく,佐藤", "momone,ももね,田中", "ren,レン,鈴木", "marin,マリン,山本"})
     void 全方式で氏名や席番号を出さず担当キャラだけが一度名乗る(String avatar, String name, String loginName) throws Exception {
         var account = new Account("private-account", "unused", false);
         account.name = loginName;

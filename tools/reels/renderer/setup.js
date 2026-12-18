@@ -4,7 +4,7 @@ import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js';
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 import {buildAvatar, createAvatarPool} from '/static/office-avatar.js';
 import {createLaptops} from '/static/office-laptop.js';
-import {createRen} from '/static/office-ren.js';
+import {createModel, isModel} from '/static/office-ren.js';
 
 export const {sin,cos,PI}=Math;
 export const tau=PI*2;
@@ -26,7 +26,7 @@ export const tube=(parent,m,x,y,z,r,h,r2=r)=>mesh(parent,new T.CylinderGeometry(
 export const ring=(parent,m,x,y,z,r,w)=>mesh(parent,new T.TorusGeometry(r,w,12,64),m,x,y,z);
 
 export async function actor(parent,c) {
-  const f=c.avatar==='ren'?await createRen(T,1):buildAvatar(T,1,c.costume,c.avatar);
+  const f=isModel(c.avatar)?await createModel(T,1,c.avatar):buildAvatar(T,1,c.costume,c.avatar);
   parent.add(f.root);
   if (c.avatar==='nukumo') {
     for (const leg of [f.L,f.R]) mesh(leg.knee,new T.CapsuleGeometry(.024,.048,6,12),f.torso.material,0,-.454,0);
@@ -93,7 +93,7 @@ export async function office(parent,extras) {
   const order=[7,1,4,8,2,5,9,10,3,6,11,12,23,22,24,19,20,21,13,14,15,16,17,18];
   for (const [i,c] of extras.entries()) {
     const id=order[i],s=seats.get(id),hip=s.pos.y+.07*k;
-    const f=c.avatar==='ren'?await createRen(T,k):pool.make(c.costume,c.avatar);
+    const f=isModel(c.avatar)?await createModel(T,k,c.avatar):pool.make(c.costume,c.avatar);
     // Pool matrices are in model-local units. Only the skinned mesh needs the room transform here.
     if (f.sync) room.add(f.root);
     f.root.position.set(s.x,0,-s.y);f.root.rotation.y=s.rot;

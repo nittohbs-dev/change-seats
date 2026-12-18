@@ -19,7 +19,7 @@ from director import SETTING
 
 FPS, RATE = 30, 48000
 W, H = 1080, 1920
-NAMES = dict(komugi="こむぎ", nukumo="ぬくも", momone="ももね", shizuku="しずく", ren="レン")
+NAMES = dict(komugi="こむぎ", nukumo="ぬくも", momone="ももね", shizuku="しずく", ren="レン", marin="マリン")
 CREDITS = "音声　VOICEVOX:四国めたん / VOICEVOX:九州そら / VOICEVOX:ずんだもん"
 SIGNATURE = "これが、うちの会社。"
 

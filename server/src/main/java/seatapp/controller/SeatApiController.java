@@ -2,7 +2,9 @@ package seatapp.controller;
 
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -13,6 +15,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import seatapp.entity.Account;
 import seatapp.service.AccountService;
+import seatapp.service.ApiException;
 import seatapp.service.AppUser;
 import seatapp.service.EventBus;
 import seatapp.service.KaijuService;
@@ -102,14 +105,26 @@ public class SeatApiController {
         return Map.of("redirect", "/");
     }
 
-    /** アカウント情報の保存。名前は必須、課題と取り組みは任意。服とキャラクターは指定された時だけ変える。 */
+    /**
+     * アカウント情報の保存。名前は必須、課題と取り組みは任意。服とキャラクターは指定された時だけ変える。
+     * シークレットのキャラクターに替える時は、キャラクターコード（avatarCode）も送る。
+     */
     @PostMapping("/account")
     Map<String, Object> save(@AuthenticationPrincipal AppUser user, @RequestParam(defaultValue = "") String name,
                              @RequestParam(defaultValue = "") String issue, @RequestParam(defaultValue = "") String effort,
                              @RequestParam(defaultValue = "") String costume, @RequestParam(defaultValue = "") String avatar,
-                             @RequestParam(required = false) String mbti, @RequestParam(required = false) String mbtiVariant) {
-        accounts.saveProfile(user.accountId(), name, issue, effort, costume, avatar, mbti, mbtiVariant);
+                             @RequestParam(required = false) String mbti, @RequestParam(required = false) String mbtiVariant,
+                             @RequestParam(defaultValue = "") String avatarCode) {
+        accounts.saveProfile(user.accountId(), name, issue, effort, costume, avatar, mbti, mbtiVariant, avatarCode);
         events.changed();
         return Map.of("redirect", "/seat");
+    }
+
+    /** キャラクターコードの確認。合えば、選べるようになるキャラクターの ID を返す（合わなければ E-16）。コードは画面に置かない */
+    @PostMapping("/avatar-code")
+    Map<String, Object> avatarCode(@RequestParam(defaultValue = "") String code) {
+        Set<String> unlocked = accounts.unlock(code);
+        if (unlocked.isEmpty()) throw new ApiException(400, "E-16");
+        return Map.of("avatars", List.copyOf(unlocked));
     }
 }

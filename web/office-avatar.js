@@ -9,9 +9,13 @@ export const AVATARS = [
   { id: 'komugi', name: 'こむぎ', note: '金色のキツネ', color: '#ef932d' },
   { id: 'shizuku', name: 'しずく', note: '水色の小竜', color: '#26b7ce' },
   { id: 'momone', name: 'ももね', note: '花飾りのウサギ', color: '#f58da6' },
-  { id: 'ren', name: 'レン', note: 'スーツ姿の会社員', color: '#324860' },
+  { id: 'ren', name: 'レン', note: 'スーツ姿の会社員', color: '#324860', model: true },
+  // secret：マイページの一覧には出さず、キャラクターコードを入れた人だけが選べる（コードはサーバーだけが知っている）
+  { id: 'marin', name: 'マリン', note: '水着の女性', color: '#2f7fd8', model: true, secret: true },
 ];
 export const avatarOf = (id) => AVATARS.find((c) => c.id === id)?.id ?? 'nukumo';
+/** 3Dモデル（web/office-ren.js）で描く分身か。服は選べず、モデルの服装で登場する */
+export const isModelAvatar = (id) => AVATARS.some((c) => c.id === id && c.model);
 export const THIGH = 0.42, SHIN = 0.46;          // 太もも・すねの長さ（m）
 
 /** 選べるコスチューム（id はサーバーに保存する値。サーバーの AccountService.COSTUMES と同じにする） */
@@ -124,15 +128,16 @@ export function buildCrown(THREE) {
  * 戻り値：root（置く場所）・pelvis（腰）・torso（体）・L/R（脚の thigh・knee）・armL/armR（肩）・top（頭のてっぺんの高さ。名前を出す高さ）
  */
 export function buildAvatar(THREE, k, costume = 'none', avatar = 'nukumo', crowned = false) {
-  // 普段のレンは office-ren.js で描く。怪獣戦でパーツが外れる時だけ、スーツ姿の玩具にする。
-  const toyRen = avatar === 'ren';
+  // 普段のレン・マリンは office-ren.js で描く。怪獣戦でパーツが外れる時だけ、スーツ姿・水着姿の玩具にする。
+  const toyRen = avatar === 'ren', toyMarin = avatar === 'marin';
   if (toyRen) costume = 'suit';
+  if (toyMarin) costume = 'none';
   const character = AVATARS.find((c) => c.id === avatar) ?? AVATARS[0];
   const original = character.id === 'nukumo';
   const root = new THREE.Group();
   const mat = (color, roughness = 0.55, side = THREE.FrontSide) => new THREE.MeshStandardMaterial({ color, roughness, side });
-  const body = mat(toyRen ? 0xffc68f : character.color);
-  const paws = original || toyRen ? body : mat({ komugi: 0x74402e, shizuku: 0x1976b9, momone: 0xffefd9 }[character.id]);
+  const body = mat(toyRen ? 0xffc68f : toyMarin ? 0xf2c9a9 : character.color);
+  const paws = original || toyRen || toyMarin ? body : mat({ komugi: 0x74402e, shizuku: 0x1976b9, momone: 0xffefd9 }[character.id]);
   const mesh = (parent, geo, material, x, y, z, scale = null) => {
     const m = new THREE.Mesh(geo, material);
     m.position.set(x * k, y * k, z * k);
@@ -186,6 +191,14 @@ export function buildAvatar(THREE, k, costume = 'none', avatar = 'nukumo', crown
     mesh(torso, ball(0.097), hair, 0.135, 0.727, 0.12, [1, 0.55, 0.74]).rotation.z = -0.58;
     for (const sx of [-1, 1]) mesh(torso, ball(0.04, 12, 8), body, sx * 0.204, 0.575, 0.02);
     mesh(torso, ball(0.021, 12, 8), body, 0, 0.523, 0.219);
+  } else if (toyMarin) {
+    // マリンの玩具：茶色の長い髪（前髪を横に流し、背中まで下ろす）。水着は下のコスチュームの所で付ける
+    const hair = mat(0x5b3a29, 0.45);
+    mesh(torso, ball(0.226, 24, 16), hair, 0, 0.691, -0.041, [1, 0.81, 0.97]);
+    mesh(torso, ball(0.157), hair, 0.05, 0.756, 0.13, [1, 0.38, 0.56]).rotation.z = -0.35;
+    mesh(torso, ball(0.2, 20, 14), hair, 0, 0.5, -0.15, [1.05, 1.3, 0.45]);
+    for (const sx of [-1, 1]) mesh(torso, ball(0.06, 12, 10), hair, sx * 0.19, 0.5, 0.06, [0.6, 1.6, 0.7]);
+    mesh(torso, ball(0.021, 12, 8), body, 0, 0.523, 0.219);
   }
 
   const leg = (sx) => {
@@ -216,7 +229,7 @@ export function buildAvatar(THREE, k, costume = 'none', avatar = 'nukumo', crown
   const L = leg(-0.11), R = leg(0.11);
   const armL = arm(-1), armR = arm(1);
   const f = { root, pelvis, torso, eyes, lids, L, R, armL, armR, top: 1.08 };
-  if (!original && !toyRen) f.top = addFeatures(character.id, costume, { THREE, k, torso, mesh, ball, mat, body, crowned });
+  if (!original && !toyRen && !toyMarin) f.top = addFeatures(character.id, costume, { THREE, k, torso, mesh, ball, mat, body, crowned });
 
   // ---- コスチューム ----
   const pts = outline.getPoints(120);
@@ -275,13 +288,19 @@ export function buildAvatar(THREE, k, costume = 'none', avatar = 'nukumo', crown
     }
     shell(0.06, 0.12, 1.05, mat(0x4a3b55, 0.6));
     clothe(black, black);
+  } else if (toyMarin) {
+    // マリンの玩具の水着：胸の帯と腰の帯（青）
+    const suit = mat(0x2f7fd8, 0.5);
+    shell(0.3, 0.43, 1.03, suit);
+    shell(-0.08, 0.06, 1.03, suit);
   }
   if (crowned) {
     // 髪やコック帽の丸みに少し沈ませ、名札と吹き出しは金の飾りの上に置く。
-    const y = toyRen ? 0.827 : costume === 'chef' ? 1.046 : 0.777;
+    const humanToy = toyRen || toyMarin;   // 人の玩具は丸い髪の上に載せる
+    const y = humanToy ? 0.827 : costume === 'chef' ? 1.046 : 0.777;
     const crown = buildCrown(THREE);
     crown.scale.setScalar(k);
-    crown.position.set(0, y * k, toyRen ? -0.025 * k : 0);
+    crown.position.set(0, y * k, humanToy ? -0.025 * k : 0);
     torso.add(crown);
     f.top = Math.max(f.top, y + 0.34);
   }

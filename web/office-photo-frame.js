@@ -1,6 +1,7 @@
 import { photoMoments } from './office-photo-moments.js';
 import { photoPlan } from './office-photo-places.js';
 import { hash32 } from './office-nav.js';
+import { isModelAvatar } from './office-avatar.js';
 
 // 写真用の一時シーンだけで候補を比較する。探索中にWebGLの描画や画像の保存は行わない。
 export function composeOfficePhoto({ THREE, k, nav, seatedList, figures, applyPose, officeModel,
@@ -127,7 +128,7 @@ export function composeOfficePhoto({ THREE, k, nav, seatedList, figures, applyPo
       if (!clear.length || (fighting && clear.filter(a => a.fighter).length !== 2)) return;
       const closest = clear[0];
       // 1人ずつが十分に大きく写る2〜4人の構図を重視。小さな背景の顔で点数を稼がせない。
-      if (closest.r < (closest.character === 'ren' ? 0.077 : 0.116)) return;
+      if (closest.r < (isModelAvatar(closest.character) ? 0.077 : 0.116)) return;   // 人の姿のモデルは顔が小さい
       const group = clear.slice(0, 4);
       const spread = Math.max(...group.map(a => a.x)) - Math.min(...group.map(a => a.x));
       const balance = Math.abs(Math.max(...group.map(a => a.x)) + Math.min(...group.map(a => a.x)));

@@ -674,7 +674,7 @@ class InstagramServiceTests {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"nukumo", "komugi", "shizuku", "momone", "ren"})
+    @ValueSource(strings = {"nukumo", "komugi", "shizuku", "momone", "ren", "marin"})
     void 許可済みの担当キャラだけを画像ファイル名に展開する(String avatar) throws InterruptedException {
         String url = "https://example.org/static/pov-{avatar}.jpg";
         service = new InstagramService(true, "instagram", "123", "demo", url, "mock-token", history, observations, events, seating, () -> builder);

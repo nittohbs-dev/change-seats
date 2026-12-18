@@ -48,8 +48,8 @@ test('端末内AIなしでも職場の具体的な事実を保ち、指標に応
   await assert.rejects(draftPost({ ...brief, detail: '字'.repeat(1201) }), RangeError);
 });
 
-test('署名には5種類のキャラ名だけを使う', async () => {
-  for (const actor of ['ぬくも', 'こむぎ', 'しずく', 'ももね', 'レン']) {
+test('署名には6種類のキャラ名だけを使う', async () => {
+  for (const actor of ['ぬくも', 'こむぎ', 'しずく', 'ももね', 'レン', 'マリン']) {
     const { caption } = await draftPost({ ...brief, actor, name: '高橋', initial: '木村', seatId: 14 });
     assert.ok(caption.includes(actor + 'です。'));
     assert.doesNotMatch(caption, /高橋|木村|14/);

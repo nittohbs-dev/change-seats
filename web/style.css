@@ -651,8 +651,17 @@ body.login .card:has(#lineworks-login:not([hidden])) h1 { font-size: 20px; }
 .appearance-list input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 1px; }
 .avatar-list { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .avatar-option span { padding: 7px 3px; text-align: center; }
+/* 人の姿のレンは1行を使う。キャラクターコードでマリンが出た時は、レンとマリンを半分ずつ並べる */
 .avatar-option:has([value="ren"]) { grid-column: 1 / -1; }
 .avatar-option:has([value="ren"]) small { display: inline; margin-left: 10px; }
+.avatar-list:has([value="marin"]) .avatar-option:has([value="ren"]),
+.avatar-option:has([value="marin"]) { grid-column: span 2; }
+.avatar-list:has([value="marin"]) .avatar-option:has([value="ren"]) small { display: block; margin-left: 0; }
+.avatar-code { margin-top: 10px; }
+.avatar-code-row { display: flex; gap: 8px; }
+.avatar-code-row input { flex: 1; min-width: 0; margin: 0; }
+.avatar-code-row button { flex: none; width: auto; margin: 0; padding: 0 16px; }
+#avatar-code-msg:empty { display: none; }
 .avatar-option span::before {
   content: '';
   display: inline-block;

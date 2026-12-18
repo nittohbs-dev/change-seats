@@ -394,6 +394,7 @@ export function createInstagramTask(container, figures, account, focus, capture,
     shizuku: '私の目線から、今日のオフィスをお届けします。集中したい日はどんな場所で働きたいですか？',
     momone: 'ひと息ついたところで、今見えている景色をぱちり。みなさんは休憩時間に何をしていますか？',
     ren: '同じオフィスでも、目の高さや顔を向ける先で印象が変わります。次はどこを見てみたいですか？',
+    marin: '窓から入る光がきれいだったので、今のオフィスをそのまま一枚。みなさんの職場で好きな場所はどこですか？',
   };
 
   $('create').onclick = async () => {

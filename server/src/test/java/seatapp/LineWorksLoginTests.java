@@ -89,8 +89,9 @@ class LineWorksLoginTests {
         mvc.perform(get("/api/me").session(session)).andExpect(jsonPath("$.crowned").value(true))
                 .andExpect(jsonPath("$.name").value("本人のニックネーム"));
         for (String avatar : AccountService.AVATARS) {
+            // シークレットのキャラクター（マリン）はキャラクターコードを入れた時だけ選べる。ほかのキャラでは使われない
             mvc.perform(post("/api/account").session(session).with(csrf()).param("name", "別名")
-                    .param("avatar", avatar).param("costume", "chef")).andExpect(status().isOk());
+                    .param("avatar", avatar).param("costume", "chef").param("avatarCode", "xxxxx")).andExpect(status().isOk());
             mvc.perform(get("/api/seat-map").session(session))
                     .andExpect(jsonPath("$.seats[24].id").value(25))
                     .andExpect(jsonPath("$.seats[24].state").value("mine"))

@@ -226,7 +226,7 @@ export async function start(spec) {
       }
 
       landEffect(b===4?v:1,xHero);
-      const extraHeight=cast[0].avatar==='ren' ? .095 : 0;
+      const extraHeight=['ren','marin'].includes(cast[0].avatar) ? .095 : 0;
       const targetHeight=1.265+wide*1.14+.12*(1-wide)+height+.033*bump+(.33+extraHeight)*punch;
       const distance=2.83+2.61*wide-1.735*punch;
       const sideDrift=sign*(.054+.028*variant)*sin(t*1.57);

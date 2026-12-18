@@ -49,6 +49,9 @@ app:
   kaiju:
     # 怪獣ボタンを押せるアカウントのID（カンマ区切り）。環境変数 SEAT_KAIJU_IDS で変えられる
     allowed-ids: ${SEAT_KAIJU_IDS:xxxxx}
+  avatars:
+    # マイページでキャラクターコードを入れた人だけが選べる分身「マリン」のコード。環境変数 SEAT_MARIN_CODE で変えられる（空欄なら誰も選べない）
+    marin-code: ${SEAT_MARIN_CODE:xxxxx}
 
 logging:
   level:
