@@ -2,7 +2,7 @@
 //  1. すべての「席 × ルート」の道が、家具を貫通しないか
 //  2. 同時に同じルートを歩く分身がいないか／1人が同時に2か所にいないか／1ターンに収まるか
 //  3. 別々に作った計算（別の端末を想定）で、同じ時刻なら同じ位置になるか
-//  ほか：喧嘩・怪獣戦・ゾンビ襲来（誰かの喧嘩が 1/319 できっかけになる）の流れ
+//  ほか：喧嘩・怪獣戦・ゾンビ襲来（誰かの喧嘩が 1/199 できっかけになる）の流れ
 import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { OfficeNav, TURN_MS, KAIJU, ZOMBIE, FIGHT_S, hash32, teamWins, speechAt, SPEECH_SLOT_S, SPEECH_SHOW_S, TELECUBES, telecubePose } from '../web/office-nav.js';
@@ -384,12 +384,13 @@ check(sdiff === 0, '同じ時刻なら、同じ人が同じセリフを話す（
   const people = ids.slice(0, 12).map((id) => ({ id, since: 0 }));
   const first = people[0].id;
   const T = 29000000;
-  // 喧嘩ごとの確率（319分の1）は、喧嘩の番号の散らばりで確かめる。キャラクターや服は計算に入らない
+  // 喧嘩ごとの確率（199分の1）は、喧嘩の番号の散らばりで確かめる。キャラクターや服は計算に入らない
   let lucky = 0;
   const probe = { key: 0 };
-  for (let k = 0; k < 319000; k++) { probe.key = hash32(k, 7, 9); if (nav.zombieFight(probe)) lucky++; }
-  check(ZOMBIE.ODDS === 319 && lucky > 900 && lucky < 1100, `喧嘩1回ごとに 1/319 の確率で襲来する（319000回のうち ${lucky} 回）`);
+  for (let k = 0; k < 199000; k++) { probe.key = hash32(k, 7, 9); if (nav.zombieFight(probe)) lucky++; }
+  check(ZOMBIE.ODDS === 199 && lucky > 900 && lucky < 1100, `喧嘩1回ごとに 1/199 の確率で襲来する（199000回のうち ${lucky} 回）`);
   // 流れの試験は、襲来を早く見つけるために確率を 1/3 にして調べる（最後に戻す）
+  const odds = ZOMBIE.ODDS;
   ZOMBIE.ODDS = 3;
   const zn = new OfficeNav(read('office-layout.json'), read('office-seats.json'));
   const zn2 = new OfficeNav(read('office-layout.json'), read('office-seats.json'));
@@ -494,7 +495,7 @@ check(sdiff === 0, '同じ時刻なら、同じ人が同じセリフを話す（
     for (const z of p.zombies) walkThrough(z.path.pts, 0, 0);
   }
   check(blocked === 0, `逃げる道・戻る道・ゾンビの道が、家具・壁の中を通らない（通った点: ${blocked}）`);
-  ZOMBIE.ODDS = 319;
+  ZOMBIE.ODDS = odds;
 }
 
 console.log(failed ? `\n${failed} 件が失敗` : '\nすべて合格');
