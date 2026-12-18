@@ -86,7 +86,7 @@
 }
 .ig-card .ig-hint, .ig-card .ig-total { margin-top: 6px; }
 .ig-job .ig-primary { width: 100%; background: var(--teal); color: white; border: none; padding: 10px; margin-top: 13px; font-size: 13px; }
-.ig-avatar { display: block; flex: none; width: 42px; height: 42px; border-radius: 50%; background: url("/static/instagram-avatars.webp") 0 0 / 500% 100%; }
+.ig-avatar { display: block; flex: none; width: 42px; height: 42px; border-radius: 50%; background: url("/static/instagram-avatars.webp") 0 0 / 600% 100%; }
 .ig-name { display: block; font-size: 16px; }
 .ig-source { margin-left: auto; color: var(--teal); background: #e6f5f1; }
 .ig-source:empty { display: none; }

@@ -16,6 +16,7 @@ window.demoBackend = (() => {
     'E-13': 'キャラクターを一覧から選んでください',
     'E-14': 'MBTIを一覧から選んでください',
     'E-15': 'A・Tは一覧から選んでください',
+    'E-16': 'キャラクターコードが違います',
     'I-01': '管理者アカウントを追加しました',
     AUTH: 'ログインしてください',
   };
@@ -66,7 +67,11 @@ window.demoBackend = (() => {
   const account = (s, id) => (s.accounts[id] ??= { name: '', mbti: '', mbtiVariant: '', issue: '', effort: '', costume: 'none', avatar: 'nukumo' });
   // 選べるコスチュームとキャラクター（office-avatar.js・サーバー版の AccountService と同じ）
   const COSTUMES = ['none', 'suit', 'chef', 'ninja'];
-  const AVATARS = ['nukumo', 'komugi', 'shizuku', 'momone', 'ren'];
+  const AVATARS = ['nukumo', 'komugi', 'shizuku', 'momone', 'ren', 'marin'];
+  // キャラクターコードを入れた時だけ選べるキャラクター（サーバー版は application.yml の app.avatars.marin-code。
+  // デモ版はサーバーが無いので、ここに置く）
+  const AVATAR_CODES = { marin: 'xxxxx' };
+  const unlock = (code) => Object.keys(AVATAR_CODES).filter((id) => AVATAR_CODES[id] === String(code ?? '').trim());
   const costumeOf = (a) => (COSTUMES.includes(a.costume) ? a.costume : 'none');
   const avatarOf = (a) => (AVATARS.includes(a.avatar) ? a.avatar : 'nukumo');
   const MBTI = /^[EI][SN][TF][JP]$/i;
@@ -241,11 +246,18 @@ window.demoBackend = (() => {
       const avatar = (f.avatar ?? '').trim();
       if (avatar && !AVATARS.includes(avatar)) err('E-13');
       const a = account(s, user);
+      // シークレットのキャラクターに替える時は、合うキャラクターコードが要る（すでにそのキャラなら要らない）
+      if (avatar in AVATAR_CODES && avatarOf(a) !== avatar && !unlock(f.avatarCode).includes(avatar)) err('E-16');
       setMbti(a, f);
       Object.assign(a, { name: f.name, issue: f.issue ?? '', effort: f.effort ?? '' });
       if (f.costume) a.costume = f.costume;
       if (avatar) a.avatar = avatar;
       return done({ redirect: '/seat' });
+    }
+    if (method === 'POST' && url === '/avatar-code') {
+      const avatars = unlock(f.code);
+      if (!avatars.length) err('E-16');
+      return { avatars };
     }
     throw { error: 'NOT_FOUND', message: '見つかりません' };
   }

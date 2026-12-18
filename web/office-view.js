@@ -17,7 +17,7 @@ import { createKaiju } from '/static/office-kaiju.js';
 import { battlePose, createStarMagic } from '/static/office-battle.js';
 import { createCollapse } from '/static/office-collapse.js';
 import { createScatter } from '/static/office-scatter.js';
-import { createAvatarPool, costumeOf, avatarOf } from '/static/office-avatar.js';
+import { createAvatarPool, costumeOf, avatarOf, isModelAvatar } from '/static/office-avatar.js';
 import { visitPose, visitLine } from '/static/office-visits.js';
 import { createLaptops } from '/static/office-laptop.js';
 import { createPaperwork } from '/static/office-paperwork.js';
@@ -624,6 +624,7 @@ export async function createOfficeView(container, opts = {}) {
    */
   function makeAvatar(mine, seat, costume, character, crowned) {
     const sit = sitPose(seat);
+    // 3Dモデルの分身は、読み込むまで代役（レンはスーツのぬくも、マリンは水着姿の玩具）で表示する
     const avatar = character === 'ren' ? avatars.make('suit', 'nukumo', crowned) : avatars.make(costume, character, crowned);
     const { root, pelvis, top } = avatar;
 
@@ -666,22 +667,24 @@ export async function createOfficeView(container, opts = {}) {
     return { ...avatar, label, bubble, speech, anger, dust, said: null, mine, costume, character, crowned, yaw: null, sit };
   }
 
-  // レンの着席時にだけモデルを読み込む。待っている間も名前と動きは代役で表示する。
-  let makeRen = null, loadingRen = false, retryRenAt = 0;
-  async function dressRen() {
-    if (loadingRen || performance.now() < retryRenAt) return;
-    loadingRen = true;
+  // 3Dモデルの分身（レン・マリン）は、着席した時にだけモデルを読み込む。待っている間も名前と動きは代役で表示する。
+  const makers = new Map();
+  let loadingModels = false, retryModelsAt = 0;
+  async function dressModels() {
+    if (loadingModels || performance.now() < retryModelsAt) return;
+    loadingModels = true;
     try {
-      if (!makeRen) {
-        const model = await import('/static/office-ren.js');
-        const template = await model.loadRen();
-        makeRen = crowned => model.makeRen(THREE, k, template, crowned);
-      }
+      const model = await import('/static/office-ren.js');
       // 読み込み中に退席や着替えがあっても、今の分身だけを差し替える。
       const poses = opts.deskPhoto ? nav.sitting(seatedList) : nav.poses(Date.now() + clockOffset, seatedList, kaijuAt);
       for (const [id, f] of figures) {
-        if (f.character !== 'ren' || f.sync) continue;
-        const avatar = makeRen(f.crowned);
+        if (!isModelAvatar(f.character) || f.sync) continue;
+        if (!makers.has(f.character)) {
+          const character = f.character, template = await model.loadModel(character);
+          makers.set(character, (crowned) => model.makeModel(THREE, k, character, template, crowned));
+        }
+        if (figures.get(id) !== f) continue;
+        const avatar = makers.get(f.character)(f.crowned);
         people.remove(f.root);
         avatar.pelvis.add(f.label, f.bubble, f.anger);
         avatar.root.add(f.dust);
@@ -693,10 +696,10 @@ export async function createOfficeView(container, opts = {}) {
       }
       invalidate();
     } catch (err) {
-      console.warn('レンを読み込めなかったため、スーツのぬくもで表示します。', err);
-      retryRenAt = performance.now() + 15000;  // 次の座席更新で再試行する
+      console.warn('3Dモデルの分身を読み込めなかったため、代役で表示します。', err);
+      retryModelsAt = performance.now() + 15000;  // 次の座席更新で再試行する
     } finally {
-      loadingRen = false;
+      loadingModels = false;
     }
   }
 
@@ -910,7 +913,8 @@ export async function createOfficeView(container, opts = {}) {
     if (panelSeat === id) closeProfile();
   }
 
-  const outfit = (s) => s.avatar === 'ren' ? 'suit' : costumeOf(s.costume);
+  // 3Dモデルの分身は服を選べない（レンはスーツ、マリンは水着）。選んだ服が変わっても作り直さない
+  const outfit = (s) => s.avatar === 'ren' ? 'suit' : isModelAvatar(s.avatar) ? 'none' : costumeOf(s.costume);
 
   /** /api/seat-map の結果で、着席者の分身と名前を更新する（別の部屋を表示中でも更新しておく） */
   function update(data, receivedAt = Date.now()) {
@@ -927,7 +931,7 @@ export async function createOfficeView(container, opts = {}) {
       if (!s || f.since !== (s.since ?? 0) || f.mine !== (s.state === 'mine') || f.costume !== outfit(s) ||
           f.character !== avatarOf(s.avatar) || f.crowned !== (s.crowned === true)) removePerson(id);
     }
-    let needsRen = false;
+    let needsModel = false;
     for (const [id, s] of now) {
       if (!seats.has(id)) continue;
       if (!figures.has(id)) {
@@ -948,7 +952,7 @@ export async function createOfficeView(container, opts = {}) {
       }
       const person = figures.get(id);
       person.personality = personalityOf(s.mbti, s.mbtiVariant);
-      if (person.character === 'ren' && !person.sync) needsRen = true;
+      if (isModelAvatar(person.character) && !person.sync) needsModel = true;
       const tag = person.label.element;
       const name = (s.state === 'mine' ? '自分：' : '') + (s.name || s.initial || '');
       if (tag.textContent !== name) {
@@ -959,7 +963,7 @@ export async function createOfficeView(container, opts = {}) {
     openPanel?.refreshMbti();
     workCounts?.sync();
     instagram.refreshRoster();
-    if (needsRen) return dressRen();
+    if (needsModel) return dressModels();
   }
 
   // ---- 大きさの追従と描画 ----
@@ -1009,7 +1013,7 @@ export async function createOfficeView(container, opts = {}) {
     await update({ seats: roster });
     const member = figures.get(seatId);
     if (!member || member.character !== avatar || figures.size !== roster.length ||
-        [...figures.values()].some(f => f.character === 'ren' && !f.sync)) throw new Error('撮影対象を確認できません。');
+        [...figures.values()].some(f => isModelAvatar(f.character) && !f.sync)) throw new Error('撮影対象を確認できません。');
     running = true;
     const { composeOfficePhoto } = await import('/static/office-photo-frame.js');
     const shot = composeOfficePhoto({ THREE, k, nav, seatedList, figures, applyPose, officeModel,

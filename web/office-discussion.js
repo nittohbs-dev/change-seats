@@ -75,6 +75,7 @@ const proposals = {
   momone: '次は表情のアップからどう？',
   shizuku: '最初の一言、短くしてみよか',
   ren: '冒頭を変えて比べましょう',
+  marin: '明るい写真から始めてみよ',
 };
 const count = n => Number.isSafeInteger(n) && n >= 0;
 const number = n => n.toLocaleString('ja-JP');

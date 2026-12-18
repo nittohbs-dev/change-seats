@@ -1,9 +1,13 @@
 package seatapp.service;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
@@ -27,15 +31,19 @@ public class AccountService {
     private final Duration lockTime;
     // 存在しないIDでも本物と同じ時間をかけて確認するための、使い道のないハッシュ（IDの有無を時間の差で知られないように）
     private final String dummyHash;
+    // キャラクターコードを入れた人だけが選べる分身（ID → コード）。コードが空欄のものは誰も選べない
+    private final Map<String, String> avatarCodes;
 
     public AccountService(AccountRepository accounts, PasswordEncoder encoder,
                           @Value("${app.lock.max-failures}") int maxFailures,
-                          @Value("${app.lock.minutes}") long lockMinutes) {
+                          @Value("${app.lock.minutes}") long lockMinutes,
+                          @Value("${app.avatars.marin-code:}") String marinCode) {
         this.accounts = accounts;
         this.encoder = encoder;
         this.maxFailures = maxFailures;
         this.lockTime = Duration.ofMinutes(lockMinutes);
         this.dummyHash = encoder.encode("dummy-password-not-used");
+        this.avatarCodes = marinCode == null || marinCode.isBlank() ? Map.of() : Map.of("marin", marinCode.strip());
     }
 
     /** アカウントを作る（admin=true なら管理者）。IDの重複は E-02。パスワードは BCrypt でハッシュ化して保存する。 */
@@ -107,7 +115,9 @@ public class AccountService {
 
     /** 選べるコスチュームとキャラクター（画面の office-avatar.js と同じにする） */
     public static final Set<String> COSTUMES = Set.of("none", "suit", "chef", "ninja");
-    public static final Set<String> AVATARS = Set.of(Account.DEFAULT_AVATAR, "komugi", "shizuku", "momone", "ren");
+    public static final Set<String> AVATARS = Set.of(Account.DEFAULT_AVATAR, "komugi", "shizuku", "momone", "ren", "marin");
+    /** マイページの一覧に出さず、キャラクターコードを入れた時だけ選べるキャラクター */
+    public static final Set<String> SECRET_AVATARS = Set.of("marin");
     private static final Pattern MBTI = Pattern.compile("[EI][SN][TF][JP]", Pattern.CASE_INSENSITIVE);
     private static final Set<String> MBTI_VARIANTS = Set.of("A", "T");
 
@@ -168,10 +178,19 @@ public class AccountService {
         return saveProfile(id, name, issue, effort, costume, avatar, mbti, null);
     }
 
-    /** コスチュームとキャラクターは独立して保存する。空欄・未指定の項目は以前の選択を維持する。 */
     @Transactional
     public Account saveProfile(String id, String name, String issue, String effort, String costume, String avatar,
                                String mbti, String mbtiVariant) {
+        return saveProfile(id, name, issue, effort, costume, avatar, mbti, mbtiVariant, null);
+    }
+
+    /**
+     * コスチュームとキャラクターは独立して保存する。空欄・未指定の項目は以前の選択を維持する。
+     * シークレットのキャラクターに替える時は、合うキャラクターコードが要る（E-16）。すでにそのキャラなら要らない。
+     */
+    @Transactional
+    public Account saveProfile(String id, String name, String issue, String effort, String costume, String avatar,
+                               String mbti, String mbtiVariant, String avatarCode) {
         Account a = get(id);
         setNameAndMbti(a, name, mbti, mbtiVariant);
         a.issue = Validators.optional(issue, Validators.LONG_MAX);
@@ -181,10 +200,26 @@ public class AccountService {
             a.costume = costume.trim();
         }
         if (avatar != null && !avatar.isBlank()) {
-            if (!AVATARS.contains(avatar.trim())) throw new ApiException(400, "E-13");
-            a.avatar = avatar.trim();
+            String chosen = avatar.trim();
+            if (!AVATARS.contains(chosen)) throw new ApiException(400, "E-13");
+            if (SECRET_AVATARS.contains(chosen) && !chosen.equals(a.avatar) && !unlock(avatarCode).contains(chosen)) {
+                throw new ApiException(400, "E-16");
+            }
+            a.avatar = chosen;
         }
         return accounts.save(a);
+    }
+
+    /** キャラクターコードに合う、シークレットのキャラクターの ID（合わなければ空） */
+    public Set<String> unlock(String code) {
+        String c = code == null ? "" : code.strip();
+        Set<String> out = new TreeSet<>();
+        if (c.isEmpty()) return out;
+        byte[] given = c.getBytes(StandardCharsets.UTF_8);
+        avatarCodes.forEach((avatar, secret) -> {
+            if (MessageDigest.isEqual(secret.getBytes(StandardCharsets.UTF_8), given)) out.add(avatar);
+        });
+        return out;
     }
 
     /** 席決めの時の名前とMBTIを保存する */

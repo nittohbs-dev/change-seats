@@ -76,7 +76,7 @@ function readPlan(file) {
       (!i || (b-beats[i-1] >= .99 && b-beats[i-1] <= 6.01)))) throw Error('Expected six timed beats');
   if (!Array.isArray(cast) || cast.length < 1 || cast.length > 24) throw Error('Expected 1 to 24 cast members');
   const members = cast.map(({avatar,costume}) => {
-    if (!['nukumo','momone','ren','shizuku','komugi'].includes(avatar) ||
+    if (!['nukumo','momone','ren','shizuku','komugi','marin'].includes(avatar) ||
         !['none','suit','ninja','chef'].includes(costume)) throw Error('Unrecognized avatar or costume');
     return {avatar,costume};
   });
@@ -88,7 +88,7 @@ function readPlan(file) {
 async function loadStage(page, web, three, plan) {
   const files = new Map();
   for (const name of ['stage.js','setup.js','props.js']) files.set('/'+name,path.join(__dirname,name));
-  for (const name of ['office.glb','office-seats.json','office-avatar.js','office-laptop.js','office-ren.js','ren.glb'])
+  for (const name of ['office.glb','office-seats.json','office-avatar.js','office-laptop.js','office-ren.js','ren.glb','marin.glb'])
     files.set('/static/'+name,path.join(web,name));
   const addons = ['three.module.js','loaders/GLTFLoader.js','utils/BufferGeometryUtils.js',
     'utils/SkeletonUtils.js','libs/meshopt_decoder.module.js','environments/RoomEnvironment.js'];

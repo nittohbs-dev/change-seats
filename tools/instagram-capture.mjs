@@ -53,7 +53,7 @@ async function readPhotoRequest() {
 
 // 配布元のバージョンはoffice.htmlとそろえる。npmの配置と必要ファイルだけを同じフォルダに置いた配置に対応。
 function asset(path) {
-  if (/^\/static\/(office-[a-z-]+\.js|office-(layout|seats)\.json|(office|ren)\.glb|himeji-(east|north)\.webp)$/.test(path))
+  if (/^\/static\/(office-[a-z-]+\.js|office-(layout|seats)\.json|(office|ren|marin)\.glb|himeji-(east|north)\.webp)$/.test(path))
     return join(web, basename(path));
   if (!path.startsWith('/three/')) return;
   const name = path.slice('/three/'.length);

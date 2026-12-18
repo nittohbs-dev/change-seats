@@ -28,7 +28,7 @@ import seatapp.service.InstagramService.Post;
 @Service
 public class InstagramWriter {
     private static final Map<String, String> NAMES = Map.of(
-            "nukumo", "ぬくも", "komugi", "こむぎ", "shizuku", "しずく", "momone", "ももね", "ren", "レン");
+            "nukumo", "ぬくも", "komugi", "こむぎ", "shizuku", "しずく", "momone", "ももね", "ren", "レン", "marin", "マリン");
     static String photoTitle(String avatar) {
         return avatar != null && NAMES.containsKey(avatar) ? NAMES.get(avatar) + "のオフィス写真" : "オフィスの一枚";
     }

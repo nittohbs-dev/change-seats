@@ -2,7 +2,7 @@
 // The signing key arrives via an anonymous pipe, never a command-line argument.
 const { createPrivateKey, randomUUID, sign } = require('node:crypto');
 const { readFileSync } = require('node:fs');
-const avatars = ['nukumo', 'momone', 'shizuku', 'komugi', 'ren'];
+const avatars = ['nukumo', 'momone', 'shizuku', 'komugi', 'ren', 'marin'];
 const costumes = ['none', 'chef', 'suit', 'ninja'];
 const events = new Set(['REEL_SCRIPT', 'REEL_CREATING', 'REEL_EDITING', 'REEL_PUBLISHING',
   'REEL_PUBLISHED', 'REEL_FAILED', 'REEL_STOPPED', 'UNKNOWN', 'REEL_ANALYZING', 'REEL_ANALYZED']);

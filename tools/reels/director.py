@@ -13,7 +13,7 @@ from pathlib import Path
 MODEL = "gpt-6.3-astra"
 EFFORT = "medium"
 ROOT = Path(__file__).resolve().parent
-NAMES = dict(nukumo="ぬくも", komugi="こむぎ", momone="ももね", shizuku="しずく", ren="レン")
+NAMES = dict(nukumo="ぬくも", komugi="こむぎ", momone="ももね", shizuku="しずく", ren="レン", marin="マリン")
 ENV = {"SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "APPDATA", "LOCALAPPDATA", "CODEX_HOME",
        "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "PATH", "TEMP", "TMP", "PATHEXT",
        "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMDATA", "COMSPEC", "USERNAME"}

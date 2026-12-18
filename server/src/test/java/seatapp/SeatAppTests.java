@@ -281,8 +281,9 @@ class SeatAppTests {
         assertThat(a.avatar).isEqualTo("nukumo");
         seating.assign(id, "分身を選ぶ人");
         accounts.saveProfile(id, "分身を選ぶ人", "", "", "chef");
-        for (String avatar : List.of("komugi", "shizuku", "momone", "ren", "nukumo")) {
-            accounts.saveProfile(id, "分身を選ぶ人", "", "", "", avatar);
+        for (String avatar : List.of("komugi", "shizuku", "momone", "ren", "marin", "nukumo")) {
+            // マリンはキャラクターコードを入れた時だけ選べる
+            accounts.saveProfile(id, "分身を選ぶ人", "", "", "", avatar, null, null, "marin".equals(avatar) ? "xxxxx" : null);
             Account saved = accounts.get(id);
             assertThat(saved.avatar).isEqualTo(avatar);
             assertThat(saved.costume).isEqualTo("chef");
@@ -293,6 +294,45 @@ class SeatAppTests {
                         .containsEntry("avatar", avatar).containsEntry("costume", "chef");
             }
         }
+    }
+
+    @Test
+    void シークレットのマリンはキャラクターコードを入れた時だけ選べる() throws Exception {
+        String id = "secretuser";
+        accounts.register(id, "password1", false);
+        seating.assign(id, "コードを持つ人");
+        // コードなし・違うコードでは選べず、前のキャラクターのまま
+        assertThat(code(() -> accounts.saveProfile(id, "コードを持つ人", "", "", "", "marin"))).isEqualTo("E-16");
+        assertThat(code(() -> accounts.saveProfile(id, "コードを持つ人", "", "", "", "marin", null, null, "xxxx"))).isEqualTo("E-16");
+        assertThat(code(() -> accounts.saveProfile(id, "コードを持つ人", "", "", "", "marin", null, null, " "))).isEqualTo("E-16");
+        assertThat(accounts.get(id).avatar).isEqualTo("nukumo");
+        assertThat(accounts.unlock("xxxxx")).containsExactly("marin");
+        assertThat(accounts.unlock(" xxxxx ")).containsExactly("marin");
+        assertThat(accounts.unlock("XXXXX")).isEmpty();
+        assertThat(accounts.unlock("")).isEmpty();
+        assertThat(accounts.unlock(null)).isEmpty();
+        // 合うコードなら選べる。選んだ後は、コードなしで名前などを保存してもマリンのまま
+        accounts.saveProfile(id, "コードを持つ人", "", "", "", "marin", null, null, "xxxxx");
+        assertThat(accounts.get(id).avatar).isEqualTo("marin");
+        accounts.saveProfile(id, "名前を変えた人", "", "", "", "marin");
+        assertThat(accounts.get(id).avatar).isEqualTo("marin");
+        // 別のキャラに替えたら、戻すにはまたコードが要る
+        accounts.saveProfile(id, "名前を変えた人", "", "", "", "komugi");
+        assertThat(code(() -> accounts.saveProfile(id, "名前を変えた人", "", "", "", "marin"))).isEqualTo("E-16");
+
+        // API：ログインした人だけがコードを確かめられる。違うコードは E-16、合えば選べるキャラを返す
+        mvc.perform(post("/api/avatar-code").with(csrf()).param("code", "xxxxx")).andExpect(status().isUnauthorized());
+        var s = (MockHttpSession) mvc.perform(post("/api/login").with(csrf()).param("id", id).param("password", "password1"))
+                .andExpect(status().isOk()).andReturn().getRequest().getSession();
+        mvc.perform(post("/api/avatar-code").with(csrf()).session(s).param("code", "nope"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.error").value("E-16"));
+        mvc.perform(post("/api/avatar-code").with(csrf()).session(s).param("code", "xxxxx"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.avatars", contains("marin")));
+        mvc.perform(post("/api/account").with(csrf()).session(s).param("name", "名前を変えた人").param("avatar", "marin"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.error").value("E-16"));
+        mvc.perform(post("/api/account").with(csrf()).session(s).param("name", "名前を変えた人").param("avatar", "marin")
+                .param("avatarCode", "xxxxx")).andExpect(status().isOk());
+        assertThat(accounts.get(id).avatar).isEqualTo("marin");
     }
 
     @Test
