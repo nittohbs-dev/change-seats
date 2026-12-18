@@ -1424,7 +1424,7 @@ export async function createOfficeView(container, opts = {}) {
     if (kaijuBtn.disabled !== busy) kaijuBtn.disabled = busy;
     const team = routine.prepare(seatedList, nowMs, !result.hidden, instagram.canMeet() && !reducedMotion.matches, frame?.localId);
     const participants = discussion.participants(team, nowMs, !result.hidden);
-    // 誰かの喧嘩（319回に1回）が終わった瞬間に襲来が始まる。案内が出ていない時に、画面に出ている喧嘩と同じ名簿で調べる
+    // 誰かの喧嘩（199回に1回）が終わった瞬間に襲来が始まる。案内が出ていない時に、画面に出ている喧嘩と同じ名簿で調べる
     if (!zombie && result.hidden && figures.size) {
       const at = nav.zombieAt(nowMs, participants, kaijuAt);
       if (at != null) {
