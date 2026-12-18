@@ -131,10 +131,20 @@ button:disabled { cursor: not-allowed; color: var(--muted); background: var(--di
 .card.mid { max-width: 720px; }
 a { text-decoration: none; color: inherit; }
 a:has(> .btn-block) { display: block; }
+.office-views {
+  display: flex;
+  gap: 8px;
+  height: clamp(360px, 68vh, 620px);
+}
+@media (orientation: portrait) {
+  .is-split .office-views { flex-direction: column; height: max(500px, 78dvh); }
+}
 .office-view {
   position: relative;
-  height: min(68vh, 620px);
-  min-height: 360px;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  container: office / size;
   overflow: hidden;
   background: #f7f1e8;
   border: 1px solid var(--line);
@@ -144,19 +154,20 @@ a:has(> .btn-block) { display: block; }
 .office-view:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
 .office-view canvas { display: block; width: 100%; height: 100%; touch-action: none; }
 /* 全画面では背後のページをスクロールや Tab キーの操作対象から外す */
-html:has(.office-view.is-fullscreen) { overflow: hidden; }
-.card:has(.office-view.is-fullscreen) { visibility: hidden; }
-.office-view.is-fullscreen {
+html:has(.office-stage.is-fullscreen) { overflow: hidden; }
+.card:has(.office-stage.is-fullscreen) { visibility: hidden; }
+.office-stage.is-fullscreen {
   visibility: visible;
   position: fixed;
   inset: 0;
   z-index: 10;
-  width: 100%;
-  height: 100%;
-  min-height: 0;
-  border: 0;
-  border-radius: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--card);
 }
+.is-fullscreen .floor-nav { padding: 5px 10px; margin: 0; }
+.is-fullscreen .office-views { flex: 1; min-height: 0; gap: 2px; background: var(--line); }
+.is-fullscreen .office-view { border: 0; border-radius: 0; }
 /* 名前ラベルは描画ライブラリが重なり順を細かく付けるので、まとめて1つの層に閉じ込め、ボタンより下にする */
 .office-labels { position: absolute; inset: 0; pointer-events: none; z-index: 1; isolation: isolate; }
 .office-loading { display: flex; align-items: center; justify-content: center; height: 100%; color: var(--muted); font-size: 14px; padding: 16px; text-align: center; }
@@ -193,7 +204,7 @@ html:has(.office-view.is-fullscreen) { overflow: hidden; }
 .person-label.selected { outline: 3px solid var(--accent); outline-offset: 1px; }
 
 .office-toolbar, .office-pad { position: absolute; right: 10px; display: grid; gap: 6px; z-index: 2; }
-.office-toolbar { top: 50px; }
+.office-toolbar { top: 10px; }
 .office-pad {
   bottom: 34px;
   grid-template-areas: ". up ." "left . right" ". down .";
@@ -210,10 +221,7 @@ html:has(.office-view.is-fullscreen) { overflow: hidden; }
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.1);
 }
 .office-fullscreen {
-  position: absolute;
-  top: 10px;
-  right: 10px;
-  z-index: 2;
+  margin-left: auto;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -255,9 +263,8 @@ html:has(.office-view.is-fullscreen) { overflow: hidden; }
 .office-rooms .tv-room { background: #25375a; border-color: #25375a; }
 .office-view:has(.office-battle:not([hidden])) .tv-room,
 .office-view.at-meeting .office-hint { display: none; }
-@media (max-width: 650px) {
+@container office (max-width: 650px) {
   .office-view.at-meeting .speech.discussion { white-space: normal; max-width: 108px; }
-  .office-view.at-meeting .office-toolbar { top: 10%; }
 }
 .office-tv-dialog {
   width: min(96vw, calc((100dvh - 104px) * 16 / 9), 1800px);
@@ -339,17 +346,26 @@ html:has(.office-view.is-fullscreen) { overflow: hidden; }
 .office-profile .close { position: absolute; top: 6px; right: 6px; border: none; background: none; font-size: 16px; padding: 2px 6px; }
 .office-profile dt { font-size: 12px; color: var(--muted); }
 .office-profile dd { margin: 0 0 6px; }
-@media (max-width: 480px), (max-height: 360px) {
+/* 表示領域ごとに操作を収める。2画面では視点の操作を左右独立に行う。 */
+@container office (max-width: 710px) or (max-height: 360px) {
   .office-hint { display: none; }
   .office-pad, .office-rooms { bottom: 10px; }
 }
-@media (max-width: 480px) {
-  .office-profile { top: 50px; max-height: calc(100% - 60px); }
+@container office (max-height: 320px) {
+  .office-toolbar { grid-template-columns: repeat(2, 34px); }
+  .office-profile { width: min(280px, calc(100% - 104px)); }
 }
-/* 横向きのスマホでは、視点操作と移動のボタンが重ならないようにする */
-@media (max-height: 360px) {
-  .office-view.is-fullscreen .office-toolbar { grid-template-columns: repeat(2, 34px); }
-  .office-view.is-fullscreen .office-profile { width: min(280px, calc(100% - 104px)); }
+.is-split .office-hint, .is-split .office-pad { display: none; }
+.is-split .office-rooms {
+  bottom: 10px;
+  width: calc(100% - 20px);
+  max-width: none;
+  justify-content: center;
+  gap: 5px;
+}
+.is-split .office-rooms button { padding: 6px 9px; font-size: 12px; }
+@container office (max-width: 380px) {
+  .is-split .office-rooms button { padding-inline: 6px; }
 }
 
 .midnight-note {
@@ -359,17 +375,16 @@ html:has(.office-view.is-fullscreen) { overflow: hidden; }
   margin: 8px 0 0;
 }
 
-/* ---- 交流中も勤務場所と席は固定 ---- */
-.floor-nav:not([hidden]) {
+/* ---- 表示するオフィスの選択 ---- */
+.floor-nav {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
   gap: 8px;
-  margin: 0 0 12px;
+  margin: 0 0 10px;
 }
-.floor-options { display: flex; gap: 3px; border-radius: 12px; background: #f6f3ef; padding: 3px; }
-.floor-options button, #exchange {
+.floor-options:not([hidden]) { display: flex; gap: 3px; border-radius: 12px; background: #f6f3ef; padding: 3px; }
+.floor-options button {
+  white-space: nowrap;
   padding: 8px 14px;
   font-size: 13px;
   line-height: 1.4;
@@ -387,25 +402,23 @@ html:has(.office-view.is-fullscreen) { overflow: hidden; }
 }
 .floor-options [data-office="komorebi"][aria-pressed="true"] { border-color: #bcd9c9; color: #245347; }
 .home-tag { font-size: 10px; margin-left: 6px; background: #0000000a; padding: 2px 4px; border-radius: 4px; }
-#exchange:not([hidden]) {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: #fff;
-  background: #245347;
+.floor-options [data-office="both"][aria-pressed="true"] { border-color: #bbd3ee; color: #185fa5; }
+@media (max-width: 520px) {
+  .floor-options button { font-size: 12px; padding: 8px; }
+  .home-tag { margin-left: 3px; padding-inline: 3px; }
 }
-#exchange:hover { background: #173e34; }
-.exchange-info { font-size: 13px; text-align: center; color: #245347; overflow-wrap: anywhere; margin: 10px 0 0; }
+@media (max-width: 365px) {
+  .office-fullscreen span { display: none; }
+  .office-fullscreen { padding: 0 9px; }
+}
 .office-view .person-label.guest:not(.mine) { color: #fff; background: #236553; border-color: #c3e4d6; }
 .office-view .speech.exchange { border-color: #77b5a2; color: #153d32; font-weight: 700; }
-@media (max-width: 520px) {
+@container office (max-width: 520px) {
+  .is-split .office-toolbar { grid-template-columns: repeat(2, 34px); }
   .office-view .speech.exchange { max-width: 136px; }
   .office-view .speech.exchange.from-guest { left: -25px; }
   .office-view .speech.exchange.from-guest::after { left: calc(50% + 25px); }
-  .office-view .person-label.guest { max-width: 124px; }
-  .floor-options button, #exchange { font-size: 12px; padding: 8px; }
-  #exchange:not([hidden]) { gap: 4px; }
-  .home-tag { margin-left: 3px; padding-inline: 3px; }
+  .office-view .person-label.guest { max-width: min(124px, 32cqw); }
 }
 
 /* ---- こもれびオフィス ---- */
@@ -422,12 +435,12 @@ html:has(.office-view.is-fullscreen) { overflow: hidden; }
 .komorebi-view .office-room-btn:hover { background: #e2f0e6; }
 .komorebi-view .office-room-btn.mine { background: #265c49; border-color: #265c49; color: #fff; }
 .komorebi-view .office-room-name { color: #245445; }
-@media (max-width: 710px) {
+@container office (max-width: 710px) {
   .komorebi-view .office-pad { display: none; }
   .komorebi-view .office-rooms { width: calc(100% - 20px); max-width: none; justify-content: center; }
   .komorebi-view .office-room-btn { font-size: 12px; padding: 6px 9px; }
 }
-@media (max-width: 475px) {
+@container office (max-width: 475px) {
   .komorebi-view .office-room-btn { flex-basis: calc(25% - 5px); padding-inline: 2px; white-space: nowrap; }
 }
 
@@ -682,7 +695,7 @@ body.login .card:has(#lineworks-login:not([hidden])) h1 { font-size: 20px; }
   font-size: 10px;
   padding: 1px 5px;
 }
-@media (max-width: 620px) {
+@container office (max-width: 620px) {
   .office-battle { bottom: 92px; padding: 5px 8px; font-size: 13px; }
   .office-battle::before, .office-battle::after { margin-inline: 4px; }
 }

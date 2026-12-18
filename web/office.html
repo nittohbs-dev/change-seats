@@ -15,32 +15,20 @@
     <h1>バーチャルオフィス</h1>
     <a href="/seat"><button type="button" class="btn-small">座席図に戻る</button></a>
   </div>
-  <div class="floor-nav" hidden>
-    <div class="floor-options" role="group" aria-label="表示するオフィス">
-      <button type="button" data-office="himeji">姫路<span class="home-tag" hidden>自席</span></button>
-      <button type="button" data-office="komorebi">こもれび<span class="home-tag" hidden>自席</span></button>
+  <div class="office-stage">
+    <div class="office-views">
+      <div id="map" class="office-view" data-floor="himeji" aria-label="姫路オフィス"></div>
+      <div id="visiting" class="office-view" data-floor="komorebi" aria-label="こもれびオフィス" hidden></div>
     </div>
-    <button type="button" id="exchange" hidden>
-      <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
-        <path d="M5 14 2 17V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2Z"/>
-        <path d="M19 9h1a2 2 0 0 1 2 2v10l-3-3h-9a2 2 0 0 1-2-2"/>
-      </svg>
-      <span>交流を見る</span>
-    </button>
   </div>
-  <div id="map" class="office-view"></div>
-  <div id="visiting" class="office-view" hidden></div>
-  <p class="exchange-info" role="status" hidden></p>
   <p id="msg" class="msg error"></p>
   <button type="button" id="leave" class="btn-block">帰社（ログアウト）</button>
   <p class="midnight-note">表示を切り替えても自席は変わりません。分身は交流が終わると自席に戻ります。毎日 0:00 に全員が自動で帰社します。</p>
 </main>
 <script src="/static/app.js"></script>
+<script src="/static/office-stage.js"></script>
 <script type="module">
-  import { exchangePair, CROSS_MS } from '/static/office-exchange.js';
-  import { TURN_MS } from '/static/office-nav.js';
   const msg = document.getElementById('msg');
-  const map = document.getElementById('map');
 
   document.getElementById('leave').addEventListener('click', async () => {
     try {
@@ -51,72 +39,16 @@
 
   // 実際の勤務場所とカメラで見ている部屋は別々に扱う。表示の切り替えでは書き込みを行わない。
   watchMySeat(home => {
-    const names = { himeji: '姫路', komorebi: 'こもれび' };
-    const tabs = document.querySelectorAll('.floor-options button');
-    const action = document.getElementById('exchange');
-    const info = document.querySelector('.exchange-info');
-    const away = document.getElementById('visiting');
-    const views = new Map();
-    let active = home, latest, received, destination, request = 0;
-    const box = office => office === home ? map : away;
-    const now = () => (latest.now ?? received) + (Date.now() - received);
-    function status() {
-      if (!latest) return;
-      const time = now();
-      const pair = exchangePair(latest, time);
-      const upcoming = pair && time - pair.start < TURN_MS - CROSS_MS ? pair : exchangePair(latest, time + TURN_MS);
-      const waiting = !upcoming || time < upcoming.start + CROSS_MS;
-      destination = upcoming?.office;
-      info.hidden = action.hidden = !destination;
-      if (!destination) return;
-      const text = waiting
-        ? '次の交流は' + names[destination] + 'オフィスで行います。'
-        : pair.guest.name + 'さんが' + names[destination] + 'オフィスの' + pair.host.name + 'さんを訪問中です。';
-      if (info.textContent !== text) info.textContent = text;
-      action.querySelector('span').textContent = waiting
-        ? '交流まで ' + Math.ceil((upcoming.start + CROSS_MS - time) / 1000) + '秒' : '交流を見る';
-      action.title = names[destination] + 'オフィスの待ち合わせ場所を見る';
-    }
-    async function show(office, focus = false) {
-      const token = ++request;
-      active = office;
-      document.title = document.querySelector('h1').textContent = names[office] + 'オフィス';
-      for (const tab of tabs) tab.setAttribute('aria-pressed', String(tab.dataset.office === office));
-      map.hidden = office !== home;
-      away.hidden = !map.hidden;
-      if (!views.has(office)) views.set(office, createSeatMap(box(office), { office }));
-      const view = await views.get(office);
-      if (token !== request) return;
-      view.update(officeMap(latest, office), received, latest);
-      if (focus) {
-        await view.switchRoom?.('office');
-        if (token === request) view.focusExchange?.();
-      }
-    }
-    for (const tab of tabs) {
-      tab.querySelector('.home-tag').hidden = tab.dataset.office !== home;
-      tab.addEventListener('click', () => show(tab.dataset.office).catch(fail(msg)));
-    }
-    action.addEventListener('click', () => {
-      status();
-      if (destination) show(destination, true).catch(fail(msg));
-    });
-    document.querySelector('.floor-nav').hidden = false;
-    setInterval(status, 1000);
-    function notify(method, event) {
-      for (const view of views.values()) view.then(v => v[method]?.(event));
-    }
-    return {
-      update(local, time, all) {
-        latest = all;
-        received = time;
-        status();
-        show(active).catch(fail(msg));
+    const stage = createOfficeStage(document.querySelector('.office-stage'), {
+      home, msg,
+      onSelect(mode) {
+        const names = { himeji: '姫路オフィス', komorebi: 'こもれびオフィス', both: '姫路・こもれびオフィス' };
+        document.title = document.querySelector('h1').textContent = names[mode];
       },
-      refreshTv: () => notify('refreshTv'),
-      refreshWorkCounts: () => notify('refreshWorkCounts'),
-      clearReel: () => notify('clearReel'),
-      socialActivity: event => notify('socialActivity', event),
+    });
+    return {
+      ...stage,
+      update(local, time, all) { return stage.update(all, time).catch(fail(msg)); },
     };
   }, msg);
 </script>

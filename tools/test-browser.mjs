@@ -117,19 +117,28 @@ check((await names(A)) === '乙さん,自分：甲さん' && (await names(B)) ==
 
 // 全画面には利用者の操作が必要。3Dと名前の表示領域が一緒に広がり、終了後に戻ることを確かめる。
 const toggleFullscreen = () => A.click('.office-fullscreen');
-const fitsOffice = `['canvas', '.office-labels'].every(selector => {
-  const view = document.querySelector('.office-view'), layer = view?.querySelector(selector);
-  return layer && layer.clientWidth === view.clientWidth && layer.clientHeight === view.clientHeight;
-})`;
+const fitsOffice = (mode) => `(() => {
+  const views = [...document.querySelectorAll('.office-view:not([hidden])')];
+  return views.length === ${mode === 'both' ? 2 : 1} &&
+    document.querySelector('[data-office="${mode}"][aria-pressed="true"]') &&
+    views.every(view => ('${mode}' === 'both' || view.dataset.floor === '${mode}') &&
+      view.clientWidth && view.clientHeight && ['canvas', '.office-labels'].every(selector => {
+        const layer = view.querySelector(selector);
+        return layer && layer.clientWidth === view.clientWidth && layer.clientHeight === view.clientHeight;
+      }));
+})()`;
+const expanded = `document.querySelector('.office-stage.is-fullscreen')?.clientWidth === innerWidth &&
+  document.querySelector('.office-stage').clientHeight === innerHeight &&
+  (!document.fullscreenElement || document.fullscreenElement.matches('.office-stage'))`;
 await toggleFullscreen();
-check(await A.waitFor(`document.querySelector('.office-view.is-fullscreen') &&
-  (!document.fullscreenElement || document.fullscreenElement.matches('.office-view')) &&
-  document.querySelector('.office-view').clientWidth === innerWidth &&
-  document.querySelector('.office-view').clientHeight === innerHeight &&
-  ${fitsOffice}`), 'オフィスの3Dと名前ラベルが全画面に広がる');
+check(await A.waitFor(`${expanded} && ${fitsOffice('himeji')}`), '3Dと名前ラベル、切り替えボタンが一緒に全画面に広がる');
+for (const mode of ['komorebi', 'both', 'himeji']) {
+  await A.click(`[data-office="${mode}"]`);
+  check(await A.waitFor(`${expanded} && ${fitsOffice(mode)}`, 20000), '全画面のまま表示を変更できる ' + mode);
+}
 await toggleFullscreen();
-check(await A.waitFor(`!document.fullscreenElement && document.querySelector('.office-view')?.clientHeight < innerHeight &&
-  ${fitsOffice}`), '全画面を終了すると、3Dと名前ラベルが元の枠に戻る');
+check(await A.waitFor(`!document.fullscreenElement && document.querySelector('.office-stage').clientHeight < innerHeight &&
+  ${fitsOffice('himeji')}`), '全画面を終了すると、3Dと名前ラベルが元の枠に戻る');
 
 // 窓際の景色は俯瞰の初期表示では読まず、窓際に行った端末だけが読み込む。
 const views = "performance.getEntriesByType('resource').filter(r => r.name.endsWith('/himeji-north.webp')).length";
@@ -140,7 +149,7 @@ check(await A.waitFor(`document.querySelector('.office-room-name').textContent.i
 await sleep(1100);
 await A.shot('browser-A-window');
 await A.click('.office-window-btn');
-check(await A.waitFor("document.querySelector('.office-room-name').textContent === 'オフィス'") &&
+check(await A.waitFor("document.querySelector('.office-room-name').textContent === '姫路オフィス'") &&
   (await B.ev(views)) === 0, '元の視点へ戻せて、ほかの人の画面には影響しない');
 
 // 一般のオフィスでは、管理者の設定にかかわらず画面内だけで完結する。

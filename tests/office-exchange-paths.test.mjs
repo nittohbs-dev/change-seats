@@ -25,13 +25,11 @@ function* samples(path, unit) {
 }
 
 for (const [name, routes, seats, unit] of [['姫路', himeji, nav.seats, scale], ['こもれび', komorebi, remoteSeats, 1]]) {
-  test(name + 'のどの席からも同じ入口と会話場所へ行き、カメラは2人の中央を向く', () => {
-    const { exit, welcome, enter, focus } = routes;
+  test(name + 'のどの席からも同じ入口と会話場所へ行き、約1.3mの間隔で話す', () => {
+    const { exit, welcome, enter } = routes;
     const guest = enter.at(-1), host = welcome(seats.keys().next().value).at(-1);
     const gap = Math.hypot(host[0] - guest[0], host[1] - guest[1]) / unit;
     assert.ok(Math.abs(gap - 1.3) < .03);
-    assert.equal(focus.target[0], (host[0] + guest[0]) / 2);
-    assert.equal(focus.target[2], -(host[1] + guest[1]) / 2);
     for (const [id, s] of seats) {
       for (const fn of [exit, welcome]) {
         const path = fn(id);

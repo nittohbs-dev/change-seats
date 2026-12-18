@@ -528,7 +528,8 @@ export function createInstagramTask(container, figures, account, focus, capture,
   feed();
   if (account) automation = setupAutomation({
     box, figures, account, capture, actorOf, when, number, showPost: report, accepted, onWork: stopRoutine,
-    available: () => !battle && !busy && !discussion?.testing() && tab !== 'tour' && !box.hidden && !document.hidden && container.getClientRects().length > 0,
+    available: () => account.canAutoCapture?.() !== false && !battle && !busy && !discussion?.testing()
+      && tab !== 'tour' && !box.hidden && !document.hidden && container.getClientRects().length > 0,
   });
 
   return {

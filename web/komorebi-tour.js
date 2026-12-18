@@ -8,6 +8,8 @@ import { createKomorebi } from './komorebi-room.js';
 const seat = KOMOREBI_SEATS.find(s => s.id === 104);
 const views = {
   seated: [[seat.x, 1.238, -seat.y], [seat.x + Math.sin(seat.rot), 1.04, -seat.y + Math.cos(seat.rot)], 71],
+  // 同時表示では、入口で向かい合う2人と奥の木の席を一緒に収める。
+  entrance: [[0, 2.2, 8.76], [0, 1.0, 2.75], 50],
   tree:   [[-2.10, 1.697, 5.886], [0, 1.222, .6], 63],
   work:   [[7.53, 1.84, 3.13], [4.53, 1.18, -1.36], 54],
   window: [[2.33, 1.71, -2.142], [5.66, 1.352, -5.02], 49],
