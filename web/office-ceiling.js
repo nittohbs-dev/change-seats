@@ -5,7 +5,7 @@ export function underCeiling({ x, y, z }) {
   return y < height && x > left && x < right && z > back && z < front;
 }
 
-export function addHimejiCeiling(THREE, scene) {
+export function addHimejiCeiling(THREE, scene, tables) {
   const ceiling = new THREE.Group();
   ceiling.name = 'himeji-ceiling';
   scene.add(ceiling);
@@ -82,20 +82,29 @@ export function addHimejiCeiling(THREE, scene) {
       box(0xfff4dc, x, .182, z, .62, .04, .62, dots);
     }
   }
-  // 長机とラウンジの上。細い吊りボルト、黒い笠、乳白色の発光面。
-  for (const [x, z, length] of [[-34, 13.14, 19], [-13.4, 13.14, 19], [13.15, 13.14, 19], [9.4, -11.8, 19]]) {
-    for (const offset of [-.42, .42, 0]) {
-      const px = x + length * offset;
-      box(0x373736, px, .15, z, .22, .12, .21, dots);
-      box(0x535456, px, .92, z, .041, 1.66, .041, dots);
-      box(0x252529, px, 1.67, z, .082, .24, .082, dots);
+  // 笠・発光面・吊りボルトを同じ長手方向に並べる。
+  function pendant(x, z, length, alongZ) {
+    function part(color, drop, span, h, width, offset = 0, list = boxes) {
+      if (alongZ) box(color, x, drop, z + offset, width, h, span, list);
+      else box(color, x + offset, drop, z, span, h, width, list);
     }
-    box(0x242429, x, 1.90, z, length, .33, .51);
-    box(0x585657, x, 1.76, z, length - .06, .06, .52);
-    box(0xffdfbc, x, 2.13, z, length - .16, .195, .385);
-    box(0xfff1d9, x, 2.228, z, length - .2, .018, .354);
-    box(0xc8baa7, x, 2.14, z, .033, .21, .397);
+    for (const offset of [-.42 * length, 0, .42 * length]) {
+      part(0x373736, .15, .22, .12, .21, offset, dots);
+      part(0x535456, .92, .041, 1.66, .041, offset, dots);
+      part(0x252529, 1.67, .082, .24, .082, offset, dots);
+    }
+    part(0x242429, 1.90, length, .33, .51);
+    part(0x585657, 1.76, length - .06, .06, .52);
+    part(0xffdfbc, 2.13, length - .16, .195, .385);
+    part(0xfff1d9, 2.228, length - .2, .018, .354);
+    part(0xc8baa7, 2.14, .033, .21, .397);
   }
+  // 各天板の中心と長辺に合わせる。座席図の Y 軸は Three.js の -Z 軸。
+  for (const { top: [x0, y0, x1, y1] } of tables) {
+    const dx = x1 - x0, dy = y1 - y0;
+    pendant((x0 + x1) / 2, -(y0 + y1) / 2, Math.max(dx, dy) - .55, dy > dx);
+  }
+  pendant(9.4, -11.8, 19, false); // ラウンジの小机3台は横並び
   const cube = new THREE.BoxGeometry();
   batch(boxes, cube);
   batch(panels, cube, texture);

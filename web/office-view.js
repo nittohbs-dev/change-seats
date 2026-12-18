@@ -323,7 +323,7 @@ export async function createOfficeView(container, opts = {}) {
         leaveMeeting();
         closeProfile();
         instagram?.minimize();
-        jumpTo({ position: new THREE.Vector3(-7, 7.65, 1.8), target: new THREE.Vector3(1, 12.65, 13), fov: 72 });
+        jumpTo({ position: new THREE.Vector3(-1.9, 8.65, -1.6), target: new THREE.Vector3(-18, 9.4, 14), fov: 72 });
         invalidate();
       }, 'office-room-btn'), windowBtn);
       if (opts.fetchTv) {
@@ -1467,7 +1467,7 @@ async function loadHimeji() {
   officeModel.position.y = -(officeFloor ? new THREE.Box3().setFromObject(officeFloor).max.y : seatData.seats[0]?.floor ?? 0);
   officeModel.updateMatrixWorld(true);
   const office = buildRoom(ROOMS[0], { model: officeModel, floorMesh: officeFloor });
-  office.cutaway = addHimejiCeiling(THREE, office.scene);
+  office.cutaway = addHimejiCeiling(THREE, office.scene, layoutData.tables);
   return { office, officeModel, seatData, layoutData };
 }
 
