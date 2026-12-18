@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>こもれびオフィス｜3D 内覧</title>
+  <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #eceae2; color: #213e35; font: 500 14px 'Yu Gothic UI', 'Meiryo', sans-serif; }
+    canvas { display: block; width: 100%; height: 100%; touch-action: none; outline-offset: -2px; }
+    main { position: fixed; inset: 0; }
+    [hidden] { display: none !important; }
+    button { display: grid; place-items: center; border: none; background: transparent; color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
+    button:focus-visible, canvas:focus-visible { outline: 3px solid #eb9f35; }
+    .panel { background: #fffcf5f5; border: 1px solid #fff9; box-shadow: 0 4px 22px #18282023; position: absolute; border-radius: 16px; }
+    h1 { top: 20px; left: 22px; display: flex; gap: 12px; align-items: center; margin: 0; font-size: 16px; letter-spacing: .06em; padding: 13px 18px; }
+    h1 svg { height: 27px; width: 27px; }
+    #seat { top: 85px; left: 22px; padding: 10px 14px; font-size: 13px; border-radius: 12px; display: flex; gap: 8px; align-items: center; }
+    #seat svg { width: 18px; height: 18px; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; fill: none; }
+    #seat:hover { background: #dce8df; }
+    nav { bottom: 26px; left: 50%; transform: translateX(-50%); display: flex; padding: 5px; gap: 1px; }
+    nav button { min-width: 80px; padding: 13px 18px; border-radius: 12px; white-space: nowrap; }
+    button:hover { background: #dce8df; }
+    button[aria-pressed=true] { color: #fff; background: #245347; }
+    aside { right: 22px; top: 20px; display: grid; padding: 4px; }
+    aside button { width: 42px; height: 42px; border-radius: 12px; }
+    aside svg { width: 20px; height: 20px; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; fill: none; }
+    #status { left: 50%; top: 50%; transform: translate(-50%,-50%); padding: 18px; text-align: center; max-width: 92vw; }
+    @media(max-width:680px) {
+      h1 { top: 12px; left: 12px; font-size: 14px; gap: 7px; padding: 10px 12px; }
+      h1 svg { width: 22px; height: 22px; }
+      #seat { top: 62px; left: 12px; padding: 8px 10px; font-size: 12px; }
+      aside { top: 12px; right: 12px; }
+      aside button { width: 34px; height: 36px; }
+      nav { bottom: max(12px, env(safe-area-inset-bottom)); display: grid; grid-template-columns: repeat(3,1fr); width: min(95%, 420px); }
+      nav button { padding: 9px 10px; font-size: 13px; min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+<main id="viewport"></main>
+<h1 class="panel">
+  <svg viewBox="0 0 32 32" aria-hidden="true">
+    <path fill="#306451" d="M15 27C6 27 2 20 3 10c10 1 14 7 12 17Z"/>
+    <path fill="#89a44e" d="M17 19C15 11 20 4 30 2c1 10-5 17-13 17Z"/>
+    <path fill="none" stroke="#306451" stroke-width="2" d="M15 31Q14 15 25 8"/>
+  </svg>こもれびオフィス
+</h1>
+<button class="panel" id="seat">
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12V6a3 3 0 0 1 3-3h6a3 3 0 0 1 3 3v6M4 15v-2a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1Zm3 1-1 5m11-5 1 5"/></svg>
+  <span>座った目線で見る</span>
+</button>
+<nav class="panel" aria-label="視点を選ぶ">
+  <button data-view="tree" aria-pressed="true">木の席</button>
+  <button data-view="work">執務席</button>
+  <button data-view="window">窓際</button>
+  <button data-view="booth">個室</button>
+  <button data-view="cafe">カフェ</button>
+  <button data-view="plan">全体</button>
+</nav>
+<aside class="panel" aria-label="カメラ操作">
+  <button id="zoom-in" title="拡大" aria-label="拡大"><svg viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg></button>
+  <button id="zoom-out" title="縮小" aria-label="縮小"><svg viewBox="0 0 24 24"><path d="M4 12h16"/></svg></button>
+  <button id="reset" title="選んだ視点に戻す" aria-label="選んだ視点に戻す"><svg viewBox="0 0 24 24"><path d="M4 11a8 8 0 1 1 1.5 6M4 5v6h6"/></svg></button>
+  <button id="expand" title="全画面" aria-label="全画面"><svg viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6"/></svg></button>
+</aside>
+<div class="panel" id="status" role="status">オフィスを準備しています…</div>
+<script type="module">
+  try {
+    const { startTour } = await import('./komorebi-tour.js');
+    startTour(document.getElementById('viewport'));
+    document.getElementById('status').hidden = true;
+  } catch (e) {
+    document.getElementById('status').textContent = '3D表示に対応したブラウザで開いてください。';
+    console.error(e);
+  }
+</script>
+</body>
+</html>
