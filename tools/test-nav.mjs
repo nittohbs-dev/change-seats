@@ -2,10 +2,10 @@
 //  1. すべての「席 × ルート」の道が、家具を貫通しないか
 //  2. 同時に同じルートを歩く分身がいないか／1人が同時に2か所にいないか／1ターンに収まるか
 //  3. 別々に作った計算（別の端末を想定）で、同じ時刻なら同じ位置になるか
-//  ほか：喧嘩・怪獣戦・ゾンビ襲来（忍者のぬくもの喧嘩がきっかけ）の流れ
+//  ほか：喧嘩・怪獣戦・ゾンビ襲来（誰かの喧嘩が 1/319 できっかけになる）の流れ
 import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
-import { OfficeNav, TURN_MS, KAIJU, ZOMBIE, FIGHT_S, teamWins, speechAt, SPEECH_SLOT_S, SPEECH_SHOW_S, TELECUBES, telecubePose } from '../web/office-nav.js';
+import { OfficeNav, TURN_MS, KAIJU, ZOMBIE, FIGHT_S, hash32, teamWins, speechAt, SPEECH_SLOT_S, SPEECH_SHOW_S, TELECUBES, telecubePose } from '../web/office-nav.js';
 import { LINES } from '../web/office-lines.js';
 
 const read = (f) => JSON.parse(readFileSync(new URL('../web/' + f, import.meta.url), 'utf8'));
@@ -379,36 +379,42 @@ check(sdiff === 0, '同じ時刻なら、同じ人が同じセリフを話す（
   check(kdiff === 0, `別々に作った計算でも、怪獣の時の動きが同じ（違い: ${kdiff}）`);
 }
 
-// ---- 9. ゾンビ襲来（忍者のぬくもの喧嘩が終わった瞬間に始まり、全員が逃げて、自席へ戻る） ----
+// ---- 9. ゾンビ襲来（誰かの喧嘩が ODDS 分の1で襲来のきっかけになり、全員が逃げて、自席へ戻る） ----
 {
   const people = ids.slice(0, 12).map((id) => ({ id, since: 0 }));
-  const ninja = people[0].id;
+  const first = people[0].id;
+  const T = 29000000;
+  // 喧嘩ごとの確率（319分の1）は、喧嘩の番号の散らばりで確かめる。キャラクターや服は計算に入らない
+  let lucky = 0;
+  const probe = { key: 0 };
+  for (let k = 0; k < 319000; k++) { probe.key = hash32(k, 7, 9); if (nav.zombieFight(probe)) lucky++; }
+  check(ZOMBIE.ODDS === 319 && lucky > 900 && lucky < 1100, `喧嘩1回ごとに 1/319 の確率で襲来する（319000回のうち ${lucky} 回）`);
+  // 流れの試験は、襲来を早く見つけるために確率を 1/3 にして調べる（最後に戻す）
+  ZOMBIE.ODDS = 3;
   const zn = new OfficeNav(read('office-layout.json'), read('office-seats.json'));
   const zn2 = new OfficeNav(read('office-layout.json'), read('office-seats.json'));
-  const T = 29000000;
   const trigger = (n, t, list = people) => n.zombieTrigger(t, n.turnParticipants(t, list));
   let quiet = 0;
-  for (let t = T; t < T + 200; t++) if (zn.zombieAt((t + 1) * TURN_MS - 1, people) != null) quiet++;
-  check(quiet === 0, '忍者のぬくもがいなければ、ゾンビは来ない');
-  zn.setZombieSeats([ninja]);
-  zn2.setZombieSeats([ninja]);
+  for (let t = T; t < T + 200; t++) if (zn.zombieAt((t + 1) * TURN_MS - 1, people.slice(0, 1)) != null) quiet++;
+  check(quiet === 0, '1人だけ（喧嘩がない）なら、ゾンビは来ない');
   // 襲来の開始時刻（ターン内の最後の時刻に調べると、そのターンに始まった襲来が分かる）
   const events = [];
   for (let t = T; t < T + 600 && events.length < 8; t++) {
     const at = zn.zombieAt((t + 1) * TURN_MS - 1, people);
     if (at != null && Math.floor(at / TURN_MS) === t) events.push(at);
   }
-  check(events.length >= 4, `忍者のぬくもが喧嘩をすると、ゾンビが来る（${events.length}回）`);
+  check(events.length >= 4, `誰かが喧嘩をすると、ゾンビが来ることがある（${events.length}回）`);
   let wrong = 0;
   for (const at of events) {
     const turn = Math.floor(at / TURN_MS), sec = (at - turn * TURN_MS) / 1000;
-    const fight = zn.timeline(turn, zn.turnParticipants(turn, people))
-      .filter((p) => p.fight && (p.seatId === ninja || p.fight.partner === ninja))
-      .map((p) => p.fight.t0 + FIGHT_S).sort((a, b) => a - b)[0];
-    if (fight == null || Math.abs(fight - sec) > 0.001 || zn.poses(at - 500, people).get(ninja).state !== 'fight' ||
+    const end = zn.timeline(turn, zn.turnParticipants(turn, people))
+      .filter((p) => p.fight && zn.zombieFight(p.fight)).map((p) => p.fight.t0 + FIGHT_S).sort((a, b) => a - b)[0];
+    const pair = zn.zombieFighters(at, people);
+    if (end == null || Math.abs(end - sec) > 0.001 || pair.length !== 2 ||
+        pair.some((id) => zn.poses(at - 500, people).get(id).state !== 'fight') ||
         zn.zombieAt(at - 1, people) != null || zn2.zombieAt(at + 30000, [...people].reverse()) !== at) wrong++;
   }
-  check(wrong === 0, '襲来は忍者のぬくもの喧嘩が終わった瞬間に始まり、別の端末・名簿の順番でも同じ時刻になる');
+  check(wrong === 0, '襲来は、きっかけの喧嘩が終わった瞬間に始まり、別の端末・名簿の順番でも同じ時刻になる');
   let pairs = 0, twice = 0;
   for (let t = T; t < T + 600; t++) {
     const sec = trigger(zn, t);
@@ -416,7 +422,7 @@ check(sdiff === 0, '同じ時刻なら、同じ人が同じセリフを話す（
     pairs++;
     if (zn.zombieAt(t * TURN_MS + Math.round(sec * 1000) + 1000, people) === t * TURN_MS + Math.round(sec * 1000)) twice++;
   }
-  check(pairs > 0 && twice === 0, `前のターンにも忍者の喧嘩があった時は、続けて来ない（${pairs}回を確認）`);
+  check(pairs > 0 && twice === 0, `前のターンにもきっかけの喧嘩があった時は、襲来に重ねて起こさない（${pairs}回を確認）`);
   const kaijuAt = events[0] + 5000;
   let mixed = 0;
   for (let s = 0; s < 3 * TURN_MS / 1000; s += 1.3) {
@@ -455,9 +461,9 @@ check(sdiff === 0, '同じ時刻なら、同じ人が同じセリフを話す（
     isDeepStrictEqual(zn.poses(until - 1, people, null, zombie), zn.sitting(people)) &&
     isDeepStrictEqual(zn.poses(until + 18000, people, null, zombie), zn.turnPoses(until + 18000, people)),
     '戻ったあとは次のターンまで座ったままで、次のターンからふだんの動きに戻る');
-  const late = [...people.slice(1), { id: ninja, since: at + 1 }];
-  check(phase(10, late).get(ninja).state === 'sit' && !phase(10, late).get(ninja).zombie &&
-    !phase(10, people.slice(1)).has(ninja), '襲来の途中で来た人は自席に座ったまま、帰った人は消える');
+  const late = [...people.slice(1), { id: first, since: at + 1 }];
+  check(phase(10, late).get(first).state === 'sit' && !phase(10, late).get(first).zombie &&
+    !phase(10, people.slice(1)).has(first), '襲来の途中で来た人は自席に座ったまま、帰った人は消える');
   const awayId = people[2].id, awayPlan = zn.zombiePlan(at, people, people, awayId);
   check(awayPlan.items.length === people.length - 1 && !awayPlan.items.some((p) => p.seatId === awayId) &&
     zn.poses(at + 10000, people, null, { at, roster: people, away: awayId }).get(awayId).state === 'sit',
@@ -488,6 +494,7 @@ check(sdiff === 0, '同じ時刻なら、同じ人が同じセリフを話す（
     for (const z of p.zombies) walkThrough(z.path.pts, 0, 0);
   }
   check(blocked === 0, `逃げる道・戻る道・ゾンビの道が、家具・壁の中を通らない（通った点: ${blocked}）`);
+  ZOMBIE.ODDS = 319;
 }
 
 console.log(failed ? `\n${failed} 件が失敗` : '\nすべて合格');
