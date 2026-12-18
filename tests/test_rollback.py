@@ -21,8 +21,10 @@ class RollbackTests(unittest.TestCase):
             host_settings = 'DB_PASSWORD=fixture\n'
             (root / '.env').write_text(host_settings)
             credentials = 'CLIENT_ID CLIENT_SECRET SERVICE_ACCOUNT PRIVATE_KEY'.split()
-            directory = 'DOMAIN_ID TENANT_ID EMPLOYEE_LEVEL_ID BP_LEVEL_ID'.split()
+            directory = 'DOMAIN_ID TENANT_ID'.split()
             portal = {'PORTAL_LW_' + field: 'portal-only' for field in credentials + directory}
+            if failure in ('health', 'missing-admin'):
+                portal.update(PORTAL_LW_EMPLOYEE_LEVEL_ID='old-nbs', PORTAL_LW_BP_LEVEL_ID='old-bp')
             portal.update(PORTAL_SESSION_KEY='portal-only', PORTAL_LW_BOT_ID='portal-only',
                           DB_PASSWORD='portal-only', SEAT_ORIGIN='https://invalid.test')
             if failure != 'missing-admin':
@@ -73,6 +75,10 @@ case "$*" in
     expected=mocked-value
     if [ "$FAILURE" = shared ]; then expected=portal-only; fi
     [ "$PORTAL_LW_ADMIN_IDS" = test-admin ] && [ "$PORTAL_LW_CLIENT_SECRET" = "$expected" ] || exit 1
+    if [ "$SEAT_IMAGE" = sha256:previous ]; then
+      [ "$PORTAL_LW_EMPLOYEE_LEVEL_ID:$PORTAL_LW_BP_LEVEL_ID" = old-nbs:old-bp ] || exit 1
+      touch "$MOCK_ROOT/legacy-restored"
+    fi
     [ "$PORTAL_LW_CLIENT_ID:$PORTAL_LW_SERVICE_ACCOUNT:$PORTAL_LW_PRIVATE_KEY" = "$expected:$expected:$expected" ] || exit 1
     [ "$PORTAL_SESSION_KEY$PORTAL_LW_BOT_ID$DB_PASSWORD" = "" ] || exit 1
     [ "$SEAT_ORIGIN" != https://invalid.test ] || exit 1 ;;
@@ -99,6 +105,8 @@ esac
             self.assertEqual((root / '.env').read_text(), host_settings)
             log = (root / 'docker.log').read_text()
             current = (root / 'current').is_symlink()
+            if failure == 'health':
+                self.assertTrue((root / 'legacy-restored').is_file(), result.stdout + result.stderr)
             return result, log, current
 
     def test_health_failure_restores_previous_image_and_reports_failure(self):
@@ -129,7 +137,7 @@ esac
         self.assertIn('seats-login', log)
         self.assertNotIn('mocked-value', result.stdout + result.stderr + log)
 
-    def test_complete_seat_env_works_without_portal(self):
+    def test_complete_seat_env_works_without_portal_or_level_ids(self):
         result, log, current = self.scenario('seat-only')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertTrue(current)

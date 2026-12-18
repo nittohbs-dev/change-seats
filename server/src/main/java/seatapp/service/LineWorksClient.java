@@ -39,14 +39,14 @@ import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.util.UriComponentsBuilder;
 
-/** LINE WORKS で本人を認証し、NBSProject と同じ代表組織の職級を確認する。 */
+/** LINE WORKS で本人を認証し、自社ドメインの有効なアカウントであることを確認する。 */
 public class LineWorksClient {
     public record Member(String tenantId, String userId, String name) {}
     private static final String ISSUER = "https://auth.worksmobile.com";
     private static final String OAUTH = ISSUER + "/oauth2/v2.0";
     private static final String USERS = "https://www.worksapis.com/v1.0/users/{id}";
     private final RestClient http;
-    private final String callback, clientId, clientSecret, tenant, domain, serviceAccount, employee, bp, crownSubject;
+    private final String callback, clientId, clientSecret, tenant, domain, serviceAccount, crownSubject;
     private final RSAPrivateKey privateKey;
     private final Set<String> admins = new HashSet<>();
     private String directoryToken;
@@ -81,16 +81,14 @@ public class LineWorksClient {
         crownSubject = crownId.isEmpty() ? null : tenant + ":" + normalize(crownId);
         domain = required(env, "DOMAIN_ID");
         serviceAccount = required(env, "SERVICE_ACCOUNT");
-        employee = required(env, "EMPLOYEE_LEVEL_ID");
-        bp = required(env, "BP_LEVEL_ID");
         for (String id : required(env, "ADMIN_IDS").split("[,\\s]+")) {
             if (!id.isEmpty()) admins.add(normalize(id));
         }
         if (admins.isEmpty() || admins.stream().anyMatch(id -> !id.matches("[a-zA-Z0-9_-]{1,200}"))) {
             throw new IllegalArgumentException("PORTAL_LW_ADMIN_IDS に管理者のユーザー ID を指定してください");
         }
-        if (!tenant.matches("[0-9]+") || !domain.matches("[0-9]+") || employee.equals(bp)) {
-            throw new IllegalArgumentException("LINE WORKS のテナント・ドメイン・職級 ID を確認してください");
+        if (!tenant.matches("[0-9]+") || !domain.matches("[0-9]+")) {
+            throw new IllegalArgumentException("LINE WORKS のテナント・ドメイン ID を確認してください");
         }
         String pem = required(env, "PRIVATE_KEY").replace("\\n", "\n");
         try {
@@ -178,16 +176,6 @@ public class LineWorksClient {
         for (String flag : List.of("isSuspended", "isDeleted", "isPending", "isAwaiting")) {
             if (!row.path(flag).isBoolean() || row.get(flag).booleanValue()) return null;
         }
-        JsonNode primary = null;
-        if (!row.path("organizations").isArray()) return null;
-        for (JsonNode org : row.get("organizations")) {
-            if (org.path("primary").booleanValue() && domain.equals(org.path("domainId").asText())) {
-                if (primary != null) return null;
-                primary = org;
-            }
-        }
-        if (primary == null || !(employee.equals(primary.path("levelId").textValue())
-                || bp.equals(primary.path("levelId").textValue()))) return null;
         JsonNode name = row.path("userName");
         String display = (name.path("lastName").asText("") + " " + name.path("firstName").asText("")).strip();
         return new Member(tenant, subject, display.isEmpty() ? subject : display);

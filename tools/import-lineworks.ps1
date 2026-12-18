@@ -1,7 +1,7 @@
-﻿# 席替えのログイン用9項目と任意の専用席IDだけを読む。dotenv は実行しない。
+﻿# 席替えのログイン用7項目と任意の専用席IDだけを読む。dotenv は実行しない。
 param([Parameter(Mandatory=$true)][string]$LineWorksEnv)
 $contents = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $LineWorksEnv -ErrorAction Stop).ProviderPath)
-foreach ($field in 'CLIENT_ID','CLIENT_SECRET','TENANT_ID','DOMAIN_ID','SERVICE_ACCOUNT','PRIVATE_KEY','EMPLOYEE_LEVEL_ID','BP_LEVEL_ID','ADMIN_IDS','CROWN_USER_ID') {
+foreach ($field in 'CLIENT_ID','CLIENT_SECRET','TENANT_ID','DOMAIN_ID','SERVICE_ACCOUNT','PRIVATE_KEY','ADMIN_IDS','CROWN_USER_ID') {
   $optional = $field -eq 'CROWN_USER_ID'
   $name = if ($optional) { 'SEAT_LW_CROWN_USER_ID' } else { 'PORTAL_LW_' + $field }
   # 1 行の値、引用符付きの値、複数行の PEM に対応。エラー時にも実際の値は出力しない。

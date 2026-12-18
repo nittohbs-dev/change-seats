@@ -6,7 +6,7 @@
 
 本番では管理者も含め全員が「LINE WORKSでログイン」から入ります。ID・パスワードのログイン、新規登録、パスワード管理者の追加はできません。NBSProject のポータルと Client App を共用し、セッションは個別に管理します。
 
-- 自社の有効なメンバーで、代表組織の職級が NBS または BP の人だけが対象です。ログイン時と保護 API の利用時に在籍状況を確認します。ログインの有効期間は最長8時間です。
+- 自社の有効な LINE WORKS アカウントがあれば、職級や所属組織の登録状況にかかわらずログインできます。ログイン時と保護 API の利用時に本人の ID、ドメイン、アカウントの状態を確認します。ログインの有効期間は最長8時間です。
 - 初回のログイン時に LINE WORKS の氏名を名前欄に入れます。以降は同じテナント・ユーザー ID で座席や編集済みプロフィールを引き継ぎます。従来のアカウントとそのデータは残りますが、氏名や ID が似ていても自動で統合しません。
 - `PORTAL_LW_ADMIN_IDS` にある人は管理画面から「自分の座席へ」で入室できます。対象者はオフィス起動時の設定で決まります。ポータルの管理画面で個別に付与・解除した権限は同期しません。
 
@@ -38,7 +38,7 @@ LINE WORKS の名簿で氏名が「前海雄斗」と一致した最初のログ
 ### Windows で専用の設定ファイルを使う
 
 1. LINE WORKS Developer Console の同じ Client App に、開発用の戻り先も追加します。下の例は `http://localhost:8080/api/auth/lineworks/callback` です。
-2. [設定例](.env.example) の `PORTAL_LW_*` 9 項目を記入した席替え用ファイルを用意し、PowerShell で場所を指定して起動します。初回のビルド後は `rebuild` を省略できます。
+2. [設定例](.env.example) の `PORTAL_LW_*` 7 項目を記入した席替え用ファイルを用意し、PowerShell で場所を指定して起動します。初回のビルド後は `rebuild` を省略できます。
 
 ```powershell
 $env:PORT = '8080'
@@ -46,9 +46,9 @@ $env:SEAT_LINEWORKS_ENV = 'C:\path\to\change-seats\.env.local'
 .\start.bat rebuild
 ```
 
-毎回同じ設定を使う場合は、Git 管理外の `server/config/lineworks-env.path` にファイルの絶対パスだけを1行で保存できます。起動時にログイン用の9項目と任意の `SEAT_LW_CROWN_USER_ID` を読み、`SEAT_ORIGIN` は既定で `http://localhost:<ポート>` となります。鍵は PKCS#8 の PEM 形式で、複数行と `\n` に対応します。設定不足の場合は起動を中止します。ポータルのセッション鍵や Bot 設定は不要です。
+毎回同じ設定を使う場合は、Git 管理外の `server/config/lineworks-env.path` にファイルの絶対パスだけを1行で保存できます。起動時にログイン用の7項目と任意の `SEAT_LW_CROWN_USER_ID` を読み、`SEAT_ORIGIN` は既定で `http://localhost:<ポート>` となります。鍵は PKCS#8 の PEM 形式で、複数行と `\n` に対応します。設定不足の場合は起動を中止します。ポータルのセッション鍵や Bot 設定は不要です。
 
-Docker のローカル環境では [設定例](.env.example) を参照してください。Java を直接実行する場合は `SEAT_ORIGIN` と9項目を環境変数で渡します。開発用の従来の認証は、`SEAT_ORIGIN` を設定せず、Windows の専用設定読み込みも使用しない場合に使えます。
+Docker のローカル環境では [設定例](.env.example) を参照してください。Java を直接実行する場合は `SEAT_ORIGIN` と7項目を環境変数で渡します。開発用の従来の認証は、`SEAT_ORIGIN` を設定せず、Windows の専用設定読み込みも使用しない場合に使えます。
 
 ## 起動（ローカルのサーバー）
 
