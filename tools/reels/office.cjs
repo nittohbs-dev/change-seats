@@ -8,7 +8,8 @@ const events = new Set(['REEL_SCRIPT', 'REEL_CREATING', 'REEL_EDITING', 'REEL_PU
   'REEL_PUBLISHED', 'REEL_FAILED', 'REEL_STOPPED', 'UNKNOWN', 'REEL_ANALYZING', 'REEL_ANALYZED']);
 
 function validMember({ avatar, seatId }) {
-  return avatars.includes(avatar) && Number.isSafeInteger(seatId) && seatId >= 1 && seatId <= 24;
+  return avatars.includes(avatar) && Number.isSafeInteger(seatId) &&
+    ((seatId >= 1 && seatId <= 24) || (seatId >= 101 && seatId <= 124));
 }
 
 async function request(kind, seatId, avatar) {
@@ -18,7 +19,7 @@ async function request(kind, seatId, avatar) {
   const [secret, bodyLine, extra] = readFileSync(0, 'utf8').trim().split(/\r?\n/);
   if (!secret || extra !== undefined || tv !== !!bodyLine) throw Error();
   const url = '/api/instagram/office/' + (list ? 'workers' : tv ? 'tv' : 'event');
-  const body = list ? '{}' : tv ? bodyLine : JSON.stringify({ avatar, seatId, kind });
+  const body = list ? '{"office":"all"}' : tv ? bodyLine : JSON.stringify({ avatar, seatId, kind });
   if (tv) {
     if (Buffer.byteLength(body) > 1024 * 1024) throw Error();
     const data = JSON.parse(body);
@@ -37,7 +38,7 @@ async function request(kind, seatId, avatar) {
   if (response.status !== (list ? 200 : 204) || response.headers.get('X-Office-Nonce') !== nonce) throw Error();
   if (list) {
     const members = await response.json();
-    if (!Array.isArray(members) || members.length > 24 ||
+    if (!Array.isArray(members) || members.length > 48 ||
         members.some(m => !validMember(m) || !costumes.includes(m.costume)) ||
         new Set(members.map(m => m.seatId)).size !== members.length) throw Error();
     console.log(JSON.stringify(members.map(({ seatId, avatar, costume }) => ({ seatId, avatar, costume }))));

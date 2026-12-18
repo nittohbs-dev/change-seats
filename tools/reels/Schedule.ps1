@@ -33,19 +33,28 @@ function Select-ReelSlot($Slots,[DateTime]$Now,[string]$History) {
 }
 
 function Set-ReelTeam([array]$Roster,[int]$Episode) {
-    # Rotate by seat, then prefer different looking characters for the two speaking parts.
-    if (!$Roster.Count) { return }
-    $all=@($Roster | Sort-Object seatId)
-    $lead=$all[$Episode % $all.Count]
-    $others=@($all | Where-Object { $_.seatId -ne $lead.seatId })
+    # Interleave occupied seats so either office can lead even a short run of episodes.
+    $himeji=@($Roster | Where-Object { $_.seatId -ge 1 -and $_.seatId -le 24 } | Sort-Object seatId)
+    $komorebi=@($Roster | Where-Object { $_.seatId -ge 101 -and $_.seatId -le 124 } | Sort-Object seatId)
+    $all=@(for ($i=0; $i -lt [Math]::Max($himeji.Count,$komorebi.Count); $i++) {
+        if ($i -lt $himeji.Count) { $himeji[$i] }
+        if ($i -lt $komorebi.Count) { $komorebi[$i] }
+    })
+    if (!$all.Count) { return }
+    $index=$Episode % $all.Count
+    $lead=$all[$index]
     $lead
-    if ($others.Count) {
-        $distinct=@($others | Where-Object {$_.avatar -ne $lead.avatar})
-        if ($distinct.Count) { $co=$distinct[[Math]::Floor($Episode/$all.Count) % $distinct.Count] }
-        else { $co=$others[0] }
-        $co
-        $others | Where-Object { $_.seatId -ne $co.seatId }
-    }
+    if ($all.Count -eq 1) { return }
+    $others=@(for ($i=1; $i -lt $all.Count; $i++) { $all[($index+$i) % $all.Count] })
+    # Pair the offices when possible, preferring distinct speaking characters.
+    $partners=@($others | Where-Object { ($_.seatId -ge 101) -ne ($lead.seatId -ge 101) })
+    if (!$partners.Count) { $partners=$others }
+    $distinct=@($partners | Where-Object { $_.avatar -ne $lead.avatar })
+    if ($distinct.Count) { $co=$distinct[[Math]::Floor($Episode/$all.Count) % $distinct.Count] }
+    else { $co=$partners[0] }
+    $co
+    # Only the cast is limited to 24. Editor and publisher are next in rotation.
+    $others | Where-Object { $_.seatId -ne $co.seatId } | Select-Object -First 22
 }
 
 function Test-ReelPublishWindow($Slot,[DateTime]$Now,$Publisher,[array]$Present) {

@@ -44,7 +44,7 @@ public class InstagramOffice {
             .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT)
             .disable(MapperFeature.ALLOW_COERCION_OF_SCALARS).build();
     private static final byte[] EMPTY = "{}".getBytes(StandardCharsets.UTF_8);
-    // 旧撮影PCとリールPCは {} を署名し、姫路の一般席だけを受け取る。
+    // 旧版のPCは {} を署名し、姫路の一般席だけを受け取る。
     static final byte[] ALL_OFFICES = "{\"office\":\"all\"}".getBytes(StandardCharsets.UTF_8);
     private static final int SKEW = 90;
     private static final Set<String> POSTING = Set.of("CAPTURING", "PHOTO", "CHECKING", "WRITING", "CODEX_ANALYZING", "CODEX_DONE",
@@ -93,7 +93,6 @@ public class InstagramOffice {
         boolean valid(long now) {
             if (!workerId(seatId, avatar) || kind == null) return false;
             boolean reel = REEL_STEPS.contains(kind) || REEL_RESULTS.contains(kind);
-            if (reel && !himejiSeat(seatId)) return false;
             if (POSTING.contains(kind) || reel)
                 return delta == null && partnerSeatId == null && partnerAvatar == null && analysisStartedAt == null;
             if (!ANALYSIS.contains(kind) || analysisStartedAt == null

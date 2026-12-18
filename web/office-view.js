@@ -1456,11 +1456,6 @@ export async function createOfficeView(container, opts = {}) {
           f.label.visible = false;
           f.bubble.visible = false;
         } else f.bubble.visible = true;
-        const editing = f.notice?.kind === 'REEL_CREATING' || f.notice?.kind === 'REEL_EDITING';
-        if (f.editing !== editing) {
-          laptops.editing(f.laptop, editing);
-          f.editing = editing;
-        }
         updateShot(f, shotNow, p);
       }
       const whispers = grandpaReactions(visit, figures, poses, reducedMotion.matches);
@@ -1473,7 +1468,14 @@ export async function createOfficeView(container, opts = {}) {
   }
   function updateWork(dt) {
     photographer.update(figures, dt, reducedMotion.matches);
-    for (const f of figures.values()) f.sync?.();
+    for (const f of figures.values()) {
+      const editing = f.notice?.kind === 'REEL_CREATING' || f.notice?.kind === 'REEL_EDITING';
+      if (f.editing !== editing) {
+        laptops.editing(f.laptop, editing);
+        f.editing = editing;
+      }
+      f.sync?.();
+    }
     paperwork.update(figures, dt, reducedMotion.matches);
     instagram.update(true, !result.hidden);
   }

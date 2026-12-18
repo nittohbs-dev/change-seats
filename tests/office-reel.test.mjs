@@ -6,10 +6,10 @@ import { createRoutine } from '../web/office-routine.js';
 import { workTimeline } from '../web/office-work.js';
 
 const start = 1800000000000;
-function office() {
+function office(ids = [1, 2, 3]) {
   const log = [];
   const activity = createOfficeActivity([{ id: 'nukumo' }], entry => log.push(entry));
-  const members = [1, 2, 3].map(deskId => ({ deskId, since: start - 5000, character: 'nukumo',
+  const members = ids.map(deskId => ({ deskId, since: start - 5000, character: 'nukumo',
     root: { visible: true }, lids: { visible: false }, anger: { visible: false } }));
   const figures = new Map(members.map(m => [m.deskId, m]));
   function notify(kind, seatId, ms, extra = {}) {
@@ -46,6 +46,32 @@ test('引き継ぎ時に前の担当の吹き出しを消す。別席の写真�
   assert.equal(log.length, 6);
   activity.update(figures, start + 260000);
   assert.ok(!a.notice && !b.notice && !c.notice);
+});
+
+test('姫路とこもれびの間でもリールを引き継ぎ、同じ分身の担当席だけに進捗を出す', () => {
+  const himeji = office([1, 24]), komorebi = office([101, 124]);
+  for (const [kind, seat, ms] of [
+    ['REEL_SCRIPT', 1, 0], ['REEL_CREATING', 101, 100], ['REEL_EDITING', 24, 200],
+    ['REEL_PUBLISHING', 124, 300], ['REEL_ANALYZING', 101, 400],
+  ]) {
+    for (const room of [himeji, komorebi]) {
+      room.notify(kind, seat, ms);
+      for (const member of room.members) {
+        assert.equal(member.notice?.kind, member.deskId === seat ? kind : undefined);
+        assert.equal(room.activity.reelFor(member, start + ms), member.notice ?? null);
+      }
+    }
+  }
+});
+
+test('存在しない席や不正な席番号の通知で進行中のリールを消さない', () => {
+  const { members: [a], notify, log } = office([124]);
+  notify('REEL_EDITING', 124, 0);
+  for (const [i, id] of [undefined, null, 0, 25, 99, 100, 125, 101.5, '101', NaN].entries()) {
+    notify('REEL_PUBLISHING', id, i + 1);
+  }
+  assert.equal(a.notice.kind, 'REEL_EDITING');
+  assert.equal(log.length, 1);
 });
 
 test('制作中に開いた画面と再接続で残り時間だけ復元し、同じ席の別人には移さない', () => {
