@@ -9,13 +9,14 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { avatarOf, costumeOf } from '../web/office-avatar.js';
+import { KOMOREBI_SEATS } from '../web/komorebi-layout.js';
 
 const web = resolve(import.meta.dirname, '../web');
 const three = process.env.SEAT_IG_THREE_DIR || join(import.meta.dirname, 'node_modules', 'three');
 const addons = new Set([
   'loaders/GLTFLoader.js', 'controls/OrbitControls.js', 'renderers/CSS2DRenderer.js',
   'libs/meshopt_decoder.module.js', 'environments/RoomEnvironment.js',
-  'utils/SkeletonUtils.js', 'utils/BufferGeometryUtils.js',
+  'utils/SkeletonUtils.js', 'utils/BufferGeometryUtils.js', 'geometries/RoundedBoxGeometry.js',
 ]);
 const contentTypes = { js: 'text/javascript', glb: 'model/gltf-binary', json: 'application/json', webp: 'image/webp' };
 
@@ -37,23 +38,27 @@ async function readPhotoRequest() {
     if (!Number.isSafeInteger(nowMs) || !Number.isSafeInteger(fromMs) || fromMs < 0 ||
         fromMs > nowMs || nowMs - fromMs > 3600000) throw Error();
   }
-  if (!Array.isArray(workers) || !workers.length || workers.length > 24) throw Error();
+  if (!Array.isArray(workers) || !workers.length || workers.length > 24 + KOMOREBI_SEATS.length) throw Error();
+  const komorebi = new Set(KOMOREBI_SEATS.map(s => s.id));
+  const remote = komorebi.has(seatId);
   const seen = new Set();
+  // 全員の入力を検証したうえで、撮影者と同じオフィスの人だけをシーンに入れる。
   const seats = workers.map(({ seatId: id, avatar, costume }) => {
-    if (!Number.isSafeInteger(id) || id < 1 || id > 24 || seen.has(id) ||
+    if (!Number.isSafeInteger(id) || ((id < 1 || id > 24) && !komorebi.has(id)) || seen.has(id) ||
         avatar !== avatarOf(avatar) || costume !== costumeOf(costume)) throw Error();
     seen.add(id);
     // 余分な項目はブラウザーに渡さない。
     return { id, avatar, costume };
-  });
+  }).filter(s => komorebi.has(s.id) === remote);
   if (!seats.some(s => s.id === seatId && s.avatar === avatar)) throw Error();
   const now = nowMs ?? Date.now();
-  return { seatId, avatar, seats, fromMs: fromMs ?? now, nowMs: now, retake };
+  return { seatId, avatar, seats, fromMs: fromMs ?? now, nowMs: now, retake,
+    office: remote ? 'komorebi' : 'himeji' };
 }
 
 // 配布元のバージョンはoffice.htmlとそろえる。npmの配置と必要ファイルだけを同じフォルダに置いた配置に対応。
 function asset(path) {
-  if (/^\/static\/(office-[a-z-]+\.js|office-(layout|seats)\.json|(office|ren|marin)\.glb|himeji-(east|north)\.webp)$/.test(path))
+  if (/^\/static\/((office|komorebi)-[a-z-]+\.js|office-(layout|seats)\.json|(office|ren|marin)\.glb|himeji-(east|north)\.webp)$/.test(path))
     return join(web, basename(path));
   if (!path.startsWith('/three/')) return;
   const name = path.slice('/three/'.length);
@@ -62,14 +67,14 @@ function asset(path) {
     : join(three, name === 'three.module.js' ? 'build' : 'examples/jsm', name);
 }
 
-function page(photo, nonce) {
+function page({ office, ...photo }, nonce) {
   return `<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,">
   <script nonce="${nonce}" type="importmap">{"imports":{"three":"/three/three.module.js","three/addons/":"/three/"}}</script>
   <div id="office"></div>
   <script nonce="${nonce}" type="module">
     try {
       const { createOfficeView } = await import('/static/office-view.js');
-      const body = await createOfficeView(document.querySelector('#office'), {deskPhoto:${JSON.stringify(photo)}});
+      const body = await createOfficeView(document.querySelector('#office'), {office:'${office}',deskPhoto:${JSON.stringify(photo)}});
       await fetch(location.pathname, {method: 'POST', body});
     } catch {
       await fetch(location.pathname, {method: 'POST'});

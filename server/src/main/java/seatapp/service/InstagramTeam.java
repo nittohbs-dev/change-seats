@@ -19,7 +19,8 @@ record InstagramTeam(Member photographer, Member writer, Member publisher, Membe
         if (members.isEmpty()) throw new IllegalArgumentException("出勤者が必要です");
         var hour = Instant.ofEpochMilli(at).atZone(ZoneId.of("Asia/Tokyo"));
         var order = new ArrayList<>(members);
-        order.sort(Comparator.comparing(Member::seatId));
+        // 両方に出勤者がいる時は各オフィスの席順を交ぜる（1, 101, 2, 102, …）。
+        order.sort(Comparator.comparingLong((Member m) -> m.seatId() % 100).thenComparing(Member::seatId));
         // 毎時運用中は時間ごと、正午のみの運用でも日ごとに、撮影の先頭を1席ずつ進める。
         Collections.rotate(order, -Math.floorMod(hour.toLocalDate().toEpochDay() + hour.getHour(), order.size()));
         // 同じ見た目の分身が複数いれば、まず違うキャラを優先する。全員同じキャラでも席単位で分担。

@@ -155,7 +155,7 @@ function watchMySeat(createView, msg) {
       }
       const view = await viewReady;
       if (request !== latest) return;
-      view.update(officeMap(data, office), receivedAt);
+      view.update(officeMap(data, office), receivedAt, data);
       showMsg(msg, '');
     } catch (err) { if (request === latest) fail(msg)(err); }
   }
@@ -183,8 +183,8 @@ async function createSeatMap(container, { admin = false, office = 'himeji' } = {
     const { createOfficeView } = await import('/static/office-view.js');
     const { server } = await backendReady;
     const fetchPerson = (id, signal) => api(`/seats/${id}/person`, { signal });
-    if (office === 'komorebi') return await createOfficeView(container, { office, fetchPerson });
     return await createOfficeView(container, {
+      office,
       // 管理画面だけが当日分の撮影と運用状況の確認を行う。公開はサーバーの定期処理に任せる。
       instagram: admin && server ? {
         preview: () => api('/admin/instagram'),
@@ -197,7 +197,7 @@ async function createSeatMap(container, { admin = false, office = 'himeji' } = {
       fetchPerson,
       fetchWork: server ? (id, signal) => api(`/seats/${id}/work`, { signal }) : null,
       fetchWorkCounts: server ? signal => api('/office/work-counts', { signal }) : null,
-      fetchTv: server ? signal => api('/office/tv', { signal }) : null,
+      fetchTv: server && office === 'himeji' ? signal => api('/office/tv', { signal }) : null,
       startKaiju: () => api('/kaiju', { method: 'POST' }),   // 怪獣ボタン（押せる人にだけ、ボタンが出る）
     });
   } catch (e) {

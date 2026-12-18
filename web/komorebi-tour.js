@@ -73,6 +73,7 @@ export function arrangeLabels(camera, figures, { width, height }) {
   const eye = camera.position;
   const tags = [];
   for (const f of figures.values()) {
+    if (!f.root.visible) continue;
     const point = new THREE.Vector3().setFromMatrixPosition(f.label.matrixWorld);
     const dx = point.x - eye.x, dz = point.z - eye.z;
     const t = THREE.MathUtils.clamp(((TREE_Z - eye.z) * dz - eye.x * dx) / (dx * dx + dz * dz || 1), 0, 1);
@@ -84,7 +85,8 @@ export function arrangeLabels(camera, figures, { width, height }) {
     tags.push({ f, distance, radius, x: point.x * width / 2, y: point.y * height / 2,
       hidden: Math.abs(point.z) > 1 || Math.abs(point.y) > 1 || Math.abs(point.x) > 1 || behindTree });
   }
-  tags.sort((a, b) => Number(b.f.mine) - Number(a.f.mine) || a.distance - b.distance);
+  const rank = f => f.guest || f.exchanging ? 2 : f.mine ? 1 : 0;
+  tags.sort((a, b) => rank(b.f) - rank(a.f) || a.distance - b.distance);
   const visible = [];
   for (const tag of tags) {
     const { f, distance, x, y, radius } = tag;

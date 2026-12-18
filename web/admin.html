@@ -93,7 +93,7 @@
         option.classList.toggle('active', option === button);
         option.setAttribute('aria-pressed', String(option === button));
       }
-      if (remote) komorebiReady ??= createSeatMap(komorebiMap, { office: 'komorebi' });
+      if (remote) komorebiReady ??= createSeatMap(komorebiMap, { office: 'komorebi', admin: true });
       refreshTables();
     });
   });
@@ -107,7 +107,13 @@
         // 座席配置図を初めて開いた時だけ3Dモデルを読み込み、席の通知を受け始める。
         if (!tableViewReady) {
           tableViewReady = createSeatMap(himejiMap, { admin: true });
-          watchSeatMap(() => refreshTables(), tableViewReady);
+          // 通知は1本の接続から、すでに読み込んだ両室に配る。
+          watchSeatMap(() => refreshTables(), tableViewReady.then(view => ({
+            refreshTv: view.refreshTv,
+            refreshWorkCounts() { view.refreshWorkCounts?.(); komorebiReady?.then(v => v.refreshWorkCounts?.()); },
+            clearReel() { view.clearReel?.(); komorebiReady?.then(v => v.clearReel?.()); },
+            socialActivity(event) { view.socialActivity?.(event); komorebiReady?.then(v => v.socialActivity?.(event)); },
+          })));
         }
         refreshTables();
       }
@@ -126,7 +132,7 @@
       const office = komorebiMap.hidden ? 'himeji' : 'komorebi';
       const view = await (komorebiMap.hidden ? tableViewReady : komorebiReady);
       if (!current()) return;
-      view.update(officeMap(seats, office));
+      view.update(officeMap(seats, office), Date.now(), seats);
       if (tableMsg.classList.contains('error')) showMsg(tableMsg, '');
     } catch (err) { if (current()) fail(tableMsg)(err); }
   }

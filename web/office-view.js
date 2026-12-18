@@ -30,6 +30,8 @@ import { createDiscussion } from '/static/office-discussion.js';
 import { createGrandpaVisit, grandpaReactions, yieldToGrandpa } from '/static/office-grandpa.js';
 import { createRoutine } from '/static/office-routine.js';
 import { personalityOf, walkingLine } from '/static/office-mbti.js';
+import { createExchange } from './office-exchange.js';
+import { addHimejiCeiling } from './office-ceiling.js';
 import { createWindowView, windowView } from '/static/office-himeji.js';
 import { createInstagramTask } from '/static/office-instagram.js';
 import { openOfficePanel, onAvatarClick } from '/static/office-work.js';
@@ -99,6 +101,7 @@ export async function createOfficeView(container, opts = {}) {
 
   /** 部屋の大きさに合わせて、視点の範囲・カメラの描画範囲を設定する */
   function fitRoom(r) {
+    camera.fov = 45;
     controls.minDistance = komorebi ? .64 : r.span * 0.08;
     controls.maxDistance = r.span * (komorebi ? 5 : 3);
     camera.near = r.span * 0.005;
@@ -117,10 +120,12 @@ export async function createOfficeView(container, opts = {}) {
     target: r.center.clone(),
     // オフィスは南西の上から見る（2D平面図と同じく、北が奥）。yogibo部屋は北西の上から
     position: r.center.clone().add(new THREE.Vector3(-0.4, 0.7, r.id === 'office' ? 0.72 : -0.72).setLength(fitDistance(r, r.span * 1.08))),
+    fov: 45,
   });
   // 真上から見る。2D平面図と同じく、北（+y）が画面の上
   const topView = (r = room) => ({
     target: r.center.clone(),
+    fov: 45,
     position: r.center.clone().add(new THREE.Vector3(0, 1, 0.02).setLength(fitDistance(r, r.span * 1.15))),
   });
 
@@ -210,6 +215,7 @@ export async function createOfficeView(container, opts = {}) {
     container.classList.remove('at-meeting');
   }
   function toggleMeeting() {
+    camera.fov = 45; camera.updateProjectionMatrix();
     if (!result.hidden || switching || room !== office) return;
     closeProfile();
     instagram.minimize();
@@ -245,6 +251,7 @@ export async function createOfficeView(container, opts = {}) {
     windowBtn.setAttribute('aria-label', windowTitle);
   }
   function toggleWindow() {
+    camera.fov = 45; camera.updateProjectionMatrix();
     closeProfile();
     leaveMeeting();
     const destination = beforeWindow ?? windowView(k);
@@ -311,7 +318,14 @@ export async function createOfficeView(container, opts = {}) {
       button(r.button, r.label + 'へ移動', () => switchRoom(r.id), 'office-room-btn')));
     if (room === office) {
       windowBtn.disabled = false;
-      roomBar.append(windowBtn);
+      roomBar.append(button('室内', '室内から天井と執務席を見る', () => {
+        leaveWindow();
+        leaveMeeting();
+        closeProfile();
+        instagram?.minimize();
+        jumpTo({ position: new THREE.Vector3(-7, 7.65, 1.8), target: new THREE.Vector3(1, 12.65, 13), fov: 72 });
+        invalidate();
+      }, 'office-room-btn'), windowBtn);
       if (opts.fetchTv) {
         meetingBtn.disabled = zoomTvBtn.disabled = false;
         roomBar.append(meetingBtn, zoomTvBtn);
@@ -391,11 +405,11 @@ export async function createOfficeView(container, opts = {}) {
     panel.replaceChildren();
     panel.hidden = true;
     panelSeat = null;
-    for (const f of figures.values()) f.label.element.classList.remove('selected');
+    for (const f of actors.values()) f.label.element.classList.remove('selected');
   }
   function openProfile(seatId) {
-    const member = figures.get(seatId);
-    if (!member || room !== office || switching) return;
+    const member = actors.get(seatId);
+    if (!member || !member.root.visible || room !== office || switching) return;
     instagram?.minimize();
     leaveMeeting();
     leaveWindow();
@@ -405,6 +419,7 @@ export async function createOfficeView(container, opts = {}) {
     panel.hidden = false;
     openPanel = openOfficePanel(panel, member, opts, closeProfile, () => Date.now() + clockOffset,
       instagram?.reelFor, workCounts?.notify);
+    if (member.exchanging || member.guest) return;
     if (komorebi) {
       jumpTo(komorebi.deskViewpoint(seats.get(seatId), camera.aspect));
       invalidate();
@@ -433,14 +448,16 @@ export async function createOfficeView(container, opts = {}) {
   const laptops = createLaptops(officeModel, seats, k);
   const laptopGroup = new THREE.Group();
   office.scene.add(laptopGroup);
-  const paperwork = komorebi ? null : createPaperwork(THREE, k, seats, laptopGroup);
+  const paperwork = createPaperwork(THREE, k, seats, laptopGroup);
   const cameraProps = new THREE.Group();
   office.scene.add(cameraProps);
-  const photographer = komorebi ? null : createPhotographer(THREE, k, cameraProps);
+  const photographer = createPhotographer(THREE, k, cameraProps);
   let collapse = null, scattered = null, closeUp = false;
   const kaiju = komorebi ? null : createKaiju({ scene: office.scene, k });
-  const figures = new Map();           // 席ID → 分身
-  const drinks = komorebi ? null : createDeskDrinks(THREE, k, seats, laptopGroup);
+  // 交流中も業務・撮影の担当、PC、完了件数は自席に紐付く。訪問者は描画とプロフィールだけに加える。
+  const figures = new Map(), actors = new Map();
+  const exchange = opts.deskPhoto ? null : createExchange(komorebi ? 'komorebi' : 'himeji', nav, seats, k);
+  const drinks = createDeskDrinks(THREE, k, seats, laptopGroup);
   const workCounts = watchWorkCounts(figures, opts.fetchWorkCounts, () => Date.now() + clockOffset, () => {
     drinks.update(figures);
     openPanel?.refreshCount();
@@ -473,13 +490,20 @@ export async function createOfficeView(container, opts = {}) {
     if (reducedMotion.matches) jumpTo(previous);
     else flyTo(previous);
   }
-  const instagram = komorebi ? null : createInstagramTask(container, figures, opts.instagram, (member, endTour = false) => {
+  const instagram = opts.deskPhoto ? null : createInstagramTask(container, figures, opts.instagram, (member, endTour = false) => {
     if (endTour) return restoreTaskView();
     closeProfile();
     if (!member || room !== office || !result.hidden || beforeWindow) return;
     // 連続して依頼した場合も、直近の依頼のタイマーだけが視点を戻す。
     const previous = beforeTask ? { ...beforeTask } : { target: controls.target.clone(), position: camera.position.clone() };
     const wide = container.clientWidth > 700;
+    if (komorebi && !member.exchanging) {
+      const view = komorebi.deskViewpoint(seats.get(member.deskId), camera.aspect);
+      jumpTo(view);
+      invalidate();
+      beforeTask = previous;
+      return;
+    }
     const panelOpen = !container.querySelector('.ig-card').hidden;
     const distance = (wide ? 3.25 : panelOpen ? 5.45 : 4.5) * k;
     // A列の端には背の高い棚がある。隣の通路が見える側から机を見下ろす。
@@ -506,7 +530,7 @@ export async function createOfficeView(container, opts = {}) {
   }, member => photograph(member, capture), discussion, () => Date.now() + clockOffset);
   const people = new THREE.Group();    // 名前を描く時は、家具を含む部屋全体をたどらず分身だけをたどる
   office.scene.add(people);
-  const avatars = createAvatarPool(THREE, k, office.scene, seats.size);
+  const avatars = createAvatarPool(THREE, k, office.scene, seats.size + 1);
   let magic = null, battleTime = null, won = false;
   const routine = komorebi ? null : createRoutine(figures, discussion);
   const guestTag = new CSS2DObject(el('div', 'grandpa-label', 'おじいちゃん'));
@@ -523,7 +547,7 @@ export async function createOfficeView(container, opts = {}) {
     return visitor;
   });
   office.scene.onBeforeRender = () => {
-    avatars.sync(figures.values(), scattered?.root);
+    avatars.sync(actors.values(), scattered?.root);
     magic?.(figures, battleTime, won, camera);
   };
 
@@ -550,7 +574,7 @@ export async function createOfficeView(container, opts = {}) {
       lens.lookAt(forward.add(lens.position));
     }
     aim();
-    await windows.prepare(lens);
+    await windows?.prepare(lens);
     aim(); // 窓の読み込み中に移動した場合も撮影時点の視線を使う。
     const target = new THREE.WebGLRenderTarget(size, size, {
       colorSpace: THREE.SRGBColorSpace, samples: Math.min(4, renderer.capabilities.maxSamples),
@@ -565,7 +589,8 @@ export async function createOfficeView(container, opts = {}) {
         member.root.visible = false;
         if (tv) tv.screen.visible = false;
         cameraProps.visible = false;
-        windows.update(lens);
+        windows?.update(lens);
+        office.cutaway(lens);
         renderer.setRenderTarget(target);
         renderer.shadowMap.needsUpdate = true;
         renderer.render(office.scene, lens);
@@ -574,8 +599,9 @@ export async function createOfficeView(container, opts = {}) {
         if (tv) tv.screen.visible = tvVisible;
         cameraProps.visible = propsVisible;
         renderer.setRenderTarget(previous);
-        windows.update(camera);
-        avatars.sync(figures.values(), scattered?.root);
+        windows?.update(camera);
+        office.cutaway(camera);
+        avatars.sync(actors.values(), scattered?.root);
         invalidate();
       }
       await renderer.readRenderTargetPixelsAsync(target, 0, 0, size, size, pixels);
@@ -693,13 +719,13 @@ export async function createOfficeView(container, opts = {}) {
       const model = await import('/static/office-ren.js');
       // 読み込み中に退席や着替えがあっても、今の分身だけを差し替える。
       const poses = komorebi ? null : opts.deskPhoto ? nav.sitting(seatedList) : nav.poses(Date.now() + clockOffset, seatedList, kaijuAt);
-      for (const [id, f] of figures) {
+      for (const [id, f] of actors) {
         if (!isModelAvatar(f.character) || f.sync) continue;
         if (!makers.has(f.character)) {
           const character = f.character, template = await model.loadModel(character);
           makers.set(character, (crowned) => model.makeModel(THREE, k, character, template, crowned));
         }
-        if (figures.get(id) !== f) continue;
+        if (actors.get(id) !== f) continue;
         const avatar = makers.get(f.character)(f.crowned);
         people.remove(f.root);
         avatar.pelvis.add(f.label, f.bubble, f.anger);
@@ -707,7 +733,8 @@ export async function createOfficeView(container, opts = {}) {
         if (f.ball) avatar.root.add(f.ball);
         Object.assign(f, avatar);
         people.add(f.root);
-        applyPose(f, f.deskPose ?? poses.get(id), 0);
+        if (f.guest) f.root.visible = false;
+        else applyPose(f, f.deskPose ?? poses.get(id), 0);
         f.sync();
       }
       invalidate();
@@ -727,7 +754,10 @@ export async function createOfficeView(container, opts = {}) {
     const film = f.notice?.film && !f.tvMeeting && pose?.activity !== 'report';
     const shot = !film && f.remoteShot?.line;
     const job = film ? f.notice.text : f.consulting ? f.meetingLine : shot || f.notice?.text || f.tourLine || f.taskLine || f.routine?.line;
-    if (murmur != null) {
+    if (pose?.line != null) {
+      text = pose.line;
+      if (text) key = 'exchange:' + text;
+    } else if (murmur != null) {
       text = murmur;
       if (text) key = 'murmur:' + text;
     } else if (job && !pose?.kaiju && pose?.state !== 'fight' && !pose?.hidden && !pose?.angry) {
@@ -764,6 +794,8 @@ export async function createOfficeView(container, opts = {}) {
     const working = key?.startsWith('ig:') ?? false;
     const whisper = key?.startsWith('murmur:') ?? false;
     f.bubble.renderOrder = f.label.renderOrder = working ? (film ? 4 : shot ? 3 : 2) : whisper ? 1 : 0;
+    f.speech.classList.toggle('exchange', !!key?.startsWith('exchange:'));
+    f.speech.classList.toggle('from-guest', !!f.guest);
     f.speech.classList.toggle('murmur', whisper);
     f.speech.classList.toggle('thought', key?.startsWith('thought:') ?? false);
     f.speech.classList.toggle('working', working);
@@ -832,7 +864,14 @@ export async function createOfficeView(container, opts = {}) {
       return;
     }
     if (pose.angry && walking) f.pelvis.rotation.x = 0.1;
-    if (pose.listening != null) {
+    if (pose.talking && !reducedMotion.matches) {
+      // 訪問先では、話す側が手を添え、聞く側がうなずく。
+      if (pose.line) {
+        f.armR.rotation.x = -1.04 + .18 * Math.sin(pose.t * 4);
+        f.armR.rotation.z = -.28;
+        f.torso.rotation.x = .04;
+      } else f.torso.rotation.x = .095 * Math.max(0, Math.sin(pose.t * 3.1));
+    } else if (pose.listening != null) {
       f.torso.rotation.x = 0.06 + 0.12 * Math.max(0, Math.sin(pose.listening * 3.4));
       f.armL.rotation.x = f.armR.rotation.x = -1.15;
     } else if (f.typing && f.laptop?.visible && e < 1) typePose(f, 1 - e);
@@ -914,7 +953,7 @@ export async function createOfficeView(container, opts = {}) {
   }
 
   function removePerson(id) {
-    const f = figures.get(id);
+    const f = actors.get(id);
     if (!f) return;
     clearPrint(f);
     people.remove(f.root);
@@ -925,6 +964,7 @@ export async function createOfficeView(container, opts = {}) {
     f.dust.element.remove();
     f.dispose?.();  // レンは共有メッシュを外して、本人の骨格だけを解放する
     f.root.traverse((o) => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } });
+    actors.delete(id);
     figures.delete(id);
     if (panelSeat === id) closeProfile();
   }
@@ -932,8 +972,69 @@ export async function createOfficeView(container, opts = {}) {
   // 3Dモデルの分身は服を選べない（レンはスーツ、マリンは水着）。選んだ服が変わっても作り直さない
   const outfit = (s) => s.avatar === 'ren' ? 'suit' : isModelAvatar(s.avatar) ? 'none' : costumeOf(s.costume);
 
+  function addActor(s, seat) {
+    const id = s.id;
+    const f = makeAvatar(s.state === 'mine', seat, outfit(s), avatarOf(s.avatar), s.crowned === true);
+    f.since = s.since ?? 0;
+    f.deskId = id;
+    f.label.element.addEventListener('click', (e) => { e.stopPropagation(); openProfile(id); });
+    f.label.element.addEventListener('pointerdown', (e) => e.stopPropagation());
+    actors.set(id, f);
+    return f;
+  }
+
+  let guest;
+  function updateVisitor(frame, dt, now) {
+    const s = frame?.guest;
+    if (guest && (!s || guest.deskId !== s.id || guest.since !== (s.since ?? 0) || guest.costume !== outfit(s)
+        || guest.character !== avatarOf(s.avatar) || guest.mine !== (s.state === 'mine'))) {
+      removePerson(guest.deskId);
+      guest = null;
+    }
+    if (!s) return;
+    if (!guest) {
+      guest = addActor(s, officeSeat);
+      guest.guest = true;
+      guest.label.element.classList.add('guest');
+      if (isModelAvatar(guest.character)) dressModels();
+    }
+    if (guest.source !== s) {
+      guest.source = s;
+      guest.personality = personalityOf(s.mbti, s.mbtiVariant);
+      const name = (guest.mine ? '自分：' : '') + (s.name || s.initial || '');
+      guest.label.element.textContent = name + (komorebi ? '・姫路から' : '・こもれびから');
+      guest.label.element.setAttribute('aria-label', name + 'のプロフィールを表示');
+    }
+    if (!frame.visitor || beforeMeeting) {
+      guest.root.visible = false;
+      guest.yaw = null;
+      if (panelSeat === s.id) closeProfile();
+      return;
+    }
+    applyPose(guest, frame.visitor, dt);
+    applySpeech(guest, s.id, now, frame.visitor);
+    guest.sync?.();
+  }
+
+  function focusExchange() {
+    if (!exchange || !result.hidden || room !== office) return;
+    closeProfile();
+    leaveWindow();
+    leaveMeeting();
+    instagram?.minimize();
+    // 初めて表示した部屋でも、ResizeObserver の初期配置より後に視点を合わせる。
+    resize();
+    const { position, target, fov } = exchange.focus();
+    const center = new THREE.Vector3(...target);
+    const eye = new THREE.Vector3(...position);
+    eye.sub(center).multiplyScalar(Math.max(1, 1.08 / camera.aspect)).add(center);
+    jumpTo({ position: eye, target: center, fov });
+    invalidate();
+  }
+
   /** /api/seat-map の結果で、着席者の分身と名前を更新する（別の部屋を表示中でも更新しておく） */
-  function update(data, receivedAt = Date.now()) {
+  function update(data, receivedAt = Date.now(), allOffices = data) {
+    exchange?.setRoster(allOffices);
     invalidate();
     if (typeof data?.now === 'number') clockOffset = data.now - receivedAt;
     if (komorebi) {
@@ -959,11 +1060,7 @@ export async function createOfficeView(container, opts = {}) {
     for (const [id, s] of now) {
       if (!seats.has(id)) continue;
       if (!figures.has(id)) {
-        const f = makeAvatar(s.state === 'mine', seats.get(id), outfit(s), avatarOf(s.avatar), s.crowned === true);
-        f.since = s.since ?? 0;
-        f.deskId = id;
-        f.label.element.addEventListener('click', (e) => { e.stopPropagation(); openProfile(id); });
-        f.label.element.addEventListener('pointerdown', (e) => e.stopPropagation());
+        const f = addActor(s, seats.get(id));
         // 席が決まったら、その席の机にノートパソコンを置く（立って歩いている間も、机に置いたまま）
         f.laptop = laptops.make(id);
         if (f.laptop) laptopGroup.add(f.laptop);
@@ -1041,7 +1138,8 @@ export async function createOfficeView(container, opts = {}) {
     if (!member || member.character !== avatar || figures.size !== roster.length ||
         [...figures.values()].some(f => isModelAvatar(f.character) && !f.sync)) throw new Error('撮影対象を確認できません。');
     running = true;
-    const { composeOfficePhoto } = await import('/static/office-photo-frame.js');
+    const { composeOfficePhoto } = komorebi
+      ? await import('/static/komorebi-photo.js') : await import('/static/office-photo-frame.js');
     const shot = composeOfficePhoto({ THREE, k, nav, seatedList, figures, applyPose, officeModel,
       laptopGroup, scene: office.scene, photo: opts.deskPhoto });
     return capture(member, shot);
@@ -1053,7 +1151,7 @@ export async function createOfficeView(container, opts = {}) {
     beforeOpen() { closeProfile(); instagram.minimize(); },
     active: () => room === office && !switching && result.hidden,
   });
-  onAvatarClick(THREE, renderer.domElement, camera, figures, [officeModel, laptopGroup], openProfile,
+  onAvatarClick(THREE, renderer.domElement, camera, actors, [officeModel, laptopGroup], openProfile,
     () => room === office && !switching && result.hidden, tv);
   new ResizeObserver(resize).observe(container);
   new IntersectionObserver((entries) => {
@@ -1086,6 +1184,10 @@ export async function createOfficeView(container, opts = {}) {
       nextFrame = now + 1000 - (nowMs - kaijuAt) % 1000;
     }
     cameraMoving = false;   // 慣性で動き続ける時は update 中に再度 change が届く
+    // 室内から見上げる視点だけ水平より上を向ける。床の下まで回り込まない範囲に留める。
+    controls.maxPolarAngle = controls.target.y > 0 && room === office
+      ? Math.acos(THREE.MathUtils.clamp((.08 * k - controls.target.y) / camera.position.distanceTo(controls.target), -.87, 0))
+      : Math.PI * .47;
     controls.update();
     // 光源は固定。影は視点を動かしても変わらないので、本体とは別の頻度で更新する。
     if (dirty || (animate && now >= nextShadow)) {
@@ -1096,8 +1198,8 @@ export async function createOfficeView(container, opts = {}) {
     // 登場・決着の瞬間だけ画面を揺らす（描く時だけずらして、すぐ戻す）
     const jolt = shake > 0 ? new THREE.Vector3(Math.sin(nowMs * 0.09), Math.sin(nowMs * 0.13), Math.cos(nowMs * 0.07)).multiplyScalar(shake * 0.25 * k) : null;
     if (jolt) camera.position.add(jolt);
-    if (komorebi) office.cutaway(camera);
-    else if (room === office) {
+    if (room === office) office.cutaway(camera);
+    if (!komorebi && room === office) {
       windows.update(camera);
       if (beforeWindow && windows.failed && !switching && !roomName.classList.contains('load-error')) {
         roomName.textContent = '窓の景色を読み込めませんでした';
@@ -1111,7 +1213,7 @@ export async function createOfficeView(container, opts = {}) {
         .addScaledVector(screenUp.setFromMatrixColumn(camera.matrixWorld, 1), 0.16 * k);
     }
     if (room === office && (figures.size || shout.visible)) {
-      if (komorebi) komorebi.arrangeLabels(camera, figures, labels.getSize());
+      if (komorebi) komorebi.arrangeLabels(camera, actors, labels.getSize());
       labels.render(people, camera);
     }
     if (jolt) camera.position.sub(jolt);
@@ -1201,13 +1303,18 @@ export async function createOfficeView(container, opts = {}) {
   }
 
   function updateOffice(dt, nowMs) {
-    // こもれびは自席で仕事をする。姫路の移動経路や撮影・会議の通知を使わない。
+    const frame = exchange.frame(nowMs);
+    instagram.updateActivity(nowMs);
+    updateVisitor(frame, dt, nowMs);
     if (komorebi) {
       for (const [id, f] of figures) {
-        applyPose(f, f.deskPose, dt);
-        applySpeech(f, id, nowMs, f.deskPose);
-        f.sync?.();
+        const pose = id === frame?.localId && frame.pose ? frame.pose : f.deskPose;
+        f.exchanging = pose !== f.deskPose;
+        applyPose(f, pose, dt);
+        updateShot(f, performance.now(), pose);
+        applySpeech(f, id, nowMs, pose);
       }
+      updateWork(dt);
       return 0;
     }
     if (!warmed) warmed = nav.warmUp(3, figures.keys()) === 0;
@@ -1221,8 +1328,7 @@ export async function createOfficeView(container, opts = {}) {
     if (kaijuBtn.textContent !== label) kaijuBtn.textContent = label;
     kaijuBtn.classList.toggle('busy', busy);
     if (kaijuBtn.disabled !== busy) kaijuBtn.disabled = busy;
-    instagram.updateActivity(nowMs);
-    const team = routine.prepare(seatedList, nowMs, !result.hidden, instagram.canMeet() && !reducedMotion.matches);
+    const team = routine.prepare(seatedList, nowMs, !result.hidden, instagram.canMeet() && !reducedMotion.matches, frame?.localId);
     const participants = discussion.participants(team, nowMs, !result.hidden);
     const visit = visitGrandpa(nowMs, figures, kaijuAt);
     if (visit?.pose && !beforeMeeting) {
@@ -1232,12 +1338,14 @@ export async function createOfficeView(container, opts = {}) {
     if (figures.size) {
       const poses = nav.poses(nowMs, participants, kaijuAt);
       discussion.apply(poses, nowMs);
+      if (frame?.pose) poses.set(frame.localId, frame.pose);
       routine.apply(poses, nowMs, !result.hidden);
       const shotNow = performance.now();
       for (const [id, f] of figures) {
         const p = poses.get(id);
+        f.exchanging = p?.line != null;
         if (p) applyPose(f, p, dt);
-        if (visit?.pose || f.yieldStep) yieldToGrandpa(f, p, visit?.pose, nav, dt);
+        if (!f.exchanging && (visit?.pose || f.yieldStep)) yieldToGrandpa(f, p, visit?.pose, nav, dt);
         // 壁の向こうにいる人の名前・セリフでテレビを覆わない。
         if (beforeMeeting && p && (p.x < -9.5 || p.x > 18.8 || p.y < 17 || p.y > 41)) {
           f.label.visible = false;
@@ -1255,15 +1363,18 @@ export async function createOfficeView(container, opts = {}) {
         applySpeech(f, id, nowMs, poses.get(id), whispers?.get(id));
       }
     }
+    updateWork(dt);
+    return reducedMotion.matches ? 0 : shake;
+  }
+  function updateWork(dt) {
     photographer.update(figures, dt, reducedMotion.matches);
     for (const f of figures.values()) f.sync?.();
     paperwork.update(figures, dt, reducedMotion.matches);
     instagram.update(true, !result.hidden);
-    return reducedMotion.matches ? 0 : shake;
   }
   controls.addEventListener('start', () => { flight = priorView = beforeTask = null; });
 
-  return { update, openProfile, closeProfile, switchRoom, seatCount: seats.size, nav,
+  return { update, openProfile, closeProfile, switchRoom, focusExchange, seatCount: seats.size, nav,
     refreshTv() { tv?.notify(); },
     refreshWorkCounts() { workCounts?.notify(); },
     clearReel() {
@@ -1356,6 +1467,7 @@ async function loadHimeji() {
   officeModel.position.y = -(officeFloor ? new THREE.Box3().setFromObject(officeFloor).max.y : seatData.seats[0]?.floor ?? 0);
   officeModel.updateMatrixWorld(true);
   const office = buildRoom(ROOMS[0], { model: officeModel, floorMesh: officeFloor });
+  office.cutaway = addHimejiCeiling(THREE, office.scene);
   return { office, officeModel, seatData, layoutData };
 }
 

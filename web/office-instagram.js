@@ -109,6 +109,10 @@ export function createInstagramTask(container, figures, account, focus, capture,
   box.innerHTML = layout;
   container.append(box);
   const $ = (key) => box.querySelector('.ig-' + key);
+  if (!discussion) {
+    $('pair').previousElementSibling.remove();
+    $('pair').hidden = true;
+  }
   const drawer = $('card'), select = $('assignee'), photo = $('photo');
   const history = [];
   let busy = false, battle = false, tab = 'board', selected = null, sequence = 0;
@@ -182,7 +186,7 @@ export function createInstagramTask(container, figures, account, focus, capture,
     if (e.key === 'Escape' && !drawer.hidden) { e.stopPropagation(); $('close').click(); }
   });
   $('start').onclick = () => {
-    if (discussion.testing()) { discussion.finish(); return; }
+    if (discussion?.testing()) { discussion.finish(); return; }
     for (const member of figures.values()) if (member.remoteShot?.preview) member.remoteShot = null;
     stopRoutine();
     focus(null);
@@ -262,7 +266,7 @@ export function createInstagramTask(container, figures, account, focus, capture,
   function ready(person) {
     const { member } = person;
     return !battle && !box.hidden && seated(person) && member.root.visible &&
-      !member.consulting && !member.battling && !member.anger.visible && member.eyes.visible;
+      !member.exchanging && !member.consulting && !member.battling && !member.anger.visible && member.eyes.visible;
   }
 
   function cast() {
@@ -506,7 +510,7 @@ export function createInstagramTask(container, figures, account, focus, capture,
   }
   function receive(event, now) {
     if (!activity.receive(event, now)) return;
-    if (!battle && !busy && !box.hidden && tab !== 'tour') discussion.receive(event, now);
+    if (!battle && !busy && !box.hidden && tab !== 'tour') discussion?.receive(event, now);
     const member = figures.get(event.seatId);
     if (!member || member.character !== event.avatar) return;
     receiveShot(member, event.kind, now - event.at);
@@ -518,13 +522,13 @@ export function createInstagramTask(container, figures, account, focus, capture,
   }
 
   function stopRoutine() {
-    if (discussion.routine()) discussion.finish(clock());
+    if (discussion?.routine()) discussion.finish(clock());
   }
   reset();
   feed();
   if (account) automation = setupAutomation({
     box, figures, account, capture, actorOf, when, number, showPost: report, accepted, onWork: stopRoutine,
-    available: () => !battle && !busy && !discussion.testing() && tab !== 'tour' && !box.hidden && !document.hidden && container.getClientRects().length > 0,
+    available: () => !battle && !busy && !discussion?.testing() && tab !== 'tour' && !box.hidden && !document.hidden && container.getClientRects().length > 0,
   });
 
   return {
@@ -534,7 +538,7 @@ export function createInstagramTask(container, figures, account, focus, capture,
     updateActivity(now) { activity.update(figures, now); },
     update(inOffice, inBattle) {
       if ((!inOffice || inBattle) && tab === 'tour') reset();
-      if ((!inOffice || inBattle) && discussion.active()) discussion.finish();
+      if ((!inOffice || inBattle) && discussion?.active()) discussion.finish();
       battle = inBattle;
       if (box.hidden === inOffice) box.hidden = !inOffice;
     },

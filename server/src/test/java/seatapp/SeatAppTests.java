@@ -151,7 +151,7 @@ class SeatAppTests {
         mvc.perform(post(assign).session(session).with(csrf())).andExpect(status().isOk());
         assertThat(seatings.findById(id).orElseThrow().seatId).isEqualTo(seat);
         assertThat(seatings.findById(id).orElseThrow().seatedAt).isEqualTo(since);
-        assertThat(seatings.workers()).isEmpty();
+        assertThat(seatings.workers()).extracting(SeatingRepository.Worker::getSeatId).containsExactly(seat);
         mvc.perform(post("/api/kaiju").session(session).with(csrf())).andExpect(status().isForbidden());
         mvc.perform(post("/api/account").session(session).with(csrf()).param("name", "木陰").param("office", "himeji"))
                 .andExpect(status().isOk());
@@ -167,7 +167,7 @@ class SeatAppTests {
         mvc.perform(post("/api/account").session(session).with(csrf()).param("name", "木陰").param("office", "komorebi"))
                 .andExpect(status().isOk());
         assertThat(seatings.findById(id).orElseThrow().seatId).isBetween(101L, 108L);
-        assertThat(seatings.workers()).isEmpty();
+        assertThat(seatings.workers()).singleElement().satisfies(w -> assertThat(w.getSeatId()).isBetween(101L, 108L));
     }
 
     @Test
@@ -230,7 +230,7 @@ class SeatAppTests {
             assertThat(results).containsOnly("OK", "E-03").containsOnlyOnce("E-03");
         }
         assertThat(seatings.findAll()).hasSize(24).allSatisfy(s -> assertThat(s.seatId).isBetween(101L, 124L));
-        assertThat(seatings.workers()).isEmpty();
+        assertThat(seatings.workers()).hasSize(24).allSatisfy(w -> assertThat(w.getSeatId()).isBetween(101L, 124L));
         seating.leave(ids.getFirst());
         try (var pool = Executors.newFixedThreadPool(8)) {
             jobs.clear();

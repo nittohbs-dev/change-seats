@@ -68,17 +68,22 @@ public class InstagramOfficeClient {
 
     private static IllegalStateException failed() { return new IllegalStateException("IG-OFFICE"); }
 
+    static boolean validRoster(List<Worker> workers) {
+        if (workers == null || workers.size() > 48) return false;
+        var used = new HashSet<Long>();
+        for (Worker w : workers) {
+            if (w == null || !InstagramOffice.workerId(w.seatId(), w.avatar()) || !used.add(w.seatId())
+                    || w.costume() == null || !AccountService.COSTUMES.contains(w.costume())) return false;
+        }
+        return true;
+    }
+
     public List<Worker> workers() {
         try {
-            var bytes = post(InstagramOffice.WORKERS, InstagramOffice.EMPTY);
-            Worker[] result = InstagramOffice.JSON.readValue(bytes, Worker[].class);
-            if (result == null || result.length > 24) throw failed();
-            var used = new HashSet<Long>();
-            for (Worker w : result) {
-                if (w == null || !InstagramOffice.workerId(w.seatId(), w.avatar()) || !used.add(w.seatId())
-                        || w.costume() == null || !AccountService.COSTUMES.contains(w.costume())) throw failed();
-            }
-            return List.of(result);
+            var bytes = post(InstagramOffice.WORKERS, InstagramOffice.ALL_OFFICES);
+            var workers = List.of(InstagramOffice.JSON.readValue(bytes, Worker[].class));
+            if (!validRoster(workers)) throw failed();
+            return workers;
         } catch (IOException | GeneralSecurityException | RuntimeException e) {
             throw failed();
         }
