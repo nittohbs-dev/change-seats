@@ -1,5 +1,7 @@
 // 当日分は席替えを含めてサーバーで集計する。SSE の再送があっても画面側では加算しない。
-const completed = new Set(['PHOTO_USED', 'DRAFT_USED', 'PUBLISHED', 'MEASURED', 'REEL_PUBLISHED', 'REEL_ANALYZED']);
+const completed = new Set(['PHOTO', 'CODEX_DONE', 'PUBLISHED', 'MEASURED', 'REEL_PUBLISHED', 'REEL_ANALYZED']);
+// 次の担当への引き継ぎでは、前の担当の完了件数と履歴が変わる。
+export const reelHandoff = kind => ['REEL_CREATING', 'REEL_EDITING', 'REEL_PUBLISHING'].includes(kind);
 const jst = 9 * 60 * 60 * 1000;
 const dateKey = time => new Date(time + jst).toISOString().slice(0, 10);
 
@@ -42,7 +44,7 @@ export function watchWorkCounts(figures, fetchCounts, now, repaint) {
   }
 
   function notify(event) {
-    if (event && !completed.has(event.kind)) return;
+    if (event && !completed.has(event.kind) && !reelHandoff(event.kind)) return;
     nextCheck = 0;
     clearTimeout(timer);
     timer = setTimeout(refresh, 200);

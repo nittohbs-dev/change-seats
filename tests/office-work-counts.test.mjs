@@ -43,14 +43,15 @@ function office(t, fetch, now = noon) {
   return { ...watcher, figures, tick, drawn, calls: () => requests };
 }
 
-test('完了通知だけで集計を更新し、連続通知や再送はまとめて読み直す', async t => {
+test('工程の完了とリールの引き継ぎで集計を更新し、公開写真の共有や再送で水増ししない', async t => {
   const { tick, notify, calls, drawn } = office(t, () => ({ day, counts: [count(3)] }));
   await tick(200);
-  for (const kind of ['CAPTURING', 'PHOTO', 'WRITING', 'CODEX_DONE', 'REEL_CREATING', 'ANALYZING',
+  for (const kind of ['CAPTURING', 'PHOTO_USED', 'WRITING', 'DRAFT_USED', 'REEL_SCRIPT', 'ANALYZING',
     'FAILED', 'UNKNOWN', 'REEL_STOPPED', 'REEL_FAILED', 'LIKES', 'FOLLOWERS']) notify({ kind });
   await tick(500);
   assert.equal(calls(), 1);
-  for (const kind of ['PUBLISHED', 'PHOTO_USED', 'DRAFT_USED', 'MEASURED', 'REEL_PUBLISHED', 'REEL_ANALYZED']) {
+  for (const kind of ['PHOTO', 'CODEX_DONE', 'PUBLISHED', 'MEASURED', 'REEL_CREATING', 'REEL_EDITING',
+    'REEL_PUBLISHING', 'REEL_PUBLISHED', 'REEL_ANALYZED']) {
     const before = calls();
     notify({ kind });
     await tick(100);

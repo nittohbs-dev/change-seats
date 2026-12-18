@@ -1,6 +1,6 @@
 import { AVATARS } from './office-avatar.js';
 import { isWarning, messageFor } from './office-activity.js';
-import { drinkCount } from './office-work-counts.js';
+import { drinkCount, reelHandoff } from './office-work-counts.js';
 
 // InstancedMesh の instanceId は着席者の入れ替わりやポーズで変わる。
 // 押した瞬間だけ、表示中の各部品の行列と共有メッシュを組み合わせて判定する。
@@ -331,7 +331,7 @@ export function openOfficePanel(panel, member, { fetchWork, fetchPerson }, close
     refreshReel,
     notify(event) {
       refreshReel();
-      if (workEventFor(event, member)) refreshHistory();
+      if (workEventFor(event, member) || reelHandoff(event?.kind)) refreshHistory();
     },
     dispose() {
       document.removeEventListener('visibilitychange', refreshHistory);

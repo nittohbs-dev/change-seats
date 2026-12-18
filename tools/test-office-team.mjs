@@ -108,6 +108,32 @@ test('履歴を開いたまま本日の完了件数とエナドリを更新し�
   assert.deepEqual(result, { before: '本日 5件完了　エナドリ 1本', after: '本日 6件完了　エナドリ 2本', counts: 1, histories: 2 });
 });
 
+test('別の担当が制作に入ると、開いたままの前任者の履歴・件数・エナドリも更新する', async t => {
+  const page = await open(t);
+  await page.evaluate(async () => {
+    const { openOfficePanel } = await import('/static/office-work.js');
+    const { watchWorkCounts } = await import('/static/office-work-counts.js');
+    const panel = document.createElement('div'), writer = demo.figures.get(2);
+    document.body.append(panel);
+    writer.completedToday = 1;
+    let items = [];
+    const view = openOfficePanel(panel, writer, {
+      fetchWork: async () => ({ avatar: writer.character, since: writer.since, items }),
+    }, () => {}, Date.now);
+    await Promise.resolve();
+    const watcher = watchWorkCounts(demo.figures, async () => ({
+      day: '2026-12-17', counts: [{ seatId: 2, avatar: writer.character, since: writer.since, completed: 3 }],
+    }), Date.now, view.refreshCount);
+    items = ['REEL_PLANNED', 'REEL_SCRIPTED'].map(kind => ({ id: kind, kind, at: Date.now() }));
+    const event = { seatId: 1, avatar: demo.figures.get(1).character, kind: 'REEL_CREATING' };
+    watcher.notify(event);
+    view.notify(event);
+  });
+  await page.clock.runFor(500);
+  assert.equal(await page.locator('.ow-head small').textContent(), '本日 3件完了　エナドリ 1本');
+  assert.deepEqual(await page.locator('.ow-text').allTextContents(), ['リールの企画ができました！', 'リールの台本ができました！']);
+});
+
 test('撮影動作だけの見本は選んだ1席で12秒間。撮影も投稿も通知も行わない', async t => {
   const page = await open(t);
   const result = await page.evaluate(async () => {

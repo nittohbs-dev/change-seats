@@ -25,6 +25,15 @@ public interface OfficeWorkRepository extends JpaRepository<OfficeWorkEntry, Lon
             """)
     Optional<Actor> actor(long seatId);
 
+    @Query("""
+            select count(s) > 0 from Seating s, Account a, Seat d
+            where s.seatId = ?1 and d.seatId = s.seatId and s.accountId = d.reservedFor
+                and a.accountId = s.accountId and a.lineWorksSubject is not null
+            """)
+    boolean reportRecipientPresent(long seatId);
+
+    Optional<OfficeWorkEntry> findFirstByKindStartingWithOrderBySequenceIdDesc(String prefix);
+
     interface Completion {
         Long getSeatId();
         String getAvatar();
@@ -39,7 +48,9 @@ public interface OfficeWorkRepository extends JpaRepository<OfficeWorkEntry, Lon
                 join Account a on a.accountId = s.accountId
             where e.occurredAt >= ?1 and e.occurredAt < ?2
                 and e.avatar = case when a.avatar in ?3 then a.avatar else ?4 end
-                and e.kind in ('PUBLISHED', 'PHOTO_USED', 'DRAFT_USED', 'MEASURED', 'REEL_PUBLISHED', 'REEL_ANALYZED')
+                and e.kind in ('PHOTO', 'CODEX_DONE', 'PUBLISHED', 'MEASURED', 'PHOTO_REPORTED',
+                    'REEL_PLANNED', 'REEL_SCRIPTED', 'REEL_CREATED', 'REEL_EDITED',
+                    'REEL_PUBLISHED', 'REEL_ANALYZED', 'REEL_REPORTED')
             group by s.seatId, e.avatar, s.seatedAt order by s.seatId
             """)
     List<Completion> completions(long start, long end, Set<String> avatars, String defaultAvatar);

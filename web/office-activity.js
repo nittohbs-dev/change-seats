@@ -14,8 +14,12 @@ const lines = {
   FAILED: '投稿を見送りました',
   UNKNOWN: '公開結果を確認できません',
   REEL_SCRIPT: 'リールの企画・台本を作成中',
+  REEL_PLANNED: 'リールの企画ができました！',
+  REEL_SCRIPTED: 'リールの台本ができました！',
   REEL_CREATING: 'リール作成中',
+  REEL_CREATED: 'リールの映像ができました！',
   REEL_EDITING: 'リールを編集中',
+  REEL_EDITED: 'リールの編集が完了！',
   REEL_PUBLISHING: 'リールを投稿中',
   REEL_PUBLISHED: 'リールを公開しました！',
   REEL_ANALYZING: 'リールの反応を分析中',
@@ -24,6 +28,8 @@ const lines = {
   REEL_STOPPED: 'リールの作業を中止しました',
   ANALYZING: '投稿の反応を分析中',
   MEASURED: '反応を集計しました！',
+  PHOTO_REPORTED: '写真の集計結果を報告しました！',
+  REEL_REPORTED: 'リールの分析結果を報告しました！',
 };
 
 // EventBus の接続時の再送期限と合わせる。工程が進めば、待たずに次の分身に交代する。

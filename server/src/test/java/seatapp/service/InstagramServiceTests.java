@@ -606,6 +606,9 @@ class InstagramServiceTests {
         }
         assertThat(history.count()).isEqualTo(15);
         assertThat(photos.count()).isEqualTo(15);
+        // 撮り直しで却下した14枚と同じ枠の再実行は完了件数を増やさない。
+        Mockito.verify(events, Mockito.times(15)).social(anyString(), eq("PHOTO"), Mockito.isNull(), Mockito.anyLong());
+        Mockito.verify(events, Mockito.times(15)).social(anyString(), eq("CODEX_DONE"), Mockito.isNull(), Mockito.anyLong());
         assertThat(hourly(NOON.plus(Duration.ofDays(6))).status().nextAt()).isNull();
     }
 
@@ -844,6 +847,8 @@ class InstagramServiceTests {
         assertThat(service.posts().getFirst().mediaId()).isEqualTo("982");
         assertThat(service.posts().getFirst().avatar()).isEqualTo("shizuku");
         var expected = draft("テスト & +");
+        Mockito.verify(events).social("shizuku", "PHOTO", null, 6L);
+        Mockito.verify(events).social("shizuku", "CODEX_DONE", null, 6L);
         Mockito.verify(events).published(new InstagramOffice.Report(6L, "shizuku", clock.millis(),
                 expected.observation(), expected.guidance(), expected.caption(), expected.instruction(), publicId));
         Mockito.verify(events, Mockito.never()).social("shizuku", "PUBLISHED", null, 6L);
@@ -953,6 +958,8 @@ class InstagramServiceTests {
             default -> InstagramPost.Stage.PUBLISHED;
         };
         assertThat(history.findAll()).extracting(p -> p.stage).containsExactly(expected);
+        Mockito.verify(events).social("shizuku", "PHOTO", null, 6L);
+        Mockito.verify(events, Mockito.times(mode.equals("公開失敗") ? 0 : 1)).social("shizuku", "CODEX_DONE", null, 6L);
         Mockito.verify(events, Mockito.times(mode.equals("通知失敗") ? 1 : 0)).published(Mockito.any());
         Mockito.verify(events, Mockito.times(mode.equals("送信対象外") ? 1 : 0))
                 .social("shizuku", "PUBLISHED", null, 6L);
@@ -1173,6 +1180,8 @@ class InstagramServiceTests {
         assertThat(row.stage).isEqualTo(InstagramPost.Stage.SKIPPED);
         assertThat(row.publishedAt).isNull();
         assertThat(due.status().status()).contains("エラー").doesNotContain("private");
+        Mockito.verify(events).social("shizuku", "PHOTO", null, 5L);
+        Mockito.verify(events, Mockito.never()).social("shizuku", "CODEX_DONE", null, 5L);
         Mockito.verify(writer, Mockito.never()).write(anyString(), anyInt(), anyList(), Mockito.nullable(Long.class));
         int calls = reason.equals("照合失敗") || reason.equals("写真消失") ? 0 : 1;
         Mockito.verify(writer, Mockito.times(calls)).writeFromPhoto(anyString(), anyInt(), anyList(),

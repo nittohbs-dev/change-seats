@@ -349,7 +349,8 @@ public class InstagramAutomation {
                     || posts.stream().anyMatch(p -> caption.equals(p.caption())))
                 throw new IllegalStateException();
             if (stillCurrent != null && !stillCurrent.getAsBoolean()) throw new IllegalStateException();
-            if (team != null) instagram.announce(author.avatar(), author.seatId(), "CODEX_DONE");
+            // 撮影者が原稿も書く場合を含め、担当席のある原稿は公開とは別に完了を伝える。
+            if (author.seatId() != null) instagram.announce(author.avatar(), author.seatId(), "CODEX_DONE");
             responsible = publisher;
             row.stage = Stage.PREPARING;
             row = history.saveAndFlush(row);
