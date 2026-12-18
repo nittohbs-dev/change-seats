@@ -89,9 +89,10 @@ export function grandpaPose(nav, route, seconds) {
 // 予告の直前にだけ読み込み、失敗した回はざわめきごと見送る。次の来訪で再試行する。
 export function createGrandpaVisit(nav, load) {
   let route, model, loading = false, attempted;
-  return function visit(now, figures, kaijuAt) {
+  // paused：ゾンビ襲来の間は来ない（来訪の途中なら、その回はそこで帰る）
+  return function visit(now, figures, kaijuAt, paused = false) {
     if (model) model.root.visible = false;
-    if (!figures.size) return null;
+    if (!figures.size || paused) return null;
     const start = grandpaStart(now), t = (now - start) / 1000;
     if (t < -PRELOAD_S) return null;
     if (route === undefined) route = grandpaRoute(nav);

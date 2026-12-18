@@ -59,6 +59,23 @@ export const KAIJU = {
 const kaijuEndMs = (start, won) => start + (won ? KAIJU.END_S : KAIJU.IMPACT_S + KAIJU.RESTORE_S) * 1000;
 const RUN_MPS = 3.2;         // 集合する時の速さ（メートル/秒）
 
+// ゾンビの襲来：忍者のぬくもが喧嘩をすると、その喧嘩が終わった時に、東のロビーからゾンビの群れが入ってきて全員を襲う。
+// 喧嘩と同じくターンの予定表（timeline）から時刻を決めるので、全端末で同じ時刻・同じ動きになる（サーバーは関わらない）。
+// 時刻表は、襲来が始まってからの秒数。喧嘩はターン内に終わるので、襲来は次のターンのうちに終わる（END_S < 60）。
+export const ZOMBIE = {
+  ALARM_S: 1.2,          // 気づいて逃げ出すまで
+  SPAWN_GAP_S: 0.75,     // ゾンビが1体ずつ入ってくる間隔
+  SINK_S: 34,            // ゾンビが崩れて床に沈み始める
+  GONE_S: 38,            // ゾンビが消える
+  RISE_S: 1.5,           // 消えたあと、しゃがんでいた人・倒れていた人が立ち上がるまで
+  END_S: 56,             // 全員が自席に戻り終わる
+  MPS: 1.1,              // ゾンビの歩く速さ（メートル/秒）
+  STRIDE_M: 0.45,        // ゾンビの歩幅（すり足）
+  CATCH_M: 0.75,         // つかまえる時の、体の中心どうしの距離（メートル）
+  MIN: 10, MAX: 16,      // ゾンビの数（出勤者の2倍。この範囲に収める）
+  DOOR: [37.25, 26.75],  // 東のロビーの外（外出の目的地と同じ）
+};
+
 export const FIGHT_S = 7;
 export const FIGHT_PHASES = { grip: 0.6, throw: 4.4, down: 5.0, getUp: 6.0 };   // 寄る → つかみ合い → 投げ → 尻もち → 立つ（秒）
 const FIGHT_RATE = 0.3;
@@ -633,9 +650,11 @@ export class OfficeNav {
    * @param nowMs 時刻（サーバーの時刻に合わせたもの）
    * @param seated 着席中の席 [{id, since}]
    * @param kaijuAt 怪獣ボタンが押された時刻（サーバーの時刻）。イベントがなければ null
-   * @returns Map(席ID → {x, y, yaw, state, t, phase, ...})  state: sit | standup | walk | idle | visit | sitdown | fight | battle（motion・kaijuMotion を参照）
+   * @param zombie ゾンビ襲来 { at: 開始時刻, roster: 気づいた時の名簿, away: 別室との行き来の途中で、襲われない人 }（zombieAt を参照）。なければ null
+   * @returns Map(席ID → {x, y, yaw, state, t, phase, ...})  state: sit | standup | walk | idle | visit | sitdown | fight | battle | cower | zdown
+   *   （motion・kaijuMotion・zombieMotion を参照）
    */
-  poses(nowMs, seated, kaijuAt = null) {
+  poses(nowMs, seated, kaijuAt = null, zombie = null) {
     if (kaijuAt != null && nowMs >= kaijuAt) {
       const won = teamWins(kaijuAt), end = kaijuEndMs(kaijuAt, won);
       if (nowMs < end) {
@@ -656,6 +675,15 @@ export class OfficeNav {
       // 席に戻ったあとは、次のターンが始まるまで座ったまま（ターンの途中から急に歩き出さないように）
       if (Math.floor(nowMs / TURN_MS) * TURN_MS < end) return this.sitting(seated);
     }
+    if (zombie && nowMs >= zombie.at && nowMs < this.zombieUntil(zombie.at) && !this.zombieCancelled(zombie.at, kaijuAt)) {
+      // 席に戻ったあとは、次のターンが始まるまで座ったまま
+      const sec = (nowMs - zombie.at) / 1000;
+      const out = this.sitting(seated);
+      if (sec < ZOMBIE.END_S) {
+        for (const p of this.zombiePlan(zombie.at, seated, zombie.roster, zombie.away).items) out.set(p.seatId, this.zombieMotion(p, sec));
+      }
+      return out;
+    }
     return this.turnPoses(nowMs, seated);
   }
 
@@ -669,14 +697,19 @@ export class OfficeNav {
     return out;
   }
 
+  /** そのターンにふだんの動き（散歩・喧嘩）をする人。報告を受ける人は散歩や喧嘩に出ず、自席で仕事をする */
+  turnParticipants(turn, seated) {
+    const turnStart = turn * TURN_MS;
+    return seated.filter((p) => !p.fixed && (p.since ?? 0) <= turnStart && this.seats.has(p.id)).map((p) => p.id).sort((a, b) => a - b);
+  }
+
   /** ふだんの姿（ターンごとのルート歩き・喧嘩） */
   turnPoses(nowMs, seated) {
     const turn = Math.floor(nowMs / TURN_MS);
     const turnStart = turn * TURN_MS;
     const sec = (nowMs - turnStart) / 1000;
     const out = this.sitting(seated);
-    // 報告を受ける人は通常の散歩や喧嘩に出ず、自席で仕事をする。
-    const participants = seated.filter((p) => !p.fixed && (p.since ?? 0) <= turnStart && this.seats.has(p.id)).map((p) => p.id).sort((a, b) => a - b);
+    const participants = this.turnParticipants(turn, seated);
     for (const p of this.timeline(turn, participants)) {
       if (!out.has(p.seatId)) continue;
       const m = this.motion(p, sec);
@@ -774,6 +807,242 @@ export class OfficeNav {
     }
     if (sec < p.sitFrom + STAND_UP_S) return { ...sit, state: 'sitdown', t: 1 - (sec - p.sitFrom) / STAND_UP_S };
     return sit;
+  }
+
+  // ---- ゾンビの襲来 ----
+  /** 忍者のぬくもがいる席（襲来のきっかけになる人）。画面は座席図を受け取るたびに設定する */
+  setZombieSeats(ids) {
+    const list = [...ids].sort((a, b) => a - b);
+    const key = list.join(',');
+    if (key === this.zombieKey) return;
+    this.zombieKey = key;
+    this.zombieSeats = new Set(list);
+    if (list.length) this.hideSpots();      // 逃げ場所は重いので、襲来の瞬間ではなく先に求めておく
+  }
+
+  /** そのターンで、忍者のぬくもの喧嘩がいちばん早く終わる時刻（ターンの初めからの秒）。なければ null */
+  zombieTrigger(turn, participants) {
+    if (!this.zombieSeats?.size || !participants.some((id) => this.zombieSeats.has(id))) return null;
+    const key = turn + ':' + participants.join(',') + ':' + this.zombieKey;
+    this.zombieTriggers ??= new Map();
+    if (this.zombieTriggers.has(key)) return this.zombieTriggers.get(key);
+    let sec = null;
+    for (const p of this.timeline(turn, participants)) {
+      const f = p.fight;
+      if (!f || !(this.zombieSeats.has(p.seatId) || this.zombieSeats.has(f.partner))) continue;
+      const end = f.t0 + FIGHT_S;
+      if (sec == null || end < sec) sec = end;
+    }
+    if (this.zombieTriggers.size > 32) this.zombieTriggers.clear();
+    this.zombieTriggers.set(key, sec);
+    return sec;
+  }
+
+  /**
+   * 今続いているゾンビ襲来の開始時刻（ミリ秒）。襲来のあと、次のターンまで座っている間も含む。なければ null。
+   * seated は、ふだんの動き（喧嘩）を画面に出す時と同じ名簿。画面は襲来に気づいた時の名簿と開始時刻を覚えておき、
+   * poses に { at, roster } として渡す（襲来中は会議などを止めるので、名簿が変わってもきっかけが消えないように）。
+   * 1つ前のターンにも忍者の喧嘩があった時は起こさない（続けて起こらないように。1つ前だけを見るので端末で結果が変わらない）。
+   * 怪獣戦と重なる時も起こさない。
+   */
+  zombieAt(nowMs, seated, kaijuAt = null) {
+    if (!this.zombieSeats?.size) return null;
+    const turn = Math.floor(nowMs / TURN_MS);
+    for (const t of [turn, turn - 1]) {
+      const sec = this.zombieTrigger(t, this.turnParticipants(t, seated));
+      if (sec == null) continue;
+      const at = t * TURN_MS + Math.round(sec * 1000);
+      if (at > nowMs || nowMs >= this.zombieUntil(at)) continue;
+      if (this.zombieTrigger(t - 1, this.turnParticipants(t - 1, seated)) != null) continue;
+      if (this.zombieCancelled(at, kaijuAt)) continue;
+      return at;
+    }
+    return null;
+  }
+
+  /** 襲来が終わったあと、全員が座ったまま次のターンを迎える時刻（この時刻まで、ふだんの散歩や喧嘩をしない） */
+  zombieUntil(at) {
+    return (Math.floor((at + ZOMBIE.END_S * 1000) / TURN_MS) + 1) * TURN_MS;
+  }
+
+  /** 怪獣戦と重なった襲来は取りやめる（怪獣戦を優先する。途中で怪獣ボタンが押された時も、そこで終わる） */
+  zombieCancelled(at, kaijuAt) {
+    return kaijuAt != null && kaijuAt < this.zombieUntil(at) && at < kaijuEndMs(kaijuAt, teamWins(kaijuAt)) + TURN_MS;
+  }
+
+  /** ゾンビが入ってくる、東のロビーの外の点 */
+  zombieDoor() {
+    this._door ??= this.findFree(...ZOMBIE.DOOR);
+    return this._door;
+  }
+
+  /** 逃げ場所：扉から行ける通路のうち、扉から遠い順に、家具から離れていて互いに 6 以上離れた点 */
+  hideSpots() {
+    if (this._hides) return this._hides;
+    const door = this.zombieDoor();
+    const cand = [];
+    for (let y = this.b.y0 + 4; y < this.b.y1 - 4; y += 3) {
+      for (let x = this.b.x0 + 4; x < this.b.x1 - 4; x += 3) {
+        const p = this.findFree(x, y);
+        if (p && dist(p, [x, y]) < 1.5 && this.clear(p[0], p[1], 2)) cand.push(p);
+      }
+    }
+    cand.sort((a, b) => dist(b, door) - dist(a, door) || a[0] - b[0] || a[1] - b[1]);
+    const spots = [];
+    this._doorRoutes = new Map();         // 扉から各逃げ場所への道（ゾンビが使う）
+    for (const p of cand) {
+      if (!spots.every((s) => dist(s, p) > 6)) continue;
+      const leg = this.route(door, p);
+      if (!leg) continue;
+      spots.push(p);
+      this._doorRoutes.set(p.join(','), leg);
+    }
+    this._hides = spots;
+    return spots;
+  }
+
+  /**
+   * 襲来が始まった時に出勤していた人の逃げ方と、ゾンビの道。
+   * 人：その時の場所から、扉から遠い逃げ場所へ走る → 震えて待つ → つかまると床に倒れる → ゾンビが消えたら起きて自席へ。
+   * ゾンビ：扉から1体ずつ入り、扉に近い逃げ場所の人から順に向かう。人数より多い分は、同じ人を周りから囲む。
+   * roster は、襲来に気づいた時に画面が使っていた名簿（その時刻の姿を、画面に出ていたとおりに求めるため）。
+   * away は、別のオフィスとの行き来の途中だった人の席ID（襲われず、行き来を続ける）。
+   */
+  zombiePlan(at, seated, roster = seated, away = null) {
+    const members = seated.filter((p) => (p.since ?? 0) <= at && this.seats.has(p.id) && p.id !== away);
+    const ids = members.map((p) => p.id).sort((a, b) => a - b);
+    const key = at + ':' + ids.join(',');
+    if (this.zombieCache?.key === key) return this.zombieCache.value;
+    const base = this.turnPoses(at, roster);
+    const door = this.zombieDoor();
+    const spots = this.hideSpots(), seed = at % 1000003;
+    const path = (pts) => {
+      const cum = [0];
+      for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + dist(pts[i - 1], pts[i]));
+      return { pts, cum, len: cum.at(-1) };
+    };
+    const items = [];
+    const remaining = ids.filter((id) => this.stands.get(id));
+    for (let i = 0; remaining.length; i++) {
+      // 扉から遠い逃げ場所から順に、自席がその場所にいちばん近い人を割り当てる（全端末で同じになるよう自席で比べる）。等距離の時は席ID順。
+      // 逃げ場所より人が多い時は、同じ場所に2人目以降が寄り添う（少しずらす）。
+      const spot0 = spots[i % spots.length], ring = Math.floor(i / spots.length);
+      const distance = (id) => dist(this.stands.get(id), spot0);
+      const id = remaining.reduce((a, b) => distance(a) <= distance(b) ? a : b);
+      remaining.splice(remaining.indexOf(id), 1);
+      const angle = ring * 2.4;
+      const near = ring ? this.findFree(spot0[0] + Math.cos(angle) * 1.4, spot0[1] + Math.sin(angle) * 1.4) : null;
+      const spot = near && dist(near, spot0) < 2 ? near : spot0;
+      const seat = this.seats.get(id), stand = this.stands.get(id);
+      const initial = base.get(id) ?? { x: seat.x, y: seat.y, yaw: seat.rot, state: 'sit', t: 0, phase: 0 };
+      const moving = ['walk', 'idle', 'fight', 'visit'].includes(initial.state);
+      const from = [initial.x, initial.y];
+      // 椅子やソファから降りかけている時は、その席の出口を通る（最寄りの升目は壁の向こうの場合がある）。
+      const onSeat = !moving || dist(from, stand) + dist(from, [seat.x, seat.y]) <= dist([seat.x, seat.y], stand) + 0.01;
+      const start = onSeat ? stand : this.findFree(...from) ?? stand;
+      const toSpot = this.route(start, spot), back = this.route(spot, stand);
+      if (!toSpot || !back) continue;
+      const run = path([from, ...toSpot]);
+      const ret = path([...back, [seat.x, seat.y]]);
+      const t0 = ZOMBIE.ALARM_S + unit(seed, id, 71) * 0.8;
+      const runFrom = t0 + (moving ? 0 : (1 - initial.t) * STAND_UP_S);
+      const arrive = runFrom + run.len / (RUN_MPS * this.upm);
+      items.push({ seatId: id, from, moving, initial, t0, runFrom, arrive, run, ret, spot, caughtAt: null, backFrom: 0, sitFrom: 0 });
+    }
+    const zombies = [];
+    if (items.length) {
+      const count = Math.min(ZOMBIE.MAX, Math.max(ZOMBIE.MIN, items.length * 2));
+      const order = [...items].sort((a, b) => dist(a.spot, door) - dist(b.spot, door) || a.seatId - b.seatId);
+      const speed = ZOMBIE.MPS * this.upm, reachD = ZOMBIE.CATCH_M * this.upm;
+      const legs = new Map();
+      for (let i = 0; i < count; i++) {
+        const target = order[i % order.length], round = Math.floor(i / order.length);
+        if (!legs.has(target.seatId)) legs.set(target.seatId, this._doorRoutes.get(target.spot.join(',')) ?? this.route(door, target.spot));
+        const leg = legs.get(target.seatId);
+        if (!leg) continue;
+        // 相手の手前 reachD で止まる。2体目以降は、相手を中心に左右へ回り込んだ位置で止まる。
+        const full = path([door, ...leg]);
+        const stopAt = this.at(full, Math.max(0, full.len - reachD));
+        const angle = round === 0 ? 0 : (round % 2 ? 1 : -1) * (0.9 + 0.55 * Math.floor((round - 1) / 2));
+        const [sx, sy] = target.spot, vx = stopAt.x - sx, vy = stopAt.y - sy;
+        const pts = [];
+        for (let k = 0; k < full.pts.length && full.cum[k] < full.len - reachD; k++) pts.push(full.pts[k]);
+        pts.push([stopAt.x, stopAt.y]);
+        if (angle) {
+          // 回り込む先が家具に掛かる時は、正面から並んで待つ
+          const stop = [sx + vx * Math.cos(angle) - vy * Math.sin(angle), sy + vx * Math.sin(angle) + vy * Math.cos(angle)];
+          if (this.clear(stop[0], stop[1])) pts.push(stop);
+        }
+        const walk = path(pts);
+        const spawn = i * ZOMBIE.SPAWN_GAP_S;
+        const reach = spawn + walk.len / speed;
+        zombies.push({ id: i, target: target.seatId, spot: target.spot, path: walk, spawn, reach, lurch: unit(seed, i, 73) });
+        // つかまるのは、逃げ場所に着いてから、いちばん早くゾンビが来た時（沈み始める直前までに来なければ逃げ切り）
+        const caught = Math.max(reach, target.arrive);
+        if (caught < ZOMBIE.SINK_S - 1 && (target.caughtAt == null || caught < target.caughtAt)) target.caughtAt = caught;
+      }
+    }
+    for (const p of items) {
+      p.backFrom = ZOMBIE.GONE_S + ZOMBIE.RISE_S + unit(seed, p.seatId, 79) * 1.5;
+      p.sitFrom = Math.min(ZOMBIE.END_S - STAND_UP_S - 0.5, p.backFrom + p.ret.len / this.speed);
+    }
+    const value = { at, items, zombies, door, end: at + ZOMBIE.END_S * 1000 };
+    this.zombieCache = { key, value };
+    return value;
+  }
+
+  /**
+   * 襲来中の1人の姿。state: idle（alarm: 気づいて立ち止まる／relieved: 助かった）| walk（panic: 腕を上げて逃げる／relieved: 自席へ戻る）|
+   * cower（逃げ場所でしゃがんで震える）| zdown（つかまって床に倒れている。t: 倒れてからの秒）| standup | sitdown | sit。
+   * cower と zdown の rise は、ゾンビが消えたあと立ち上がる途中（0〜1）。どれも zombie: true
+   */
+  zombieMotion(p, sec) {
+    const seat = this.seats.get(p.seatId);
+    const sit = { x: seat.x, y: seat.y, yaw: seat.rot, state: 'sit', t: 0, phase: 0 };
+    const tag = { zombie: true, seatId: p.seatId };
+    if (sec < p.t0) {
+      // 気づくまで：座っている人と外出中の人はそのまま。歩いていた人は、その場で立ち止まる
+      if (!p.moving || p.initial.hidden) return { ...p.initial, ...tag };
+      return { x: p.from[0], y: p.from[1], yaw: p.initial.yaw, ...tag, state: 'idle', t: 0, phase: 0, alarm: true };
+    }
+    if (sec < p.runFrom) return { ...sit, ...tag, state: 'standup', t: 1 - (p.runFrom - sec) / STAND_UP_S };
+    if (sec < p.arrive) {
+      const d = p.run.len * (sec - p.runFrom) / (p.arrive - p.runFrom);
+      return { ...this.at(p.run, d), ...tag, state: 'walk', t: 0, phase: (d / this.stride) * Math.PI, panic: true };
+    }
+    const [x, y] = p.spot, door = this.zombieDoor();
+    const yaw = Math.atan2(door[0] - x, -(door[1] - y));      // 扉の方（ゾンビが来る方）を向く
+    if (sec < p.backFrom) {
+      const rise = Math.min(1, Math.max(0, (sec - ZOMBIE.GONE_S) / ZOMBIE.RISE_S));
+      if (rise >= 1) return { x, y, yaw, ...tag, state: 'idle', t: 0, phase: 0, relieved: true };
+      return p.caughtAt != null && sec >= p.caughtAt
+        ? { x, y, yaw, ...tag, state: 'zdown', t: sec - p.caughtAt, rise, phase: 0 }
+        : { x, y, yaw, ...tag, state: 'cower', t: sec - p.arrive, rise, phase: 0 };
+    }
+    if (sec < p.sitFrom) {
+      const d = p.ret.len * (sec - p.backFrom) / (p.sitFrom - p.backFrom);
+      return { ...this.at(p.ret, d), ...tag, state: 'walk', t: 0, phase: (d / this.stride) * Math.PI, relieved: true };
+    }
+    if (sec < p.sitFrom + STAND_UP_S) return { ...sit, ...tag, state: 'sitdown', t: 1 - (sec - p.sitFrom) / STAND_UP_S };
+    return sit;
+  }
+
+  /**
+   * ゾンビたちの、その時刻の位置（plan.zombies と同じ順。入ってくる前と消えた後は null）。
+   * state: walk（phase：すり足の歩みの位相）| attack（相手に着いてから。t：着いてからの秒）。sink：床に沈む度合い（0〜1）
+   */
+  zombieBodies(plan, sec) {
+    const speed = ZOMBIE.MPS * this.upm, stride = ZOMBIE.STRIDE_M * this.upm;
+    const sink = Math.min(1, Math.max(0, (sec - ZOMBIE.SINK_S) / (ZOMBIE.GONE_S - ZOMBIE.SINK_S)));
+    return plan.zombies.map((z) => {
+      if (sec < z.spawn || sec >= ZOMBIE.GONE_S) return null;
+      const d = (sec - z.spawn) * speed;
+      if (d < z.path.len) {
+        return { ...this.at(z.path, d), state: 'walk', phase: (d / stride) * Math.PI, t: sec - z.spawn, sink, id: z.id, lurch: z.lurch };
+      }
+      const [x, y] = z.path.pts.at(-1);
+      return { x, y, yaw: Math.atan2(z.spot[0] - x, -(z.spot[1] - y)), state: 'attack', phase: 0, t: sec - z.reach, sink, id: z.id, lurch: z.lurch };
+    });
   }
 
   /** 道の上の、距離 d の地点と進行方向 */
