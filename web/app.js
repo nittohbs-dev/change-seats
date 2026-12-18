@@ -177,7 +177,7 @@ function fail(el) {
  * 戻り値の update(seatMap) に /api/seat-map の結果を渡すと、着席者の模型と名前が更新される。
  * 分身や名前を押すと、実運用の業務履歴とプロフィールを確認できる。
  */
-async function createSeatMap(container, { admin = false, office = 'himeji' } = {}) {
+async function createSeatMap(container, { admin = false, office = 'himeji', canAutoCapture } = {}) {
   container.replaceChildren(el('div', 'office-loading', '座席配置図を読み込み中…'));
   try {
     const { createOfficeView } = await import('/static/office-view.js');
@@ -187,6 +187,7 @@ async function createSeatMap(container, { admin = false, office = 'himeji' } = {
       office,
       // 管理画面だけが当日分の撮影と運用状況の確認を行う。公開はサーバーの定期処理に任せる。
       instagram: admin && server ? {
+        canAutoCapture,
         preview: () => api('/admin/instagram'),
         automation: () => api('/admin/instagram/automation'),
         photo: (info, jpeg) => api('/admin/instagram/photo?' + new URLSearchParams(info),

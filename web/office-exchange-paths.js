@@ -1,6 +1,5 @@
 import { DESK_X, TREE_Z } from './komorebi-layout.js';
 
-// 歩く道は OfficeNav の [x, y]、カメラだけ Three.js の [x, 高さ, -y]。
 // 各席の往路を共有する。帰りは同じ道を終点からたどる。
 export function createExchangePaths(office, nav, seats) {
   const room = office === 'komorebi' ? komorebiPaths() : himejiPaths(nav);
@@ -12,7 +11,7 @@ export function createExchangePaths(office, nav, seats) {
       return cache.get(id);
     };
   }
-  return { exit: fromSeat(room.door), welcome: fromSeat(room.host), enter: room.enter, focus: room.focus };
+  return { exit: fromSeat(room.door), welcome: fromSeat(room.host), enter: room.enter };
 }
 
 function himejiPaths(nav) {
@@ -36,10 +35,7 @@ function himejiPaths(nav) {
     if (via !== host) points.push(host);
     return points;
   }
-  return {
-    path, door, host, enter: [door, ...nav.route(lobby, guest)],
-    focus: { position: [9.25, 18.6, 14.3], target: [9.25, 7.6, -.75], fov: 52 },
-  };
+  return { path, door, host, enter: [door, ...nav.route(lobby, guest)] };
 }
 
 function komorebiPaths() {
@@ -73,8 +69,5 @@ function komorebiPaths() {
     points.push(destination);
     return points;
   }
-  return {
-    path, door, host, enter: [door, guest],
-    focus: { position: [0, 1.9, 7.94], target: [0, 1.3, 4.33], fov: 48 },
-  };
+  return { path, door, host, enter: [door, guest] };
 }

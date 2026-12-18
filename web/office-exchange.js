@@ -1,10 +1,8 @@
 import { TURN_MS, hash32 } from './office-nav.js';
 import { createExchangePaths } from './office-exchange-paths.js';
 
-// 自席は動かさず、1分ごとに片方が相手の部屋を訪ねる。両室とも同じサーバー時刻から再現する。
 // 出入口を通過するのは15秒と45秒。最長の往路は姫路の西端から約13.1秒。
-export const CROSS_MS = 15000;
-const CROSS = CROSS_MS / 1000, TALK = 20.5, END = TURN_MS / 1000;
+const CROSS = 15, TALK = 20.5, END = TURN_MS / 1000;
 const talks = {
   komorebi: [
     ['ここがうわさの木の席？', 'そう！ 葉っぱの下が特等席。', '木漏れ日が気持ちいいなあ。', '次はここで一緒に考えよう！'],
@@ -25,20 +23,26 @@ export function exchangePair(data, now) {
   const start = turn * TURN_MS;
   // 怪獣戦中は姫路の集合演出を優先。専用席は従来通り自席で報告を受ける。
   if (data.kaiju != null) return null;
-  const roster = data.seats.filter(s => s.state !== 'free' && (s.since ?? 0) <= start && !s.crowned)
-    .sort((a, b) => a.id - b.id);
+  // サーバー時刻で4分ごとに順番を抽選し、各オフィスを1回ずつ訪問する。残りの2分は各自で過ごす。
+  const block = Math.floor(turn / 4);
+  const [treeAt, himejiAt] = [0, 1, 2, 3].sort((a, b) => hash32(block, a, 59) - hash32(block, b, 59));
+  const toTree = turn % 4 === treeAt;
+  if (!toTree && turn % 4 !== himejiAt) return null;
+
+  const roster = data.seats.filter(s => s.state !== 'free' && (s.since ?? 0) <= start && !s.crowned);
   const himeji = roster.filter(s => s.id >= 1 && s.id <= 24);
   const tree = roster.filter(s => s.id >= 101 && s.id <= 124);
   if (!himeji.length || !tree.length) return null;
-  const toTree = turn % 2 === 0;
   const hosts = toTree ? tree : himeji, guests = toTree ? himeji : tree;
-  const cycle = Math.floor(turn / 2);
-  const index = cycle % guests.length;
-  const guest = guests[index];
-  // 同じ人ばかりで組まないよう、訪問者が一巡したら迎える側をひとりずらす。
-  const host = hosts[(index + Math.floor(cycle / guests.length) + Number(toTree)) % hosts.length];
+  // 全組み合わせを一巡するたびに両室の順番を引き直す。名簿の並びや誰の端末かには依存しない。
+  const cycle = Math.floor(block / (hosts.length * guests.length));
+  const rank = seat => hash32(cycle, Number(toTree), seat.id, 61);
+  const order = (a, b) => rank(a) - rank(b) || a.id - b.id;
+  const index = block % guests.length;
+  const guest = guests.sort(order)[index];
+  const host = hosts.sort(order)[(index + Math.floor(block / guests.length)) % hosts.length];
   const office = toTree ? 'komorebi' : 'himeji';
-  const lines = talks[office][hash32(guest.id, host.id, cycle, 57) % talks[office].length];
+  const lines = talks[office][hash32(guest.id, host.id, turn, 57) % talks[office].length];
   return { start, guest, host, office, lines };
 }
 
@@ -119,6 +123,5 @@ export function createExchange(office, nav, seats, k) {
   return {
     setRoster(map) { data = map; start = undefined; },
     frame,
-    focus: () => routes().focus,
   };
 }

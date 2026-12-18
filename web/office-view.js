@@ -48,7 +48,7 @@ const RUNNER_COLOR = 0xd9d9d9;
 
 // 移れる部屋の一覧。部屋を増やす時はここに足す（load は初めて開いた時に1回だけ呼ぶ）
 const ROOMS = [
-  { id: 'office', label: 'オフィス', button: 'オフィスに戻る' },
+  { id: 'office', label: '姫路オフィス', button: 'オフィスに戻る' },
   { id: 'yogibo', label: 'yogibo部屋', button: 'yogibo部屋', load: loadYogibo },
 ];
 
@@ -111,17 +111,22 @@ export async function createOfficeView(container, opts = {}) {
   // 部屋全体が画面の横幅に収まる距離（縦長のスマホ画面では遠くなる）
   const fitDistance = (r, base) => {
     const halfH = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-    return Math.max(base, (r.span * 0.58) / (halfH * Math.max(camera.aspect, 0.3)));
+    const distance = (r.span * 0.66) / (halfH * Math.max(camera.aspect, 0.3));
+    return Math.min(controls.maxDistance, Math.max(base, distance));
   };
-  let myDesk = null;
-  const homeView = (r = room) => komorebi ? (myDesk
-    ? komorebi.deskViewpoint(myDesk, camera.aspect)
-    : komorebi.officeViewpoint('tree', camera.aspect)) : ({
-    target: r.center.clone(),
+  let myDesk = null, split = false;
+  function homeView(r = room) {
+    if (komorebi) {
+      if (split) return komorebi.officeViewpoint('entrance', camera.aspect);
+      return myDesk ? komorebi.deskViewpoint(myDesk, camera.aspect) : komorebi.officeViewpoint('tree', camera.aspect);
+    }
     // オフィスは南西の上から見る（2D平面図と同じく、北が奥）。yogibo部屋は北西の上から
-    position: r.center.clone().add(new THREE.Vector3(-0.4, 0.7, r.id === 'office' ? 0.72 : -0.72).setLength(fitDistance(r, r.span * 1.08))),
-    fov: 45,
-  });
+    return {
+      target: r.center.clone(),
+      position: r.center.clone().add(new THREE.Vector3(-0.4, 0.7, r.id === 'office' ? 0.72 : -0.72).setLength(fitDistance(r, r.span * 1.08))),
+      fov: 45,
+    };
+  }
   // 真上から見る。2D平面図と同じく、北（+y）が画面の上
   const topView = (r = room) => ({
     target: r.center.clone(),
@@ -294,7 +299,7 @@ export async function createOfficeView(container, opts = {}) {
     summoning = false;
     invalidate();
   });
-  container.append(createFullscreenButton(container), toolbar, pad, roomName, roomBar, kaijuBtn, result, hint);
+  container.append(toolbar, pad, roomName, roomBar, kaijuBtn, result, hint);
 
   function focusKomorebi(view) {
     closeProfile();
@@ -305,7 +310,8 @@ export async function createOfficeView(container, opts = {}) {
     if (komorebi) {
       container.classList.add('komorebi-view');
       const nav = [];
-      if (myDesk) nav.push(button('自席', '自分の席へ戻る', () => focusKomorebi(homeView()), 'office-room-btn mine'));
+      if (myDesk) nav.push(button('自席', '自分の席へ戻る', () =>
+        focusKomorebi(komorebi.deskViewpoint(myDesk, camera.aspect)), 'office-room-btn mine'));
       for (const [key, label] of [['tree', '木の席'], ['plan', '全体'], ['work', '執務席'],
           ['window', '窓際'], ['booth', '個室'], ['cafe', 'カフェ']]) {
         nav.push(button(label, label + 'を見る', () => focusKomorebi(
@@ -814,6 +820,11 @@ export async function createOfficeView(container, opts = {}) {
   function applyPose(f, pose, dt) {
     f.battling = pose.state === 'battle';
     f.label.visible = true;
+    // 姫路を俯瞰したときに、向かい合う2人の名札を左右に分ける。
+    if (!komorebi) {
+      const facing = pose.talking ? Math.sign(Math.sin(pose.yaw) * camera.matrixWorld.elements[0]) : 0;
+      f.label.center.x = .5 + facing * .42;
+    }
     // 外出中も座席・ノートPCは残す。名前と吹き出しは root と一緒に隠れる。
     f.root.visible = !pose.hidden && !(f.battling && scattered?.toys.has(pose.seatId));
     if (!f.root.visible) { f.yaw = null; return; }
@@ -1016,22 +1027,6 @@ export async function createOfficeView(container, opts = {}) {
     guest.sync?.();
   }
 
-  function focusExchange() {
-    if (!exchange || !result.hidden || room !== office) return;
-    closeProfile();
-    leaveWindow();
-    leaveMeeting();
-    instagram?.minimize();
-    // 初めて表示した部屋でも、ResizeObserver の初期配置より後に視点を合わせる。
-    resize();
-    const { position, target, fov } = exchange.focus();
-    const center = new THREE.Vector3(...target);
-    const eye = new THREE.Vector3(...position);
-    eye.sub(center).multiplyScalar(Math.max(1, 1.08 / camera.aspect)).add(center);
-    jumpTo({ position: eye, target: center, fov });
-    invalidate();
-  }
-
   /** /api/seat-map の結果で、着席者の分身と名前を更新する（別の部屋を表示中でも更新しておく） */
   function update(data, receivedAt = Date.now(), allOffices = data) {
     exchange?.setRoster(allOffices);
@@ -1113,20 +1108,22 @@ export async function createOfficeView(container, opts = {}) {
     hasSize = !!(w && h);
     syncLoop();
     if (!hasSize) return;
+    // 分割で横幅が変わっても初期視点なら全体を収め直す。手動で動かした視点は維持する。
+    const home = homeView();
+    const atHome = !flight && camera.position.distanceToSquared(home.position) < 1e-6
+      && controls.target.distanceToSquared(home.target) < 1e-6;
     camera.aspect = w / h;
     meetingLens();
-    // 高精細ディスプレイで全画面にしても、3Dの描画は約250万画素まで。名前は常に等倍。
-    const ratio = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(2500000 / (w * h)));
+    // 3Dの描画は両室の合計で約250万画素まで。名前は常に等倍。
+    split = !!container.closest('.is-split');
+    const pixels = split ? 1250000 : 2500000;
+    const ratio = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(pixels / (w * h)));
     renderer.setDrawingBufferSize(w, h, ratio);
     labels.setSize(w, h);
-    placeHome();
+    if (!placed || atHome) jumpTo(homeView());
+    placed = true;
     if (priorView) jumpTo(closeUp ? scattered.view(camera.aspect) : battleView());
     invalidate();
-  }
-  function placeHome() {
-    if (placed || !container.clientWidth) return;
-    jumpTo(homeView());
-    placed = true;
   }
   fitRoom(office);
   if (opts.deskPhoto) {
@@ -1374,7 +1371,7 @@ export async function createOfficeView(container, opts = {}) {
   }
   controls.addEventListener('start', () => { flight = priorView = beforeTask = null; });
 
-  return { update, openProfile, closeProfile, switchRoom, focusExchange, seatCount: seats.size, nav,
+  return { update, openProfile, closeProfile, switchRoom, seatCount: seats.size, nav,
     refreshTv() { tv?.notify(); },
     refreshWorkCounts() { workCounts?.notify(); },
     clearReel() {
@@ -1387,67 +1384,6 @@ export async function createOfficeView(container, opts = {}) {
       workCounts?.notify(event);
       openPanel?.notify(event);
     } };
-}
-
-// キャンバスと一緒に、名前・プロフィール・操作ボタンも全画面にする。
-function createFullscreenButton(container) {
-  const button = el('button', 'office-btn office-fullscreen');
-  button.type = 'button';
-  const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  icon.setAttribute('viewBox', '0 0 20 20');
-  icon.setAttribute('aria-hidden', 'true');
-  const corners = document.createElementNS(icon.namespaceURI, 'path');
-  icon.append(corners);
-  const label = el('span');
-  button.append(icon, label);
-
-  function exit() {
-    if (document.fullscreenElement === container) {
-      document.exitFullscreen().catch(() => setExpanded(document.fullscreenElement === container));
-    } else {
-      setExpanded(false);
-    }
-  }
-
-  // 部屋の切り替えでフォーカス中のボタンが消えても Esc で戻れるようにする。
-  function exitOnEscape(e) {
-    if (e.key !== 'Escape') return;
-    exit();
-    button.focus({ preventScroll: true });
-  }
-
-  function setExpanded(active) {
-    if (active) document.addEventListener('keydown', exitOnEscape);
-    else document.removeEventListener('keydown', exitOnEscape);
-    container.classList.toggle('is-fullscreen', active);
-    label.textContent = active ? '全画面を終了' : '全画面';
-    button.title = active ? '全画面を終了（Esc）' : '全画面で表示';
-    corners.setAttribute('d', active
-      ? 'M2 7h5V2 M13 2v5h5 M18 13h-5v5 M7 18v-5H2'
-      : 'M7 2H2v5 M18 7V2h-5 M13 18h5v-5 M2 13v5h5');
-  }
-  setExpanded(false);
-
-  // ブラウザ側の Esc や全画面終了操作にも追従する。
-  const sync = () => {
-    const active = document.fullscreenElement === container;
-    // ブラウザの応答を待つ間に利用者が全画面を終了した場合、遅れて届いた開始も取り消す。
-    if (active && !container.classList.contains('is-fullscreen')) return exit();
-    setExpanded(active);
-  };
-  container.addEventListener('fullscreenchange', sync);
-  button.addEventListener('click', async () => {
-    if (container.classList.contains('is-fullscreen')) return exit();
-    // 許可の応答が保留される環境でも、すぐにブラウザ内で拡大・終了できるようにする。
-    setExpanded(true);
-    button.focus({ preventScroll: true });
-    if (document.fullscreenEnabled) {
-      try {
-        await container.requestFullscreen();
-      } catch { /* 全画面が許可されない環境ではブラウザ内の拡大を保つ */ }
-    }
-  });
-  return button;
 }
 
 // ---- 部屋ごとの読み込み ----

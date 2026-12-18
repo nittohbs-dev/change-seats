@@ -22,44 +22,68 @@ function rooms(data) {
   return { h, tree };
 }
 
-test('両方のオフィスに出勤者が揃った次の分から訪問を始める。訪問先の空席は不要', () => {
+const blockMs = 4 * TURN_MS;
+const schedule = (data, t = start) => [0, 1, 2, 3].map(i => exchangePair(data, t + i * TURN_MS));
+const visit = (data, office) => schedule(data).find(pair => pair?.office === office);
+
+test('両室に出勤者がいるときだけ訪問する。満席でも訪問でき、途中参加は次の交流から', () => {
   const seats = [member(1), ...KOMOREBI_SEATS.map(s => member(s.id))];
-  assert.equal(exchangePair({ seats: [member(1), { ...member(101), state: 'free' }] }, start), null);
-  assert.equal(exchangePair({ seats: [member(25), member(101)] }, start), null);
-  assert.equal(exchangePair({ seats, kaiju: start - 10000 }, start), null);
-  const newcomer = { seats: [member(1), { ...member(108), since: start + 1 }] };
-  assert.equal(exchangePair(newcomer, start + 25000), null);
-  assert.ok(exchangePair(newcomer, start + TURN_MS));
-  const hosts = new Set();
-  for (let i = 0; i < 24; i++) {
-    const now = start + TURN_MS * (2 * i + 1);
-    const pair = exchangePair({ seats }, now);
-    assert.equal(pair.host.id, 1);
-    assert.deepEqual(exchangePair({ seats: [...seats].reverse() }, now), pair);
-    hosts.add(pair.guest.id);
-  }
-  assert.equal(hosts.size, 24);
+  const t = visit({ seats }, 'komorebi').start;
+  assert.equal(exchangePair({ seats: [member(1), { ...member(101), state: 'free' }] }, t), null);
+  assert.equal(exchangePair({ seats: [member(25), member(101)] }, t), null);
+  assert.equal(exchangePair({ seats: [{ ...member(1), crowned: true }, member(101)] }, t), null);
+  assert.equal(exchangePair({ seats, kaiju: t - 10000 }, t), null);
+  const newcomer = { seats: [member(1), { ...member(108), since: t + 1 }] };
+  assert.equal(exchangePair(newcomer, t + 25000), null);
+  assert.ok(schedule(newcomer, start + blockMs).some(Boolean));
 });
 
-test('両室の人数が違う場合も、訪問者ごとに全員と交流する', () => {
-  for (const [a, b] of [[1, 2], [3, 4], [6, 6], [24, 7]]) {
+test('交流の分と行き先はランダムで、両室・別端末では同じ。休みの分は訪問しない', () => {
+  const data = { seats: [member(5), member(20), member(101), member(124)] };
+  const reversed = { seats: [...data.seats].reverse() };
+  const { h, tree } = rooms(data);
+  const patterns = new Set();
+  for (let i = 0; i < 48; i++) {
+    const t = start + blockMs * i;
+    const plan = schedule(data, t);
+    const destinations = plan.map(pair => pair?.office ?? '-');
+    patterns.add(destinations.join(','));
+    assert.deepEqual(destinations.sort(), ['-', '-', 'himeji', 'komorebi']);
+    for (const [j, pair] of plan.entries()) {
+      const now = t + j * TURN_MS;
+      assert.deepEqual(exchangePair(reversed, now + TURN_MS - 1), pair);
+      if (!pair) {
+        assert.equal(h.frame(now + 25000), null);
+        assert.equal(tree.frame(now + 25000), null);
+      }
+    }
+  }
+  assert.ok(patterns.size > 6);
+});
+
+test('人数が違う両室でも、各方向で全員と一巡してから組み合わせの順を引き直す', () => {
+  for (const [a, b] of [[1, 24], [3, 4], [6, 6], [24, 7]]) {
     const seats = [...Array.from({ length: a }, (_, i) => member(1 + i)),
       ...Array.from({ length: b }, (_, i) => member(101 + i))];
-    const pairs = new Set();
-    for (let i = 0; i < a * b * 2; i++) {
-      const { guest, host } = exchangePair({ seats }, start + TURN_MS * i);
-      pairs.add(guest.id + '>' + host.id);
-    }
-    assert.equal(pairs.size, a * b * 2);
+    const span = a * b * blockMs;
+    const first = Math.ceil(start / span) * span;
+    const orders = [first, first + span].map(t => {
+      const pairs = [];
+      for (let i = 0; i < a * b; i++) pairs.push(...schedule({ seats }, t + i * blockMs).filter(Boolean));
+      const key = pair => pair.guest.id + '>' + pair.host.id;
+      assert.equal(new Set(pairs.map(key)).size, a * b * 2);
+      return pairs.filter(pair => pair.office === 'komorebi').map(key);
+    });
+    assert.notDeepEqual(orders[0], orders[1]);
   }
 });
 
-test('往復で分身を二重表示しない。自席データを変えず、1分ごとに逆のオフィスへ向かう', () => {
+test('どちらへの往復でも分身を二重表示せず、自席データを変えない', () => {
   const data = { seats: [member(5), member(124)] };
   const original = structuredClone(data);
   const { h, tree } = rooms(data);
-  for (const [i, from, to] of [[0, h, tree], [1, tree, h]]) {
-    const t = start + i * TURN_MS;
+  for (const [office, from, to] of [['komorebi', h, tree], ['himeji', tree, h]]) {
+    const t = visit(data, office).start;
     assert.equal(from.frame(t).pose, null);
     assert.equal(to.frame(t).pose, null);
     let walked = 0;
@@ -83,10 +107,10 @@ test('往復で分身を二重表示しない。自席データを変えず、1�
 
 test('向かい合った2人が交互に会話し、別端末でも同じ発言になる。途中退席で会話を終了する', () => {
   const data = { seats: [member(20), member(108)] };
-  for (const [index, name] of ['tree', 'h'].entries()) {
+  for (const [office, name] of [['komorebi', 'tree'], ['himeji', 'h']]) {
     const view = rooms(data)[name];
     const remote = rooms({ seats: data.seats.map(s => ({ ...s, state: 'mine' })) })[name];
-    const t = start + TURN_MS * index;
+    const t = visit(data, office).start;
     for (const [i, sec] of [22, 27, 31, 36].entries()) {
       const now = t + sec * 1000;
       const { visitor, pose } = view.frame(now);

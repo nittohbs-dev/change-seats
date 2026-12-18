@@ -41,12 +41,12 @@
   <!-- 座席配置図 -->
   <section class="tab-panel" id="tab-tables" hidden>
     <label>座席配置図（着席状況を表示。名前を押すとプロフィールを表示）</label>
-    <div id="office-switch" class="tabs" role="group" aria-label="表示するオフィス" hidden>
-      <button type="button" data-office="himeji" aria-pressed="true" class="active">姫路オフィス</button>
-      <button type="button" data-office="komorebi" aria-pressed="false">こもれびオフィス</button>
+    <div class="office-stage">
+      <div class="office-views">
+        <div id="table-list" class="office-view" data-floor="himeji" aria-label="姫路オフィス"></div>
+        <div id="komorebi-list" class="office-view" data-floor="komorebi" aria-label="こもれびオフィス" hidden></div>
+      </div>
     </div>
-    <div id="table-list" class="office-view"></div>
-    <div id="komorebi-list" class="office-view" hidden></div>
     <p id="table-msg" class="msg error"></p>
 
     <div class="danger-zone">
@@ -70,6 +70,7 @@
   <p class="note" id="admin-note" hidden>管理者権限はLINE WORKSのアカウントごとに設定されます。変更はシステム管理者にご依頼ください。</p>
 </main>
 <script src="/static/app.js"></script>
+<script src="/static/office-stage.js"></script>
 <script>
   const topicMsg = document.getElementById('topic-msg');
   const tableMsg = document.getElementById('table-msg');
@@ -78,25 +79,7 @@
   const updateBtn = document.getElementById('topic-update');
   let editingId = null;
   const tables = document.getElementById('tab-tables');
-  let tableViewReady = null, tableRequest = 0;
-
-  const officeSwitch = document.getElementById('office-switch');
-  const himejiMap = document.getElementById('table-list');
-  const komorebiMap = document.getElementById('komorebi-list');
-  let komorebiReady;
-  document.querySelectorAll('#office-switch button').forEach(button => {
-    button.addEventListener('click', () => {
-      const remote = button.dataset.office === 'komorebi';
-      himejiMap.hidden = remote;
-      komorebiMap.hidden = !remote;
-      for (const option of officeSwitch.children) {
-        option.classList.toggle('active', option === button);
-        option.setAttribute('aria-pressed', String(option === button));
-      }
-      if (remote) komorebiReady ??= createSeatMap(komorebiMap, { office: 'komorebi', admin: true });
-      refreshTables();
-    });
-  });
+  let tableView, tableRequest = 0;
 
   // タブ切り替え（ページを読み込み直さない）
   document.querySelectorAll('[data-tab]').forEach((tab) => {
@@ -105,15 +88,9 @@
       document.querySelectorAll('.tab-panel').forEach((p) => { p.hidden = p.id !== 'tab-' + tab.dataset.tab; });
       if (!tables.hidden) {
         // 座席配置図を初めて開いた時だけ3Dモデルを読み込み、席の通知を受け始める。
-        if (!tableViewReady) {
-          tableViewReady = createSeatMap(himejiMap, { admin: true });
-          // 通知は1本の接続から、すでに読み込んだ両室に配る。
-          watchSeatMap(() => refreshTables(), tableViewReady.then(view => ({
-            refreshTv: view.refreshTv,
-            refreshWorkCounts() { view.refreshWorkCounts?.(); komorebiReady?.then(v => v.refreshWorkCounts?.()); },
-            clearReel() { view.clearReel?.(); komorebiReady?.then(v => v.clearReel?.()); },
-            socialActivity(event) { view.socialActivity?.(event); komorebiReady?.then(v => v.socialActivity?.(event)); },
-          })));
+        if (!tableView) {
+          tableView = createOfficeStage(tables.querySelector('.office-stage'), { admin: true, msg: tableMsg });
+          watchSeatMap(refreshTables, Promise.resolve(tableView));
         }
         refreshTables();
       }
@@ -128,11 +105,8 @@
     try {
       const seats = await api('/seat-map?office=all');
       if (!current()) return;
-      officeSwitch.hidden = !seats.seats.some(s => officeOfSeat(s) === 'komorebi');
-      const office = komorebiMap.hidden ? 'himeji' : 'komorebi';
-      const view = await (komorebiMap.hidden ? tableViewReady : komorebiReady);
+      await tableView.update(seats, Date.now());
       if (!current()) return;
-      view.update(officeMap(seats, office), Date.now(), seats);
       if (tableMsg.classList.contains('error')) showMsg(tableMsg, '');
     } catch (err) { if (current()) fail(tableMsg)(err); }
   }
