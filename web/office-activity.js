@@ -65,14 +65,15 @@ export function createOfficeActivity(actors, log) {
     if (!event || typeof event.id !== 'string' || !event.id ||
         !Number.isSafeInteger(event.at) || event.at - now > 90000) return;
     const { id, avatar, kind, delta, at, seatId } = event;
-    if (seatId != null && (!Number.isSafeInteger(seatId) || seatId < 1)) return;
+    if (seatId != null && (!Number.isSafeInteger(seatId) ||
+        !((seatId >= 1 && seatId <= 24) || (seatId >= 101 && seatId <= 124)))) return;
     const actor = actors.find(a => a.id === avatar);
     const text = messageFor(kind, delta);
     if (!actor || !text) return;
     const film = kind.startsWith('REEL_');
     const duration = reelMs[kind];
     if (now - at > (duration ?? 90000)) return;
-    if (film && (seatId == null || seatId > 24 || at < reelAt || event.partnerSeatId != null ||
+    if (film && (seatId == null || at < reelAt || event.partnerSeatId != null ||
         event.partnerAvatar != null || event.analysisStartedAt != null)) return;
     // 再接続時、継続中なら同一IDの表示を復元する。活動ログは重複させない。
     const replay = seen.has(id);

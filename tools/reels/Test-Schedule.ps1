@@ -35,4 +35,20 @@ Assert-Plan (!(Test-ReelPublishWindow $s $s.At $a @())) 'Empty after rendering'
 Assert-Plan (!(Test-ReelPublishWindow $s $s.At $a @($b))) 'Publisher left'
 Assert-Plan (!(Test-ReelPublishWindow $s $s.At $a @(@{seatId=2;avatar='nukumo';costume='chef'}))) 'Outfit changed'
 Assert-Plan (!(Test-ReelPublishWindow $dates[0] $dates[0].At $a @($a))) 'Analysis cannot publish'
+$remote=@{seatId=124;avatar='marin';costume='none'}
+Assert-Plan (@(Set-ReelTeam @($remote) 8)[0].seatId -eq 124) 'Komorebi only'
+Assert-Plan (Test-ReelPublishWindow $s $s.At $remote @($a,$remote)) 'Komorebi publisher'
+Assert-Plan (!(Test-ReelPublishWindow $s $s.At $remote @($a))) 'Komorebi publisher left'
+$uneven=@(Set-ReelTeam @($remote,$b,$a,$c) 2)
+Assert-Plan (($uneven.seatId -join ',') -ceq '3,124,4,2') 'Pair offices even with uneven attendance'
+$full=@(foreach ($id in (1..24 + 101..124)) { @{seatId=$id; avatar='ren'; costume='none'} })
+$leads=@(foreach ($episode in 0..47) {
+    $mix=@(Set-ReelTeam $full $episode)
+    Assert-Plan ($mix.Count -eq 24 -and @($mix.seatId | Sort-Object -Unique).Count -eq 24) 'Cast limit and unique seats'
+    Assert-Plan (($mix[0].seatId -gt 100) -ne ($mix[1].seatId -gt 100)) 'Mixed speakers'
+    $mix[0].seatId
+})
+Assert-Plan ((($leads | Sort-Object) -join ',') -ceq ($full.seatId -join ',')) 'All 48 can lead'
+Assert-Plan ((@(Set-ReelTeam $full 1).seatId[0..3] -join ',') -ceq '101,2,102,3') 'Mixed production roles'
+Assert-Plan (@(Set-ReelTeam $full 383)[0].seatId -eq 124) 'Analysis uses entire roster'
 'PASS 7-day window, expiry, rotation, presence, no backfill'

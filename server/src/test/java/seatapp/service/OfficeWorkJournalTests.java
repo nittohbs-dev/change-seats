@@ -110,6 +110,24 @@ class OfficeWorkJournalTests {
     }
 
     @Test
+    void 姫路とこもれびで同じキャラがリールを分担しても担当者ごとに履歴と完了件数を分ける() throws Exception {
+        seats.findBySeatId(2L).orElseThrow().seatId = 101L;
+        progress(1, "REEL_SCRIPT");
+        progress(101, "REEL_CREATING");
+        progress(1, "REEL_EDITING");
+        progress(101, "REEL_PUBLISHING");
+        progress(101, "REEL_PUBLISHED");
+        progress(101, "REEL_ANALYZING");
+        progress(101, "REEL_ANALYZED");
+        totals(3, 3);
+        assertThat(journal.history(1).items()).extracting(i -> i.kind())
+                .containsExactly("REEL_EDITED", "REEL_EDITING", "REEL_SCRIPTED", "REEL_PLANNED", "REEL_SCRIPT");
+        mvc.perform(get("/api/seats/101/work").with(user("reader"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[*].kind").value(org.hamcrest.Matchers.contains(
+                        "REEL_ANALYZED", "REEL_ANALYZING", "REEL_PUBLISHED", "REEL_PUBLISHING", "REEL_CREATED", "REEL_CREATING")));
+    }
+
+    @Test
     void 一人で制作したリールは企画から公開まで五件で承認済み動画の公開だけなら一件() {
         for (var kind : new String[] {"REEL_SCRIPT", "REEL_CREATING", "REEL_EDITING", "REEL_PUBLISHING", "REEL_PUBLISHED"}) {
             progress(1, kind);

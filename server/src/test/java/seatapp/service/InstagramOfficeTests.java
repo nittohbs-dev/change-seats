@@ -151,7 +151,7 @@ class InstagramOfficeTests {
     }
 
     @Test
-    void 新しい撮影PCだけが両オフィスを取得し従来のリールPCには姫路だけを返す() throws Exception {
+    void 両オフィス指定で一般席を取得し従来の空オブジェクト指定には姫路だけを返す() throws Exception {
         var staff = new java.util.ArrayList<SeatingRepository.Worker>();
         for (long base : new long[] {0, 100}) {
             for (long i = 1; i <= 24; i++) staff.add(worker(base + i, "shizuku", "ninja"));
@@ -194,8 +194,6 @@ class InstagramOfficeTests {
             mvc.perform(signed(EVENT, "{\"avatar\":\"ren\",\"seatId\":" + id + ",\"kind\":\"PHOTO\"}", 0, KEYS))
                     .andExpect(status().isForbidden());
         }
-        mvc.perform(signed(EVENT, "{\"avatar\":\"ren\",\"seatId\":101,\"kind\":\"REEL_SCRIPT\"}", 0, KEYS))
-                .andExpect(status().isForbidden());
         mvc.perform(signed(EVENT, "{\"avatar\":\"ren\",\"seatId\":102,\"kind\":\"PHOTO\"}", 0, KEYS))
                 .andExpect(status().isConflict());
     }
@@ -228,18 +226,17 @@ class InstagramOfficeTests {
         server.verify();
     }
 
-    @Test
-    void リール制作は各工程の担当者と定型通知だけを記録して配信する() throws Exception {
-        var staff = List.of(worker(1, "ren", "suit"), worker(2, "ren", "suit"));
+    @ParameterizedTest
+    @ValueSource(longs = {1, 101, 124})
+    void 両オフィスでリール制作と分析の担当者と定型通知だけを記録して配信する(long seat) throws Exception {
+        var staff = List.of(worker(seat, "ren", "suit"));
         when(seating.workers()).thenReturn(staff);
-        long seat = 1;
         for (String kind : List.of("REEL_SCRIPT", "REEL_CREATING", "REEL_EDITING", "REEL_PUBLISHING",
                 "REEL_PUBLISHED", "REEL_FAILED", "REEL_STOPPED", "REEL_ANALYZING", "REEL_ANALYZED")) {
             var json = "{\"avatar\":\"ren\",\"seatId\":" + seat + ",\"kind\":\"" + kind + "\"}";
             mvc.perform(signed(EVENT, json, 0, KEYS)).andExpect(status().isNoContent());
             verify(journal).record(new InstagramOffice.Progress("ren", seat, kind, null, null, null, null));
             verify(events).social("ren", kind, null, seat);
-            seat = 3 - seat;
         }
         verifyNoInteractions(relay);
     }
@@ -254,6 +251,12 @@ class InstagramOfficeTests {
                 "\"kind\":\"REEL_CREATING\",\"analysisStartedAt\":" + System.currentTimeMillis() + "}")) {
             mvc.perform(signed(EVENT, actor + bad, 0, KEYS)).andExpect(status().isForbidden());
         }
+        for (long id : new long[] {0, 25, 26, 100, 125}) {
+            mvc.perform(signed(EVENT, "{\"avatar\":\"ren\",\"seatId\":" + id + ",\"kind\":\"REEL_SCRIPT\"}", 0, KEYS))
+                    .andExpect(status().isForbidden());
+        }
+        mvc.perform(signed(EVENT, "{\"avatar\":\"ren\",\"seatId\":101,\"kind\":\"REEL_ANALYZING\"}", 0, KEYS))
+                .andExpect(status().isConflict());
         mvc.perform(signed(EVENT, actor.replace("ren", "nukumo") + "\"kind\":\"REEL_CREATING\"}", 0, KEYS))
                 .andExpect(status().isConflict());
         verifyNoInteractions(journal, events, relay);
@@ -265,12 +268,13 @@ class InstagramOfficeTests {
         try {
             var stream = MockMvcBuilders.standaloneSetup(new EventsController(bus)).build();
             bus.social("ren", "REEL_SCRIPT", null, 1L);
-            bus.social("ren", "REEL_CREATING", null, 2L);
+            bus.social("ren", "REEL_CREATING", null, 124L);
+            bus.social("ren", "REEL_EDITING", null, 25L);  // 専用席は無視
             bus.social("ren", "REEL_EDITING");  // 席なしは無視
             bus.social("ren", "REEL_PUBLISHED", 1L, 2L);
             bus.social("ren", "WRITING", null, 1L);
             var data = stream.perform(get("/api/events")).andReturn().getResponse().getContentAsString();
-            assertThat(data).contains("office-social", "REEL_CREATING", "\"seatId\":2")
+            assertThat(data).contains("office-social", "REEL_CREATING", "\"seatId\":124")
                     .doesNotContain("REEL_SCRIPT", "WRITING", "caption", "partnerAvatar", "analysisStartedAt");
         } finally {
             bus.close();

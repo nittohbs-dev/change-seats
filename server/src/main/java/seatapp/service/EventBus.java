@@ -113,7 +113,7 @@ public class EventBus {
     private void send(String avatar, String kind, Long delta, Long seatId, Analysis team, InstagramOffice.Report report) {
         if (kind == null || avatar == null || !AccountService.AVATARS.contains(avatar)) return;
         boolean reel = InstagramOffice.REEL_STEPS.contains(kind) || InstagramOffice.REEL_RESULTS.contains(kind);
-        if (reel ? team != null || !InstagramOffice.himejiSeat(seatId) : !SOCIAL.contains(kind)) return;
+        if (reel ? team != null || !InstagramOffice.workerId(seatId, avatar) : !SOCIAL.contains(kind)) return;
         boolean increase = "LIKES".equals(kind) || "FOLLOWERS".equals(kind);
         if (increase ? delta == null || delta <= 0 : delta != null) return;
         var data = new Social(UUID.randomUUID().toString(), avatar, kind, delta, System.currentTimeMillis(), seatId,
