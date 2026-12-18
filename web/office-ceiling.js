@@ -1,11 +1,45 @@
-// 姫路のシステム天井。既存の壁の天端に合わせ、撮影・俯瞰のどちらも同じ条件で切り替える。
+// 両オフィス共通の天井高。姫路は分身と同じ座面基準で模型の単位に換算する。
+export const CEILING_HEIGHT_M = 3.4;
+
 // office.glb の床を高さ0に合わせた後の座標（長い窓は +Z、西側の窓は -X）。
-const left = -55.8, right = 37.6, back = -40.5, front = 25.35, height = 14.36;
-export function underCeiling({ x, y, z }) {
-  return y < height && x > left && x < right && z > back && z < front;
+const left = -55.8, right = 37.6, back = -41.3, front = 25.35;
+export function underCeiling({ x, y, z }, unitsPerMeter) {
+  return y < CEILING_HEIGHT_M * unitsPerMeter && x > left && x < right && z > back && z < front;
 }
 
-export function addHimejiCeiling(THREE, scene, tables) {
+// 元の天井に接する壁・柱・窓枠の頂点だけを引き上げ、ドアや腰壁の高さは保つ。
+// 俯瞰では元の形に戻し、手前の壁で席が隠れないようにする。
+function raisedWalls(THREE, model, height) {
+  const walls = [];
+  const top = 14.2; // office.glb の壁の天端は床から 14.25〜14.35
+  const point = new THREE.Vector3(), bounds = new THREE.Box3();
+  for (const wall of model.children) {
+    if (!/^(mat_)?wall_/.test(wall.name)) continue;
+    wall.traverse(mesh => {
+      if (!mesh.isMesh || bounds.setFromObject(mesh).max.y < top) return;
+      const original = mesh.geometry, raised = original.clone();
+      const inverse = mesh.matrixWorld.clone().invert();
+      const source = original.attributes.position;
+      // GLBの正規化整数の範囲を超えるため、延長後の座標は浮動小数点で持つ。
+      const position = new THREE.BufferAttribute(new Float32Array(source.count * 3), 3);
+      for (let i = 0; i < source.count; i++) {
+        point.fromBufferAttribute(source, i).applyMatrix4(mesh.matrixWorld);
+        if (point.y >= top) point.y = height;
+        point.applyMatrix4(inverse);
+        position.setXYZ(i, point.x, point.y, point.z);
+      }
+      raised.setAttribute('position', position);
+      raised.computeBoundingBox();
+      raised.computeBoundingSphere();
+      walls.push({ mesh, original, raised });
+    });
+  }
+  return walls;
+}
+
+export function addHimejiCeiling(THREE, scene, model, tables, unitsPerMeter) {
+  const height = CEILING_HEIGHT_M * unitsPerMeter;
+  const walls = raisedWalls(THREE, model, height);
   const ceiling = new THREE.Group();
   ceiling.name = 'himeji-ceiling';
   scene.add(ceiling);
@@ -110,5 +144,11 @@ export function addHimejiCeiling(THREE, scene, tables) {
   batch(panels, cube, texture);
   batch(dots, new THREE.CylinderGeometry(.5, .5, 1, 16));
   ceiling.visible = false;
-  return camera => { ceiling.visible = underCeiling(camera.position); };
+  return camera => {
+    const inside = underCeiling(camera.position, unitsPerMeter);
+    if (ceiling.visible === inside) return false;
+    ceiling.visible = inside;
+    for (const { mesh, original, raised } of walls) mesh.geometry = inside ? raised : original;
+    return true;
+  };
 }

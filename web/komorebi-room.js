@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CEILING_HEIGHT_M } from './office-ceiling.js';
 import { createKit, batch } from './komorebi-kit.js';
 import { buildTree, foliage } from './komorebi-tree.js';
 import { buildWorkspaces } from './komorebi-desks.js';
@@ -137,7 +138,7 @@ function buildRoom(kit) {
   box(clock, black, .094, .024, -.043, .01, .013, .105).rotation.x = .55;
   box(clock, black, .095, .039, .054, .01, .013, .14).rotation.x = -.65;
 
-  const ceiling = group(model, 0, 3.4, 0);
+  const ceiling = group(model, 0, CEILING_HEIGHT_M, 0);
   const panel = mat(0xebeeed, { emissive: 0x757a7d });
   const grid = mat(0xd3d1ca, { emissive: 0x494949 });
   box(ceiling, panel, 0, .059, 0, 17.23, .105, 12.04);
@@ -167,7 +168,7 @@ export function createKomorebi() {
   batch(model);
   model.add(ceiling, ...walls.map(w => w.face));
   function cutaway(camera) {
-    ceiling.visible = camera.position.y < 3.4 && Math.abs(camera.position.x) < 8.6 && Math.abs(camera.position.z) < 6;
+    ceiling.visible = camera.position.y < CEILING_HEIGHT_M && Math.abs(camera.position.x) < 8.6 && Math.abs(camera.position.z) < 6;
     for (const { face, normal } of walls) {
       face.visible = normal.dot(camera.position) > normal.dot(face.position);
     }

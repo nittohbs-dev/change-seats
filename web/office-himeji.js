@@ -1,6 +1,7 @@
 // 姫路駅北口の6階を想定した窓景。外を向いた視線だけをパノラマに投影する。
 // 模型の長い窓（+Z）を大手前通りに向け、隣の壁（−X）にはその右側の街並みを続ける。
 import * as THREE from 'three';
+import { CEILING_HEIGHT_M, underCeiling } from './office-ceiling.js';
 
 const eyeX = -20.9;  // 柱と柱の中央
 const eyeZ = 15.5;
@@ -78,6 +79,7 @@ export function createWindowView(scene, model, k, invalidate) {
     const glass = model.getObjectByName(name);
     if (!glass) continue;
     const bounds = new THREE.Box3().setFromObject(glass);
+    bounds.max.y = CEILING_HEIGHT_M * k;
     const size = bounds.getSize(new THREE.Vector3());
     const front = size.x > size.z;
     const city = front ? north : east;
@@ -95,7 +97,7 @@ export function createWindowView(scene, model, k, invalidate) {
   // 俯瞰だけなら画像の転送もテクスチャの確保も不要。初めて視野に入る方向だけ読み込む。
   const frustum = new THREE.Frustum(), matrix = new THREE.Matrix4();
   function update(camera, loading = null) {
-    const inside = model.visible && camera.position.y < 3 * k;
+    const inside = model.visible && underCeiling(camera.position, k);
     if (inside && (loading || north.state === 'idle' || east.state === 'idle')) {
       camera.updateMatrixWorld();
       frustum.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));

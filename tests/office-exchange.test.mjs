@@ -1,10 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { createExchange, exchangePair } from '../web/office-exchange.js';
 import { OfficeNav, TURN_MS } from '../web/office-nav.js';
 import { KOMOREBI_SEATS } from '../web/komorebi-layout.js';
-import { underCeiling } from '../web/office-ceiling.js';
+import { addHimejiCeiling, underCeiling } from '../web/office-ceiling.js';
 
 const read = file => JSON.parse(readFileSync(new URL('../web/' + file, import.meta.url)));
 const himeji = read('office-seats.json');
@@ -126,10 +128,51 @@ test('向かい合った2人が交互に会話し、別端末でも同じ発言�
   }
 });
 
-test('姫路の天井はフロア内の目線だけに表示し、上や壁の外からは見通せる', () => {
-  assert.equal(underCeiling({ x: 0, y: 9.2, z: 0 }), true);
-  assert.equal(underCeiling({ x: 8, y: 9.2, z: -29 }), true);
-  assert.equal(underCeiling({ x: 0, y: 15, z: 0 }), false);
-  assert.equal(underCeiling({ x: 0, y: 4, z: 51 }), false);
-  assert.equal(underCeiling({ x: -62, y: 9, z: 1 }), false);
+test('姫路もこもれびと同じ高さ3.4mまで天井を表示し、上や壁の外からは見通せる', () => {
+  assert.equal(underCeiling({ x: 0, y: 9.2, z: 0 }, k), true);
+  assert.equal(underCeiling({ x: 8, y: 9.2, z: -29 }, k), true);
+  assert.equal(underCeiling({ x: 8, y: 9.2, z: -41 }, k), true);
+  assert.equal(underCeiling({ x: 8, y: 9.2, z: -42 }, k), false);
+  assert.equal(underCeiling({ x: 0, y: 15, z: 0 }, k), true);
+  assert.equal(underCeiling({ x: 0, y: 3.39 * k, z: 0 }, k), true);
+  assert.equal(underCeiling({ x: 0, y: 3.4 * k, z: 0 }, k), false);
+  assert.equal(underCeiling({ x: 0, y: 4, z: 51 }, k), false);
+  assert.equal(underCeiling({ x: -62, y: 9, z: 1 }, k), false);
+});
+
+const dir = process.env.SEAT_IG_THREE_DIR || join(import.meta.dirname, '../tools/node_modules/three');
+const three = join(dir, existsSync(join(dir, 'three.module.js')) ? 'three.module.js' : 'build/three.module.js');
+test('姫路の壁は天井に接する部分だけが伸び、俯瞰で元に戻る', {
+  skip: !process.env.SEAT_IG_THREE_DIR && !existsSync(three),
+}, async () => {
+  const THREE = await import(pathToFileURL(three));
+  const scene = new THREE.Scene(), model = new THREE.Group();
+  const original = new THREE.BufferGeometry();
+  // 実際のGLBと同様に、床・開口部・天端を正規化した整数と模型の変換で表す。
+  original.setAttribute('position', new THREE.Int16BufferAttribute([
+    0, -32767, 0, 0, 22000, 0, 0, 32767, 0,
+  ], 3, true));
+  const wall = new THREE.Mesh(original);
+  wall.name = 'mat_wall_34';
+  wall.scale.y = 7.175;
+  wall.position.y = wall.scale.y - 3;
+  model.position.y = 3;
+  model.add(wall);
+  scene.add(model);
+  scene.updateMatrixWorld(true);
+  const cutaway = addHimejiCeiling(THREE, scene, model, [], k);
+  const ceiling = scene.getObjectByName('himeji-ceiling');
+  const view = y => cutaway({ position: { x: 0, y, z: 0 } });
+  const height = i => new THREE.Vector3().fromBufferAttribute(wall.geometry.attributes.position, i)
+    .applyMatrix4(wall.matrixWorld).y;
+  const opening = height(1);
+  view(3 * k);
+  assert.ok(ceiling.visible);
+  assert.ok(Math.abs(height(2) - 3.4 * k) < 1e-5);
+  assert.ok(Math.abs(height(1) - opening) < 1e-5);
+  assert.ok(Math.abs(height(0)) < 1e-5);
+  view(4 * k);
+  assert.equal(ceiling.visible, false);
+  assert.equal(wall.geometry, original);
+  assert.ok(Math.abs(height(2) - 14.35) < 1e-5);
 });
