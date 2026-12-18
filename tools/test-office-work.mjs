@@ -27,6 +27,12 @@ test('退席後・キャラ変更後の応答は使わず、不明な進捗と�
   assert.equal(workTimeline(null, member), null);
 });
 
+test('企画・台本・制作・編集と写真・リールの結果報告が履歴に残る', () => {
+  const kinds = ['REEL_PLANNED', 'REEL_SCRIPTED', 'REEL_CREATED', 'REEL_EDITED', 'PHOTO_REPORTED', 'REEL_REPORTED'];
+  const items = kinds.map((kind, i) => ({ id: kind, at: 100 + i, kind }));
+  assert.deepEqual(workTimeline({ ...office, items }, member), [...items].reverse());
+});
+
 test('クリックと1本指タップのときだけ人物を判定し、ドラッグ・ピンチ・キャンセルは無視する', () => {
   const canvas = new EventTarget();
   let checks = 0;

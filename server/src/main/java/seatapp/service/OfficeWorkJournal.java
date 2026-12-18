@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 import seatapp.entity.Account;
 import seatapp.entity.OfficeWorkEntry;
 import seatapp.entity.OfficeWorkItem;
+import seatapp.entity.Seat;
 import seatapp.repository.OfficeWorkRepository;
 import seatapp.repository.OfficeWorkRepository.Actor;
 
@@ -22,6 +23,14 @@ import seatapp.repository.OfficeWorkRepository.Actor;
 public class OfficeWorkJournal {
     private static final ZoneId JST = ZoneId.of("Asia/Tokyo");
     private static final long KEEP = Duration.ofDays(30).toMillis();
+    // 制作の最長工程（音声・構成・描画）は計340秒。後続の別の投稿枠とは結び付けない。
+    private static final long REEL_STEP_LIMIT = Duration.ofMinutes(10).toMillis();
+    // 企画と台本は同じ担当がまとめて仕上げる。編集には書き出し後の公開前チェックも含む。
+    private record Handoff(String previous, List<String> completed) {}
+    private static final Map<String, Handoff> REEL_HANDOFFS = Map.of(
+            "REEL_CREATING", new Handoff("REEL_SCRIPT", List.of("REEL_PLANNED", "REEL_SCRIPTED")),
+            "REEL_EDITING", new Handoff("REEL_CREATING", List.of("REEL_CREATED")),
+            "REEL_PUBLISHING", new Handoff("REEL_EDITING", List.of("REEL_EDITED")));
     private static final PageRequest LATEST = PageRequest.of(0, 60);
     private final OfficeWorkRepository entries;
 
@@ -63,11 +72,39 @@ public class OfficeWorkJournal {
         long now = System.currentTimeMillis();
         long start = p.analysisStartedAt() == null ? now : p.analysisStartedAt();
         var actor = check(p.seatId(), p.avatar(), start);
+        finishPreviousReelStep(p.kind(), now);
+        // 王冠本人の在席中に届いた集計結果を報告として記録する。訪問演出は端末ごとに再生される。
+        String report = switch (p.kind()) {
+            case "MEASURED" -> "PHOTO_REPORTED";
+            case "REEL_ANALYZED" -> "REEL_REPORTED";
+            default -> null;
+        };
+        if (report != null && !entries.reportRecipientPresent(Seat.CROWN_SEAT)) report = null;
         if (p.partnerSeatId() != null) {
             var partner = check(p.partnerSeatId(), p.partnerAvatar(), start);
-            entries.save(new OfficeWorkEntry(partner.getAccountId(), p.partnerAvatar(), now, p.kind(), p.delta(), p.avatar()));
+            recordFor(partner, p.avatar(), p, now, report);
         }
-        entries.save(new OfficeWorkEntry(actor.getAccountId(), p.avatar(), now, p.kind(), p.delta(), p.partnerAvatar()));
+        recordFor(actor, p.partnerAvatar(), p, now, report);
+    }
+
+    private void recordFor(Actor actor, String partner, InstagramOffice.Progress p, long now, String report) {
+        entries.save(new OfficeWorkEntry(actor.getAccountId(), avatarOf(actor), now, p.kind(), p.delta(), partner));
+        if (report != null) {
+            entries.save(new OfficeWorkEntry(actor.getAccountId(), avatarOf(actor), now, report, null, partner));
+        }
+    }
+
+    // 常駐PCはリールを1本ずつ処理し、前工程の成功後にだけ次の開始を送る。
+    // 写真の通知が間に入っても、直前のリールの履歴から担当者を特定する。
+    private void finishPreviousReelStep(String next, long now) {
+        var handoff = REEL_HANDOFFS.get(next);
+        if (handoff == null) return;
+        var previous = entries.findFirstByKindStartingWithOrderBySequenceIdDesc("REEL_").orElse(null);
+        if (previous == null || !handoff.previous().equals(previous.kind)
+                || previous.occurredAt > now || now - previous.occurredAt > REEL_STEP_LIMIT) return;
+        for (var task : handoff.completed()) {
+            entries.save(new OfficeWorkEntry(previous.accountId, previous.avatar, now, task, null, null));
+        }
     }
 
     @Transactional

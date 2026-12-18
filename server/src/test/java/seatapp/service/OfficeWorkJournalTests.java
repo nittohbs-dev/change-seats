@@ -22,9 +22,11 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 import seatapp.entity.Account;
 import seatapp.entity.OfficeWorkEntry;
+import seatapp.entity.Seat;
 import seatapp.entity.Seating;
 import seatapp.repository.AccountRepository;
 import seatapp.repository.OfficeWorkRepository;
+import seatapp.repository.SeatRepository;
 import seatapp.repository.SeatingRepository;
 import seatapp.service.InstagramOffice.Progress;
 
@@ -43,6 +45,7 @@ class OfficeWorkJournalTests {
     @Autowired OfficeWorkJournal journal;
     @Autowired OfficeWorkRepository entries;
     @Autowired AccountRepository accounts;
+    @Autowired SeatRepository desks;
     @Autowired SeatingRepository seats;
     @Autowired MockMvc mvc;
 
@@ -60,6 +63,104 @@ class OfficeWorkJournalTests {
     private void published(long at) {
         journal.report(new InstagramOffice.Report(1L, "nukumo", at, "窓辺に仲間が2人", "前回好評だった書き出しを試す",
                 "公開されたキャプション", "仲間のしぐさに注目", UUID.randomUUID()), PHOTO);
+    }
+
+    private void progress(long seat, String kind) {
+        journal.record(new Progress("nukumo", seat, kind, null, null, null, null));
+    }
+
+    private void totals(long... expected) {
+        assertThat(journal.counts().counts()).extracting(OfficeWorkJournal.Count::completed)
+                .containsExactly(java.util.Arrays.stream(expected).boxed().toArray(Long[]::new));
+    }
+
+    @Test
+    void 撮影原稿公開を兼務しても完了ごとに一件ずつ数える() {
+        progress(1, "CAPTURING");
+        totals();
+        progress(1, "PHOTO");
+        progress(1, "WRITING");
+        totals(1);
+        progress(1, "CODEX_DONE");
+        totals(2);
+        long at = System.currentTimeMillis();
+        published(at);
+        published(at);
+        totals(3);
+    }
+
+    @Test
+    void リールは次の工程に渡した時点で前の担当に加算し写真の通知や同じ開始の再送は干渉しない() {
+        progress(1, "REEL_SCRIPT");
+        progress(2, "CAPTURING");
+        totals();
+        progress(2, "REEL_CREATING");
+        progress(2, "REEL_CREATING");
+        totals(2);
+        assertThat(journal.history(1).items()).extracting(i -> i.kind())
+                .containsExactly("REEL_SCRIPTED", "REEL_PLANNED", "REEL_SCRIPT");
+        progress(1, "REEL_EDITING");
+        totals(2, 1);
+        progress(2, "REEL_PUBLISHING");
+        totals(3, 1);
+        progress(2, "REEL_PUBLISHED");
+        totals(3, 2);
+        assertThat(journal.history(1).items().getFirst().kind()).isEqualTo("REEL_EDITED");
+        assertThat(journal.history(2).items()).extracting(i -> i.kind()).containsOnlyOnce("REEL_CREATED");
+    }
+
+    @Test
+    void 一人で制作したリールは企画から公開まで五件で承認済み動画の公開だけなら一件() {
+        for (var kind : new String[] {"REEL_SCRIPT", "REEL_CREATING", "REEL_EDITING", "REEL_PUBLISHING", "REEL_PUBLISHED"}) {
+            progress(1, kind);
+        }
+        progress(2, "REEL_PUBLISHING");
+        progress(2, "REEL_PUBLISHED");
+        totals(5, 1);
+    }
+
+    @Test
+    void 中断した工程や前の投稿枠から完了を作らない() {
+        progress(1, "REEL_SCRIPT");
+        progress(1, "REEL_FAILED");
+        progress(2, "REEL_CREATING");
+        progress(2, "REEL_STOPPED");
+        progress(1, "REEL_EDITING");
+        progress(1, "REEL_FAILED");
+        progress(2, "REEL_PUBLISHING");
+        entries.save(new OfficeWorkEntry("staff1", "nukumo", System.currentTimeMillis() - 3600000,
+                "REEL_EDITING", null, null));
+        progress(2, "REEL_PUBLISHING");
+        totals();
+    }
+
+    @Test
+    void 王冠本人の出勤中だけ集計と報告を各担当に一件ずつ記録する() {
+        var boss = new Account("boss", "not-a-secret", false);
+        boss.lineWorksSubject = "test-subject";
+        accounts.save(boss);
+        var desk = new Seat(Seat.CROWN_SEAT, "test");
+        desk.reservedFor = boss.accountId;
+        desks.save(desk);
+        progress(1, "REEL_ANALYZED");
+        totals(1);
+        seats.save(new Seating(boss.accountId, Seat.CROWN_SEAT, since));
+        long start = System.currentTimeMillis();
+        journal.record(new Progress("nukumo", 1L, "ANALYZING", null, 2L, "nukumo", start));
+        journal.record(new Progress("nukumo", 1L, "MEASURED", null, 2L, "nukumo", start));
+        journal.record(new Progress("nukumo", 1L, "LIKES", 2L, 2L, "nukumo", start));
+        totals(3, 2);
+        for (long id : new long[] {1, 2}) {
+            assertThat(journal.history(id).items()).extracting(i -> i.kind()).containsOnlyOnce("PHOTO_REPORTED");
+        }
+        progress(2, "REEL_ANALYZING");
+        progress(2, "REEL_ANALYZED");
+        totals(3, 4);
+        assertThat(journal.history(2).items().getFirst().kind()).isEqualTo("REEL_REPORTED");
+        assertThat(journal.history(Seat.CROWN_SEAT).items()).isEmpty();
+        desks.findById(Seat.CROWN_SEAT).orElseThrow().reservedFor = "other";
+        progress(2, "REEL_ANALYZED");
+        totals(3, 5);
     }
 
     @Test
@@ -118,16 +219,20 @@ class OfficeWorkJournalTests {
         seats.save(new Seating(a.accountId, 3L, since));
         var photo = new InstagramTeam.Member(2L, "nukumo");
         var writer = new InstagramTeam.Member(3L, "ren");
+        progress(2, "PHOTO");
+        journal.record(new Progress("ren", 3L, "CODEX_DONE", null, null, null, null));
+        totals(1, 1);
         var report = new InstagramOffice.Report(1L, "nukumo", System.currentTimeMillis(), "写った仲間", "方針",
                 "公開済み", "指示", UUID.randomUUID(), photo, writer);
         assertThat(journal.report(report, PHOTO)).containsEntry(photo, "PHOTO_USED").containsEntry(writer, "DRAFT_USED");
         assertThat(journal.report(report, PHOTO)).isEmpty();
+        totals(1, 1, 1);
         assertThat(entries.findAll().stream().filter(e -> e.thumbnail != null)).hasSize(1);
         var kinds = new String[] {"PUBLISHED", "PHOTO_USED", "DRAFT_USED"};
         for (int i = 0; i < kinds.length; i++) {
             long seat = i + 1L;
             var items = journal.history(seat).items();
-            assertThat(items).hasSize(1);
+            assertThat(items).hasSize(seat == 1 ? 1 : 2);
             var item = items.getFirst();
             assertThat(item.kind()).isEqualTo(kinds[i]);
             assertThat(item.caption()).isEqualTo("公開済み");
