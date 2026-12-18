@@ -11,6 +11,8 @@ import java.time.Instant;
 @Table(name = "accounts")
 public class Account {
     public static final String DEFAULT_AVATAR = "nukumo";
+    public static final String HIMEJI = "himeji";
+    public static final String KOMOREBI = "komorebi";
 
     @Id
     @Column(name = "account_id", length = 20)
@@ -28,6 +30,10 @@ public class Account {
 
     @Column(length = 100)
     public String name = "";
+
+    /** 勤務場所。列を追加する前のアカウントは null ＝ 姫路。 */
+    @Column(length = 16)
+    public String office = HIMEJI;
 
     /** 分身のMBTI（任意）。列を追加する前のアカウントの null も未設定として扱う。 */
     @Column(length = 4)

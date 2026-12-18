@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { KOMOREBI_SEATS } from './komorebi-layout.js';
+import { KOMOREBI_SEATS, TREE_Z } from './komorebi-layout.js';
 import { createKomorebi } from './komorebi-room.js';
 
 // 視点の位置、注視点、縦の画角。入口から木の席を見る高さで開始する。
@@ -16,8 +16,8 @@ const views = {
   plan:   [[4.5, 16.4, 13.6], [0, .46, 0], 48],
 };
 
-export function startTour(container) {
-  const renderer = new THREE.WebGLRenderer({ antialias: true });
+// 内覧と、出勤中の分身がいる本画面で同じ模型・照明と視点を使う。
+export function createKomorebiOffice(renderer) {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.shadowMap.autoUpdate = false;
@@ -38,8 +38,67 @@ export function startTour(container) {
   light.shadow.bias = -.00015;
   const glow = new THREE.PointLight(0xffc588, .89, 4.4);
   glow.position.set(0, 2.16, 1.58);
-  const { model, cutaway } = createKomorebi();
+  const { model, floor, cutaway } = createKomorebi();
   scene.add(model, light, glow, new THREE.HemisphereLight(0xf5faff, 0xf4eadd, 1.18));
+  return { officeModel: model, seatData: { seats: KOMOREBI_SEATS },
+    office: { id: 'office', label: 'こもれびオフィス', scene, floor, cutaway, span: 17.3,
+      center: new THREE.Vector3(0, .46, 0) } };
+}
+
+export function officeViewpoint(name, aspect) {
+  const [eye, point, angle] = views[name];
+  const target = new THREE.Vector3(...point);
+  const position = new THREE.Vector3(...eye);
+  if (name === 'plan' && aspect < 1) {
+    position.set(9, 20, 0).sub(target).multiplyScalar(.989/aspect).add(target);
+  } else if (name === 'plan' && aspect < 1.25) {
+    position.sub(target).multiplyScalar(1.25/aspect).add(target);
+  }
+  const fov = aspect < 1.1 && name !== 'plan' ? Math.min(87, angle + (1.1 - aspect)*47) : angle;
+  return { position, target, fov };
+}
+
+// 自分の顔と手元が両方見えるように、天板の斜め前から見下ろす。
+export function deskViewpoint(seat, aspect) {
+  const target = seat.pos.clone().setY(1.02);
+  const side = seat.group === 'window' ? .25 : .82;
+  const offset = new THREE.Vector3(side, .86, 1).applyAxisAngle(new THREE.Vector3(0, 1, 0), seat.rot);
+  offset.setLength(seat.group === 'tree' ? 2.94 : 2.55);
+  return { target, position: target.clone().add(offset), fov: aspect < 1 ? 61 : 49 };
+}
+
+// CSSの名札は3Dの物体に隠れないので、幹の反対側や手前の名札と重なるものを除く。
+// レイアウトの再計算を避けるため、画面上の位置と幅はカメラの投影と文字数で求める。
+export function arrangeLabels(camera, figures, { width, height }) {
+  const eye = camera.position;
+  const tags = [];
+  for (const f of figures.values()) {
+    const point = new THREE.Vector3().setFromMatrixPosition(f.label.matrixWorld);
+    const dx = point.x - eye.x, dz = point.z - eye.z;
+    const t = THREE.MathUtils.clamp(((TREE_Z - eye.z) * dz - eye.x * dx) / (dx * dx + dz * dz || 1), 0, 1);
+    const behindTree = eye.y + (point.y - eye.y) * t < 3.3 &&
+      Math.hypot(eye.x + dx * t, eye.z + dz * t - TREE_Z) < .78;
+    const distance = eye.distanceTo(point);
+    point.project(camera);
+    const radius = Math.min(80, 11 + f.label.element.textContent.length * 6);
+    tags.push({ f, distance, radius, x: point.x * width / 2, y: point.y * height / 2,
+      hidden: Math.abs(point.z) > 1 || Math.abs(point.y) > 1 || Math.abs(point.x) > 1 || behindTree });
+  }
+  tags.sort((a, b) => Number(b.f.mine) - Number(a.f.mine) || a.distance - b.distance);
+  const visible = [];
+  for (const tag of tags) {
+    const { f, distance, x, y, radius } = tag;
+    const show = !tag.hidden && !visible.some(other =>
+      Math.abs(other.x - x) < other.radius + radius + 3 && Math.abs(other.y - y) < 26);
+    if (show) visible.push(tag);
+    f.label.element.style.visibility = show ? '' : 'hidden';
+    f.bubble.visible = show && distance < 10;
+  }
+}
+
+export function startTour(container) {
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  const { office: { scene, cutaway } } = createKomorebiOffice(renderer);
   const camera = new THREE.PerspectiveCamera(50, 1, .035, 160);
   const canvas = renderer.domElement;
   canvas.tabIndex = 0;
@@ -68,16 +127,10 @@ export function startTour(container) {
   const buttons = document.querySelectorAll('[data-view]');
   function select(name) {
     active = name;
-    const [eye, target, angle] = views[name];
-    controls.target.set(...target);
-    camera.position.set(...eye);
-    if (name === 'plan' && camera.aspect < 1) {
-      camera.position.set(9, 20, 0).sub(controls.target).multiplyScalar(.989/camera.aspect).add(controls.target);
-    } else if (name === 'plan' && camera.aspect < 1.25) {
-      camera.position.sub(controls.target).multiplyScalar(1.25/camera.aspect).add(controls.target);
-    }
-    camera.fov = camera.aspect < 1.1 && name !== 'plan'
-      ? Math.min(87, angle + (1.1 - camera.aspect)*47) : angle;
+    const next = officeViewpoint(name, camera.aspect);
+    controls.target.copy(next.target);
+    camera.position.copy(next.position);
+    camera.fov = next.fov;
     camera.updateProjectionMatrix();
     controls.update();
     seatView.hidden = name !== 'tree' && name !== 'seated';

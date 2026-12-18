@@ -25,6 +25,7 @@ import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.web.servlet.MockMvc;
 import seatapp.entity.Account;
 import seatapp.repository.AccountRepository;
+import seatapp.repository.SeatingRepository;
 import seatapp.service.AccountService;
 import seatapp.service.ApiException;
 import seatapp.service.DailyResetJob;
@@ -37,6 +38,7 @@ import seatapp.service.TopicService;
 @SpringBootTest(properties = {
         "spring.datasource.url=jdbc:h2:mem:seattest;DB_CLOSE_DELAY=-1",
         "app.admin.password=testadmin123",
+        "app.kaiju.allowed-ids=treeuser",
         "app.lock.max-failures=3"
 })
 @AutoConfigureMockMvc
@@ -45,6 +47,7 @@ class SeatAppTests {
     @Autowired AccountService accounts;
     @Autowired AccountRepository accountRepo;
     @Autowired SeatingService seating;
+    @Autowired SeatingRepository seatings;
     @Autowired TopicService topics;
     @Autowired DailyResetJob daily;
 
@@ -106,6 +109,162 @@ class SeatAppTests {
         @SuppressWarnings("unchecked") List<Map<String, Object>> list = (List<Map<String, Object>>) map.get("seats");
         assertThat(list.stream().filter((s) -> !"free".equals(s.get("state"))).count()).isEqualTo(24);
         assertThat(list.stream().map((s) -> s.get("name")).filter(java.util.Objects::nonNull).distinct().count()).isEqualTo(24);
+    }
+
+    @Test
+    void 保存済みの名前とMBTIで出勤し_勤務場所の変更時だけ即座に移動する() throws Exception {
+        String id = "treeuser";
+        Account legacy = accounts.register(id, "password1", false);
+        legacy.office = null;
+        accountRepo.save(legacy);
+        var session = (MockHttpSession) mvc.perform(post("/api/login").with(csrf()).param("id", id).param("password", "password1"))
+                .andExpect(status().isOk()).andReturn().getRequest().getSession();
+        String assign = "/api/seat-change/assign";
+        mvc.perform(get("/api/me").session(session)).andExpect(jsonPath("$.office").value("himeji"));
+        mvc.perform(post(assign).session(session).with(csrf()))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.error").value("E-05"));
+        mvc.perform(post("/api/account").session(session).with(csrf()).param("name", "木陰")
+                        .param("office", "komorebi").param("mbti", "ENFP").param("mbtiVariant", "A"))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/account").session(session).with(csrf()).param("name", "木陰"))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/account").session(session).with(csrf()).param("name", "変更").param("office", "all"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.error").value("E-17"));
+        mvc.perform(get("/api/me").session(session)).andExpect(jsonPath("$.office").value("komorebi"))
+                .andExpect(jsonPath("$.seated").value(false));
+        mvc.perform(post(assign).session(session).with(csrf())).andExpect(status().isOk());
+        long seat = seatings.findById(id).orElseThrow().seatId;
+        assertThat(seat).isBetween(101L, 108L);
+        mvc.perform(get("/api/seat-map").session(session)).andExpect(jsonPath("$.seats.length()").value(24))
+                .andExpect(jsonPath("$.seats[*].name").isEmpty());
+        mvc.perform(get("/api/seat-map").session(session).param("office", "all"))
+                .andExpect(jsonPath("$.seats.length()").value(48))
+                .andExpect(jsonPath("$.seats[?(@.state == 'mine')].group", contains("tree")))
+                .andExpect(jsonPath("$.seats[*].name", contains("木陰")))
+                .andExpect(jsonPath("$.seats[*].mbti", contains("ENFP")))
+                .andExpect(jsonPath("$.seats[*].mbtiVariant", contains("A")))
+                .andExpect(jsonPath("$.canKaiju").value(false));
+        mvc.perform(get("/api/seats/" + seat + "/person").session(session)).andExpect(jsonPath("$.name").value("木陰"));
+        var since = seatings.findById(id).orElseThrow().seatedAt;
+        mvc.perform(post("/api/account").session(session).with(csrf()).param("name", "木陰").param("office", "komorebi"))
+                .andExpect(status().isOk());
+        mvc.perform(post(assign).session(session).with(csrf())).andExpect(status().isOk());
+        assertThat(seatings.findById(id).orElseThrow().seatId).isEqualTo(seat);
+        assertThat(seatings.findById(id).orElseThrow().seatedAt).isEqualTo(since);
+        assertThat(seatings.workers()).isEmpty();
+        mvc.perform(post("/api/kaiju").session(session).with(csrf())).andExpect(status().isForbidden());
+        mvc.perform(post("/api/account").session(session).with(csrf()).param("name", "木陰").param("office", "himeji"))
+                .andExpect(status().isOk());
+        assertThat(seatings.findById(id).orElseThrow().seatId).isBetween(1L, 24L);
+        assertThat(seatings.findById(id).orElseThrow().seatedAt).isAfter(since);
+        assertThat(seating.person(seat)).isNull();
+        assertThat(seatings.workers()).hasSize(1);
+        seating.leave(id);
+        mvc.perform(post(assign).session(session).with(csrf()).param("office", "komorebi").param("seatId", "105"))
+                .andExpect(status().isOk());
+        assertThat(seatings.findById(id).orElseThrow().seatId).isBetween(1L, 24L);
+        mvc.perform(get("/api/seat-map").session(session)).andExpect(jsonPath("$.canKaiju").value(true));
+        mvc.perform(post("/api/account").session(session).with(csrf()).param("name", "木陰").param("office", "komorebi"))
+                .andExpect(status().isOk());
+        assertThat(seatings.findById(id).orElseThrow().seatId).isBetween(101L, 108L);
+        assertThat(seatings.workers()).isEmpty();
+    }
+
+    @Test
+    void 移動先の最後の一席を同時に希望しても_満席になった側はプロフィールごと元のまま() throws Exception {
+        for (int i = 0; i < 23; i++) {
+            Account account = accounts.lineWorksAccount(new Member("busy", "worker" + i, "同僚" + i));
+            account.office = Account.KOMOREBI;
+            accountRepo.save(account);
+            seating.assign(account.accountId, null);
+        }
+        List<Callable<String>> jobs = new ArrayList<>();
+        for (String id : List.of("moveOne", "moveTwo")) {
+            accounts.register(id, "password1", false);
+            seating.assign(id, "変更前", "ISTJ");
+            var original = seatings.findById(id).orElseThrow();
+            jobs.add(() -> {
+                String result = code(() -> seating.saveProfile(id, "変更後", "新しい課題", "", "", "", "ENFP", "", "", "komorebi"));
+                var account = accounts.get(id);
+                var current = seatings.findById(id).orElseThrow();
+                if ("OK".equals(result)) {
+                    assertThat(current.seatId).isBetween(109L, 124L);
+                    assertThat(account.office).isEqualTo("komorebi");
+                    assertThat(account.name).isEqualTo("変更後");
+                } else {
+                    assertThat(current.seatId).isEqualTo(original.seatId);
+                    assertThat(current.seatedAt).isEqualTo(original.seatedAt);
+                    assertThat(account.office).isEqualTo("himeji");
+                    assertThat(account.name).isEqualTo("変更前");
+                    assertThat(account.issue).isEmpty();
+                    assertThat(account.mbti).isEqualTo("ISTJ");
+                }
+                return result;
+            });
+        }
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var results = pool.invokeAll(jobs);
+            assertThat(List.of(results.get(0).get(), results.get(1).get())).containsExactlyInAnyOrder("OK", "E-18");
+        }
+        assertThat(seatings.count()).isEqualTo(25L);
+    }
+
+    @Test
+    void こもれびは木の席を優先し_同時出勤で満席になっても姫路に割り当てない() throws Exception {
+        List<String> ids = new ArrayList<>();
+        for (int i = 0; i < 25; i++) {
+            Account account = accounts.lineWorksAccount(new Member("tree", "worker" + i, "分身" + i));
+            account.office = Account.KOMOREBI;
+            accountRepo.save(account);
+            ids.add(account.accountId);
+        }
+        for (String id : ids.subList(0, 8)) {
+            seating.assign(id, null);
+            assertThat(seatings.findById(id).orElseThrow().seatId).isBetween(101L, 108L);
+        }
+        List<Callable<String>> jobs = new ArrayList<>();
+        for (String id : ids.subList(8, 25)) jobs.add(() -> code(() -> seating.assign(id, null)));
+        try (var pool = Executors.newFixedThreadPool(17)) {
+            List<String> results = new ArrayList<>();
+            for (var result : pool.invokeAll(jobs)) results.add(result.get());
+            assertThat(results).containsOnly("OK", "E-03").containsOnlyOnce("E-03");
+        }
+        assertThat(seatings.findAll()).hasSize(24).allSatisfy(s -> assertThat(s.seatId).isBetween(101L, 124L));
+        assertThat(seatings.workers()).isEmpty();
+        seating.leave(ids.getFirst());
+        try (var pool = Executors.newFixedThreadPool(8)) {
+            jobs.clear();
+            for (int i = 0; i < 8; i++) jobs.add(() -> code(() -> seating.assign(ids.getFirst(), null)));
+            for (var result : pool.invokeAll(jobs)) assertThat(result.get()).isEqualTo("OK");
+        }
+        assertThat(seatings.findById(ids.getFirst()).orElseThrow().seatId).isBetween(101L, 108L);
+        daily.reset();
+        assertThat(seatings.count()).isZero();
+        assertThat(accounts.get(ids.getFirst()).office).isEqualTo("komorebi");
+    }
+
+    @Test
+    void 固定席の本人もこもれびに出勤でき_再認証や再起動でも席は移らない() {
+        var member = new Member("tree", "owner", "専用席の人");
+        var owner = accounts.lineWorksAccount(member);
+        String id = owner.accountId;
+        String subject = owner.lineWorksSubject;
+        seating.configureCrown(subject);
+        owner.office = Account.KOMOREBI;
+        accountRepo.save(owner);
+        seating.assign(id, null);
+        long first = seatings.findById(id).orElseThrow().seatId;
+        assertThat(first).isBetween(101L, 108L);
+        assertThat(seating.confirmCrown(owner, member, subject)).isFalse();
+        seating.configureCrown(subject);
+        seating.assign(id, null);
+        assertThat(seatings.findById(id).orElseThrow().seatId).isEqualTo(first);
+        assertThat(seating.person(25L)).isNull();
+        seating.saveProfile(id, owner.name, "", "", "", "", null, null, "", "himeji");
+        assertThat(seatings.findById(id).orElseThrow().seatId).isEqualTo(25L);
+        seating.saveProfile(id, owner.name, "", "", "", "", null, null, "", "komorebi");
+        assertThat(seatings.findById(id).orElseThrow().seatId).isBetween(101L, 108L);
+        assertThat(seating.person(25L)).isNull();
     }
 
     @Test
@@ -353,12 +512,12 @@ class SeatAppTests {
 
     @Test
     void 怪獣ボタンは決められたアカウントだけが押せて_暴れている間は押し直せない() {
-        KaijuService k = new KaijuService("boss1, boss2");
+        KaijuService k = new KaijuService("boss1, boss2", seating);
         assertThat(k.activeSince()).isNull();
         assertThat(code(() -> k.start("someone"))).isEqualTo("KAIJU-FORBIDDEN");
         assertThat(code(() -> k.start("boss1"))).isEqualTo("OK");
         assertThat(k.activeSince()).isNotNull();
         assertThat(code(() -> k.start("boss2"))).isEqualTo("KAIJU-ACTIVE");
-        assertThat(new KaijuService("").allowed("")).isFalse();
+        assertThat(new KaijuService("", seating).allowed("")).isFalse();
     }
 }

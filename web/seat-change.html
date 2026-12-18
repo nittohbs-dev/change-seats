@@ -2,83 +2,126 @@
 <html lang="ja">
 <head>
   <meta charset="utf-8">
+  <link rel="icon" href="data:,">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>席決め</title>
   <link rel="stylesheet" href="/static/style.css">
-  </head>
+  <link rel="stylesheet" href="/static/workplace.css">
+</head>
 <body>
-<main class="card mid">
+<main class="card mid" id="entry">
   <div class="seat-change-header">
-    <h1>席決め</h1>
+    <h1 id="heading">出勤</h1>
     <a href="/admin" id="to-admin" class="btn-small" hidden>管理画面へ</a>
   </div>
-  <div class="readonly-box" style="margin-top:12px">今日のお題：<span id="topic"></span></div>
-  <form id="form">
-    <label for="name">名前（必須・100文字まで）</label>
-    <input type="text" id="name" name="name" maxlength="100" placeholder="名前">
-    <label for="mbti">分身のMBTI（任意）</label>
-    <select id="mbti" name="mbti" aria-describedby="mbti-preview mbti-note" disabled>
-      <option value="">未設定</option>
-    </select>
-    <fieldset id="mbti-variant" aria-describedby="mbti-preview mbti-note" disabled>
-      <legend>末尾のA・T（任意）</legend>
-      <div class="variant-options">
-        <label><input type="radio" name="mbtiVariant" value="" checked><span>未設定</span></label>
-        <label><input type="radio" name="mbtiVariant" value="A"><span>-A　自己主張型</span></label>
-        <label><input type="radio" name="mbtiVariant" value="T"><span>-T　激動型</span></label>
-      </div>
+  <div class="entry-office">
+    <strong id="office-name">出勤先を確認中…</strong>
+    <a id="edit-account" href="/account" class="btn-small">アカウント情報</a>
+  </div>
+  <form id="form" hidden>
+    <div class="readonly-box">今日のお題：<span id="topic"></span></div>
+    <fieldset id="profile">
+      <label for="name">名前（必須・100文字まで）</label>
+      <input type="text" id="name" name="name" maxlength="100" placeholder="名前">
+      <label for="mbti">分身のMBTI（任意）</label>
+      <select id="mbti" name="mbti" aria-describedby="mbti-preview mbti-note" disabled>
+        <option value="">未設定</option>
+      </select>
+      <fieldset id="mbti-variant" aria-describedby="mbti-preview mbti-note" disabled>
+        <legend>末尾のA・T（任意）</legend>
+        <div class="variant-options">
+          <label><input type="radio" name="mbtiVariant" value="" checked><span>未設定</span></label>
+          <label><input type="radio" name="mbtiVariant" value="A"><span>-A　自己主張型</span></label>
+          <label><input type="radio" name="mbtiVariant" value="T"><span>-T　激動型</span></label>
+        </div>
+      </fieldset>
+      <p id="mbti-preview" aria-live="polite"></p>
+      <p class="note" id="mbti-note">ログイン中の全員が、分身のプロフィールで設定したMBTI（末尾のA・Tを含む）を確認できます。</p>
     </fieldset>
-    <p id="mbti-preview" aria-live="polite"></p>
-    <p class="note" id="mbti-note">ログイン中の全員が、分身のプロフィールで設定したMBTI（末尾のA・Tを含む）を確認できます。</p>
-    <label>座席配置図（真上から見た図。読み込み時と30秒ごとに更新）</label>
-    <div id="map"></div>
-    <p id="seat-note" class="note">点線の円が空席です。席決めのボタンを押すと、空席からランダムに決まります。</p>
-    <button type="submit" id="submit" class="btn-block">席決め</button>
-    <p id="msg" class="msg error"></p>
-    <p id="seated-note" class="note" hidden>すでに着席しているため、席決めはできません</p>
+    <div id="floor-plan">
+      <div class="map-caption"><strong>座席配置図</strong><span id="vacancies"></span></div>
+      <div id="map"></div>
+    </div>
+    <p id="seat-note" class="note" aria-live="polite"></p>
+    <button type="submit" id="submit" class="btn-block" disabled>席決め</button>
+    <a id="seated-note" href="/seat" hidden>自分の座席図へ</a>
   </form>
+  <p id="msg" class="msg error" role="alert"></p>
 </main>
 <script src="/static/app.js"></script>
 <script type="module">
   import { initMbtiPicker } from '/static/office-mbti.js';
   const msg = document.getElementById('msg');
-  const map = document.getElementById('map');
+  const form = document.getElementById('form');
+  const profile = document.getElementById('profile');
   const submit = document.getElementById('submit');
-  const viewReady = createSeatMap2d(map);
+  const viewReady = createSeatMap2d(document.getElementById('map'));
+  let latest = 0, initialized = false, pending = false;
 
-  async function refresh(first) {
+  async function refresh() {
+    const request = ++latest;
     try {
-      const [me, seatMap] = await Promise.all([api('/me'), api('/seat-map')]);
+      const [me, data] = await Promise.all([api('/me'), api('/seat-map?office=all')]);
+      if (request !== latest) return;
+      // 勤務場所を変更中に2つの応答が前後した場合も、実際の座席を優先する。
+      const mine = data.seats.find(s => s.state === 'mine');
+      const seated = me.seated || !!mine;
+      const office = mine ? officeOfSeat(mine) : me.office ?? 'himeji';
+      const remote = office === 'komorebi';
+      const fixed = me.crowned && !remote;
+      const seatMap = officeMap(data, office);
+      const free = seatMap.seats.filter(s => s.state === 'free').length;
+      const full = !fixed && !free;
+      const needsName = remote && !me.name?.trim();
+
+      document.title = document.getElementById('heading').textContent = seated ? '出勤中' : remote ? '出勤' : '席決め';
       document.getElementById('to-admin').hidden = !me.admin;
+      document.getElementById('entry').classList.toggle('komorebi', remote);
+      document.getElementById('office-name').textContent = remote ? 'こもれびオフィス' : '姫路オフィス';
+      document.getElementById('edit-account').textContent = me.office && !seated ? 'アカウント情報で変更' : 'アカウント情報';
       document.getElementById('topic').textContent = me.topic ?? 'お題なし';
-      if (first) {
-        if (me.crowned) {
-          document.getElementById('seat-note').textContent = 'あなたの固定席は、くつろぎスペース横のL字デスクです。';
-          submit.textContent = '固定席に着く';
-        }
+      document.getElementById('vacancies').textContent = '空き' + free + '席';
+      // こもれびの出勤では名前・MBTIを送信せず、アカウントの保存値を使う。
+      profile.disabled = profile.hidden = seated || remote;
+      if (!profile.disabled && !initialized) {
         document.getElementById('name').value = me.name;
         initMbtiPicker(me.mbti, me.mbtiVariant);
+        initialized = true;
       }
-      submit.disabled = me.seated;
-      document.getElementById('seated-note').hidden = !me.seated;
-      (await viewReady).update(seatMap);
+      let note = '点線の円が空席です。席決めのボタンを押すと、空席からランダムに決まります。';
+      if (seated) note = 'すでに着席しています。';
+      else if (needsName) note = 'アカウント情報で名前を登録すると、出勤できます。';
+      else if (full) note = '満席です。空きが出るとボタンを押せるようになります。';
+      else if (remote) note = me.name + 'さんの席は、出勤すると自動で決まります。';
+      else if (fixed) note = 'あなたの固定席は、くつろぎスペース横のL字デスクです。';
+      document.getElementById('seat-note').textContent = note;
+      submit.textContent = remote ? '出勤' : fixed ? '固定席に着く' : '席決め';
+      submit.disabled = pending || seated || needsName || full;
+      submit.hidden = seated;
+      document.getElementById('seated-note').hidden = !seated;
+      form.hidden = false;
+      const view = await viewReady;
+      if (request === latest) view.update(seatMap);
     } catch (err) { fail(msg)(err); }
   }
 
-  document.getElementById('form').addEventListener('submit', async (e) => {
+  form.addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (submit.disabled) return;
+    pending = submit.disabled = true;
     showMsg(msg, '');
     try {
       const r = await api('/seat-change/assign', { method: 'POST', data: new FormData(e.target) });
       location.href = r.redirect;
     } catch (err) {
+      pending = submit.disabled = false;
       fail(msg)(err);
-      refresh(false);
+      refresh();
     }
   });
 
-  refresh(true);
-  watchSeatMap(() => refresh(false));
+  refresh();
+  watchSeatMap(refresh);
 </script>
 </body>
 </html>

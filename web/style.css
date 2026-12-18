@@ -359,7 +359,31 @@ html:has(.office-view.is-fullscreen) { overflow: hidden; }
   margin: 8px 0 0;
 }
 
+/* ---- こもれびオフィス ---- */
+.komorebi-seated .header { flex-wrap: wrap; }
+.komorebi-seated .btn-primary { background: #245347; border-color: #245347; }
+.komorebi-seated #seat-info { color: #245347; font-size: 14px; }
+.komorebi-view .office-rooms { gap: 5px; }
+.komorebi-view .office-room-btn {
+  color: #234d40;
+  border-color: #cfe0d4;
+  background: #fffffff5;
+  padding: 8px 12px;
+}
+.komorebi-view .office-room-btn:hover { background: #e2f0e6; }
+.komorebi-view .office-room-btn.mine { background: #265c49; border-color: #265c49; color: #fff; }
+.komorebi-view .office-room-name { color: #245445; }
+@media (max-width: 710px) {
+  .komorebi-view .office-pad { display: none; }
+  .komorebi-view .office-rooms { width: calc(100% - 20px); max-width: none; justify-content: center; }
+  .komorebi-view .office-room-btn { font-size: 12px; padding: 6px 9px; }
+}
+@media (max-width: 475px) {
+  .komorebi-view .office-room-btn { flex-basis: calc(25% - 5px); padding-inline: 2px; white-space: nowrap; }
+}
+
 /* ---- 管理用画面 ---- */
+.tabs[hidden] { display: none; }
 .tabs { display: flex; gap: 6px; margin-bottom: 12px; }
 .tabs button { flex: 1; font-size: 13px; padding: 8px 4px; }
 .tabs button.active { background: var(--accent-bg); color: var(--accent); border-color: var(--accent); font-weight: 700; }

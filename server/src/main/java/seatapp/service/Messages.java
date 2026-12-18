@@ -18,6 +18,8 @@ public final class Messages {
             Map.entry("E-14", "MBTIを一覧から選んでください"),
             Map.entry("E-15", "A・Tは一覧から選んでください"),
             Map.entry("E-16", "キャラクターコードが違います"),
+            Map.entry("E-17", "勤務場所を選び直してください"),
+            Map.entry("E-18", "移動先が満席のため、変更を保存できませんでした。現在の席はそのままです。"),
             Map.entry("I-01", "管理者アカウントを追加しました"),
             Map.entry("KAIJU-FORBIDDEN", "怪獣ボタンを押せるのは、決められたアカウントだけです"),
             Map.entry("KAIJU-ACTIVE", "前回の対戦開始から4分経つと、また怪獣を呼べます"),

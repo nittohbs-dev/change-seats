@@ -1,0 +1,67 @@
+/* アカウント情報の勤務場所 */
+#workplace { margin: 14px 0 0; padding: 0; min-width: 0; border: 0; }
+#workplace legend { padding: 0; font-size: 13px; color: #71645c; }
+.workplace-options { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.workplace-options label {
+  --tone: #b14824;
+  --tint: #fff4ec;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  padding: 10px 12px;
+  margin: 4px 0 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: #71645c;
+  cursor: pointer;
+}
+.workplace-options .komorebi-choice { --tone: #245347; --tint: #eff7f0; }
+.workplace-options label:hover { border-color: var(--tone); }
+.workplace-options label:has(:checked) {
+  background: var(--tint);
+  border-color: var(--tone);
+  box-shadow: inset 0 0 0 1px var(--tone);
+}
+.workplace-options input {
+  grid-area: 1 / 2;
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  cursor: pointer;
+  accent-color: var(--tone);
+}
+.workplace-options svg { width: 26px; height: 26px; }
+.workplace-options strong, .workplace-options span { grid-column: 1 / -1; }
+.workplace-options strong { margin-top: 5px; font-size: 15px; color: var(--text); }
+#workplace-note { color: #71645c; }
+@media (max-width: 359px) {
+  .workplace-options label { padding: 8px; font-size: 12px; }
+}
+
+/* 出勤前。こもれびは出勤ボタンの下に座席図を置く。 */
+.entry-office, .map-caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.entry-office {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #fff4ec;
+  color: #9a4a1c;
+}
+.entry-office a { color: var(--text); }
+#entry #profile { border: 0; min-width: 0; padding: 0; margin: 0; }
+#entry #submit[hidden] { display: none; }
+#seat-note { color: #71645c; overflow-wrap: anywhere; }
+#seated-note:not([hidden]) { display: block; margin-top: 8px; color: #185fa5; text-decoration: underline; }
+.map-caption { font-size: 13px; margin: 14px 0 6px; color: #71645c; }
+.komorebi .entry-office { color: #245347; background: #eff7f0; }
+.komorebi #form:not([hidden]) { display: flex; flex-direction: column; }
+.komorebi #floor-plan { order: 1; }
+.komorebi #seat-note { margin-top: 14px; font-size: 14px; text-align: center; }
+.komorebi #submit { padding: 13px; font-size: 17px; }
+.komorebi #submit:enabled { color: #fff; background: #245347; border-color: #245347; }

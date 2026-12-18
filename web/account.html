@@ -2,17 +2,47 @@
 <html lang="ja">
 <head>
   <meta charset="utf-8">
+  <link rel="icon" href="data:,">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>アカウント情報</title>
   <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/workplace.css">
   <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
 </head>
 <body>
 <main class="card">
-  <h1>アカウント情報</h1>
+  <div class="header">
+    <h1>アカウント情報</h1>
+    <a href="/seat" id="back" class="btn-small">戻る</a>
+  </div>
   <form id="form">
-    <label for="name">名前（必須・100文字まで・席決め画面と共通）</label>
-    <input type="text" id="name" name="name" maxlength="100" placeholder="名前">
+    <label for="name">名前（必須・100文字まで）</label>
+    <input type="text" id="name" name="name" maxlength="100" placeholder="名前" required>
+    <fieldset id="workplace" aria-describedby="workplace-note" disabled hidden>
+      <legend>勤務場所</legend>
+      <div class="workplace-options">
+        <label>
+          <input type="radio" name="office" value="himeji" checked>
+          <svg viewBox="0 0 32 32" aria-hidden="true">
+            <path d="M3 28h26M6 28V5h14v23m0-17h6v17M11 28v-6h4v6M11 10h.5m3.5 0h.5M11 14h.5m3.5 0h.5M11 18h.5m3.5 0h.5"
+                  stroke="#ba512b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+          </svg>
+          <strong>姫路出社</strong>
+          <span>姫路オフィス</span>
+        </label>
+        <label class="komorebi-choice">
+          <input type="radio" name="office" value="komorebi">
+          <svg viewBox="0 0 32 32" aria-hidden="true">
+            <path fill="#306451" d="M15 27C6 27 2 20 3 10c10 1 14 7 12 17Z"/>
+            <path fill="#89a44e" d="M17 19C15 11 20 4 30 2c1 10-5 17-13 17Z"/>
+            <path fill="none" stroke="#306451" stroke-width="2" d="M15 31Q14 15 25 8"/>
+          </svg>
+          <strong>姫路以外</strong>
+          <span>こもれびオフィス</span>
+        </label>
+      </div>
+      <p class="note" id="workplace-note" aria-live="polite">在宅やほかの拠点で勤務する方は「姫路以外」を選んでください。出勤すると自動で席が決まります。</p>
+    </fieldset>
     <label for="mbti">分身のMBTI（任意）</label>
     <select id="mbti" name="mbti" aria-describedby="mbti-preview mbti-note" disabled>
       <option value="">未設定</option>
@@ -51,8 +81,8 @@
       <p id="ren-costume" class="fixed-costume" hidden><strong id="fixed-costume-text">レンはスーツ姿で登場します。</strong>ほかのキャラクターの服装はそのまま残ります。</p>
     </div>
     <p class="note">入力した内容は、変更するまで保存されます。プロフィールには名前・MBTI・課題・取り組みが表示されます。キャラクターと服装は全員のバーチャルオフィスに反映されます。</p>
-    <p id="msg" class="msg error"></p>
-    <button type="submit" class="btn-block">決定</button>
+    <p id="msg" class="msg error" role="alert"></p>
+    <button type="submit" class="btn-block" id="save" disabled>決定</button>
   </form>
 </main>
 <script src="/static/app.js"></script>
@@ -61,6 +91,7 @@
   import { initMbtiPicker } from '/static/office-mbti.js';
   const msg = document.getElementById('msg');
   const form = document.getElementById('form');
+  const save = document.getElementById('save');
   const costumes = document.getElementById('costumes');
   const preview = createPreview(document.getElementById('costume-preview'));
   let crowned = false;
@@ -128,6 +159,25 @@
 
   api('/me').then((me) => {
     crowned = me.crowned === true;
+    if (!me.seated) document.getElementById('back').href = '/seat-change';
+    // 勤務場所の設定がない簡易版ではフォームにも含めない。
+    if (me.office != null) {
+      const workplace = document.getElementById('workplace');
+      workplace.hidden = workplace.disabled = false;
+      form.elements.office.value = me.office === 'komorebi' ? 'komorebi' : 'himeji';
+      if (me.seated) {
+        const note = document.getElementById('workplace-note');
+        const explainMove = () => {
+          const office = form.elements.office.value;
+          const destination = office === 'komorebi' ? 'こもれびオフィス' : '姫路オフィス';
+          note.textContent = office === me.office
+            ? '勤務場所を変更して「決定」を押すと、すぐに席を移動します。'
+            : '「決定」を押すと、' + destination + 'に移動します。満席の場合は今の席に残ります。';
+        };
+        workplace.addEventListener('change', explainMove);
+        explainMove();
+      }
+    }
     document.getElementById('name').value = me.name;
     initMbtiPicker(me.mbti, me.mbtiVariant);
     document.getElementById('issue').value = me.issue ?? '';
@@ -138,15 +188,21 @@
     form.elements.avatar.value = avatar;
     form.elements.costume.value = costumeOf(me.costume);
     updatePreview();
+    save.disabled = false;
   }).catch(fail(msg));
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (save.disabled) return;
+    save.disabled = true;
     showMsg(msg, '');
     try {
       const r = await api('/account', { method: 'POST', data: new FormData(e.target) });
       location.href = r.redirect;
-    } catch (err) { fail(msg)(err); }
+    } catch (err) {
+      save.disabled = false;
+      fail(msg)(err);
+    }
   });
 
   /** 見本：選んだ分身をゆっくり回して見せる（3D が使えない時は、見本なしで選べる） */

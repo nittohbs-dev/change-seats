@@ -18,13 +18,17 @@ public class KaijuService {
     public static final long ACTIVE_MS = 240_000;
 
     private final Set<String> allowed;
+    private final SeatingService seating;
     private volatile long startedAt = 0;
 
-    public KaijuService(@Value("${app.kaiju.allowed-ids:}") String allowedIds) {
+    public KaijuService(@Value("${app.kaiju.allowed-ids:}") String allowedIds, SeatingService seating) {
+        this.seating = seating;
         this.allowed = Arrays.stream(allowedIds.split(",")).map(String::trim).filter((s) -> !s.isEmpty()).collect(Collectors.toSet());
     }
 
-    public boolean allowed(String accountId) { return accountId != null && allowed.contains(accountId); }
+    public boolean allowed(String accountId) {
+        return accountId != null && allowed.contains(accountId) && !seating.inKomorebi(accountId);
+    }
 
     /** 怪獣を出す。押せない人は 403、再使用までの間は 409。 */
     public synchronized long start(String accountId) {

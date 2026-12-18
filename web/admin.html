@@ -2,6 +2,7 @@
 <html lang="ja">
 <head>
   <meta charset="utf-8">
+  <link rel="icon" href="data:,">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>管理用画面</title>
   <link rel="stylesheet" href="/static/style.css">
@@ -40,7 +41,12 @@
   <!-- 座席配置図 -->
   <section class="tab-panel" id="tab-tables" hidden>
     <label>座席配置図（着席状況を表示。名前を押すとプロフィールを表示）</label>
+    <div id="office-switch" class="tabs" role="group" aria-label="表示するオフィス" hidden>
+      <button type="button" data-office="himeji" aria-pressed="true" class="active">姫路オフィス</button>
+      <button type="button" data-office="komorebi" aria-pressed="false">こもれびオフィス</button>
+    </div>
     <div id="table-list" class="office-view"></div>
+    <div id="komorebi-list" class="office-view" hidden></div>
     <p id="table-msg" class="msg error"></p>
 
     <div class="danger-zone">
@@ -74,15 +80,33 @@
   const tables = document.getElementById('tab-tables');
   let tableViewReady = null, tableRequest = 0;
 
+  const officeSwitch = document.getElementById('office-switch');
+  const himejiMap = document.getElementById('table-list');
+  const komorebiMap = document.getElementById('komorebi-list');
+  let komorebiReady;
+  document.querySelectorAll('#office-switch button').forEach(button => {
+    button.addEventListener('click', () => {
+      const remote = button.dataset.office === 'komorebi';
+      himejiMap.hidden = remote;
+      komorebiMap.hidden = !remote;
+      for (const option of officeSwitch.children) {
+        option.classList.toggle('active', option === button);
+        option.setAttribute('aria-pressed', String(option === button));
+      }
+      if (remote) komorebiReady ??= createSeatMap(komorebiMap, { office: 'komorebi' });
+      refreshTables();
+    });
+  });
+
   // タブ切り替え（ページを読み込み直さない）
-  document.querySelectorAll('.tabs button').forEach((tab) => {
+  document.querySelectorAll('[data-tab]').forEach((tab) => {
     tab.addEventListener('click', () => {
-      document.querySelectorAll('.tabs button').forEach((t) => t.classList.toggle('active', t === tab));
+      document.querySelectorAll('[data-tab]').forEach((t) => t.classList.toggle('active', t === tab));
       document.querySelectorAll('.tab-panel').forEach((p) => { p.hidden = p.id !== 'tab-' + tab.dataset.tab; });
       if (!tables.hidden) {
         // 座席配置図を初めて開いた時だけ3Dモデルを読み込み、席の通知を受け始める。
         if (!tableViewReady) {
-          tableViewReady = createSeatMap(document.getElementById('table-list'), { admin: true });
+          tableViewReady = createSeatMap(himejiMap, { admin: true });
           watchSeatMap(() => refreshTables(), tableViewReady);
         }
         refreshTables();
@@ -90,17 +114,19 @@
     });
   });
 
-  // モデルの準備後に席だけを取得する。再表示やリセットと重なった古い応答は使わない。
-  async function refreshTables(data) {
+  // 表示中のオフィスの着席者を更新する。再表示やリセットと重なった古い応答は使わない。
+  async function refreshTables() {
     if (tables.hidden) return;
     const request = ++tableRequest;
     const current = () => !tables.hidden && request === tableRequest;
     try {
-      const view = await tableViewReady;
+      const seats = await api('/seat-map?office=all');
       if (!current()) return;
-      const seats = data ?? await api('/seat-map');
+      officeSwitch.hidden = !seats.seats.some(s => officeOfSeat(s) === 'komorebi');
+      const office = komorebiMap.hidden ? 'himeji' : 'komorebi';
+      const view = await (komorebiMap.hidden ? tableViewReady : komorebiReady);
       if (!current()) return;
-      view.update(seats);
+      view.update(officeMap(seats, office));
       if (tableMsg.classList.contains('error')) showMsg(tableMsg, '');
     } catch (err) { if (current()) fail(tableMsg)(err); }
   }
@@ -157,7 +183,7 @@
     if (!confirm('全員を強制帰社にします。よろしいですか？')) return;
     const data = await call('/admin/daily-reset', 'POST', null, tableMsg);
     if (data) {
-      refreshTables(data);
+      refreshTables();
       showMsg(tableMsg, '0時の処理を実行しました', 'success');
     }
   });

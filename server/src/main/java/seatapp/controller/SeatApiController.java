@@ -47,6 +47,7 @@ public class SeatApiController {
         m.put("id", a.accountId);
         m.put("admin", user.admin());
         m.put("name", a.name == null ? "" : a.name);
+        m.put("office", AccountService.officeOf(a));
         m.put("mbti", AccountService.mbtiOf(a));
         m.put("mbtiVariant", AccountService.mbtiVariantOf(a));
         m.put("issue", a.issue == null ? "" : a.issue);
@@ -60,8 +61,8 @@ public class SeatApiController {
     }
 
     @GetMapping("/seat-map")
-    Map<String, Object> seatMap(@AuthenticationPrincipal AppUser user) {
-        Map<String, Object> m = seating.seatMap(user.accountId());
+    Map<String, Object> seatMap(@AuthenticationPrincipal AppUser user, @RequestParam(required = false) String office) {
+        Map<String, Object> m = seating.seatMap(user.accountId(), "all".equals(office));
         addKaiju(m, user.accountId(), kaiju);
         return m;
     }
@@ -87,9 +88,9 @@ public class SeatApiController {
         return ResponseEntity.ok(p);
     }
 
-    /** 名前とMBTIを保存して席決め。すでに着席していれば同じ席のまま /seat へ。満席は E-03。 */
+    /** アカウントの勤務場所に出勤。すでに着席していれば同じ席のまま /seat へ。満席は E-03。 */
     @PostMapping("/seat-change/assign")
-    Map<String, Object> assign(@AuthenticationPrincipal AppUser user, @RequestParam(defaultValue = "") String name,
+    Map<String, Object> assign(@AuthenticationPrincipal AppUser user, @RequestParam(required = false) String name,
                                @RequestParam(required = false) String mbti, @RequestParam(required = false) String mbtiVariant) {
         seating.assign(user.accountId(), name, mbti, mbtiVariant);
         events.changed();
@@ -114,8 +115,8 @@ public class SeatApiController {
                              @RequestParam(defaultValue = "") String issue, @RequestParam(defaultValue = "") String effort,
                              @RequestParam(defaultValue = "") String costume, @RequestParam(defaultValue = "") String avatar,
                              @RequestParam(required = false) String mbti, @RequestParam(required = false) String mbtiVariant,
-                             @RequestParam(defaultValue = "") String avatarCode) {
-        accounts.saveProfile(user.accountId(), name, issue, effort, costume, avatar, mbti, mbtiVariant, avatarCode);
+                             @RequestParam(defaultValue = "") String avatarCode, @RequestParam(required = false) String office) {
+        seating.saveProfile(user.accountId(), name, issue, effort, costume, avatar, mbti, mbtiVariant, avatarCode, office);
         events.changed();
         return Map.of("redirect", "/seat");
     }

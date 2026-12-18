@@ -2,11 +2,11 @@
 <html lang="ja">
 <head>
   <meta charset="utf-8">
+  <link rel="icon" href="data:,">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>バーチャルオフィス</title>
   <link rel="stylesheet" href="/static/style.css">
   <link rel="stylesheet" href="/static/office-social.css">
-  <link rel="preload" href="/static/office.glb" as="fetch" crossorigin>
   <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
 </head>
 <body>
@@ -24,7 +24,6 @@
 <script>
   const msg = document.getElementById('msg');
   const map = document.getElementById('map');
-  const viewReady = createSeatMap(map);
 
   document.getElementById('leave').addEventListener('click', async () => {
     try {
@@ -33,7 +32,14 @@
     } catch (err) { fail(msg)(err); }
   });
 
-  watchMySeat(viewReady, msg);
+  watchMySeat(office => {
+    if (office === 'komorebi') {
+      document.title = document.querySelector('h1').textContent = 'こもれびオフィス';
+      document.querySelector('.midnight-note').textContent =
+        '「自席」で自分の分身に戻れます。毎日 0:00 に全員が自動で帰社します。';
+    }
+    return createSeatMap(map, { office });
+  }, msg);
 </script>
 </body>
 </html>
