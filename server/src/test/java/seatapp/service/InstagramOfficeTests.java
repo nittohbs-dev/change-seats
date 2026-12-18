@@ -151,6 +151,56 @@ class InstagramOfficeTests {
     }
 
     @Test
+    void 新しい撮影PCだけが両オフィスを取得し従来のリールPCには姫路だけを返す() throws Exception {
+        var staff = new java.util.ArrayList<SeatingRepository.Worker>();
+        for (long base : new long[] {0, 100}) {
+            for (long i = 1; i <= 24; i++) staff.add(worker(base + i, "shizuku", "ninja"));
+        }
+        when(seating.workers()).thenReturn(staff);
+        var legacy = mvc.perform(signed(WORKERS, "{}", 0, KEYS)).andExpect(status().isOk())
+                .andExpect(header().string("X-Office-Strategy", "1")).andReturn().getResponse();
+        var oldRoster = InstagramOffice.JSON.readValue(legacy.getContentAsByteArray(), Worker[].class);
+        assertThat(oldRoster).hasSize(24).allSatisfy(w -> assertThat(w.seatId()).isBetween(1L, 24L));
+        bridge(WORKERS);
+        var roster = client.workers();
+        assertThat(roster).hasSize(48).contains(new Worker(101L, "shizuku", "ninja"), new Worker(124L, "shizuku", "ninja"));
+        assertThat(roster).extracting(Worker::seatId).doesNotHaveDuplicates().doesNotContain(25L);
+        server.verify();
+        mvc.perform(signed(WORKERS, "{}", 0, KEYS).content(InstagramOffice.ALL_OFFICES)).andExpect(status().isForbidden());
+        mvc.perform(signed(WORKERS, "{\"office\":\"other\"}", 0, KEYS)).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void こもれびでの撮影と両オフィス合同の分析と投稿記録を署名付きで受け取れる() throws Exception {
+        var staff = List.of(worker(1, "ren", "chef"), worker(101, "ren", "suit"), worker(124, "komugi", "none"));
+        when(seating.workers()).thenReturn(staff);
+        bridge(EVENT);
+        bridge(EVENT);
+        bridge(REPORT);
+        long now = System.currentTimeMillis();
+        client.send("ren", 101L, "CAPTURING", null, null, null, null);
+        client.send("ren", 1L, "MEASURED", null, 101L, "ren", now);
+        var report = new InstagramOffice.Report(124L, "komugi", now, "木の席に仲間", "方針", "原稿", "指示",
+                UUID.randomUUID(), new InstagramTeam.Member(101L, "ren"), new InstagramTeam.Member(1L, "ren"));
+        client.report(report);
+        verify(events).social("ren", "CAPTURING", null, 101L);
+        verify(events).analysis(new EventBus.Analysis("ren", 1L, "ren", 101L, now), "MEASURED", null);
+        verify(journal).report(report, null);
+        verify(events).social("komugi", "PUBLISHED", null, 124L);
+        server.verify();
+        for (long id : new long[] {0, 25, 26, 100, 125}) {
+            assertThatThrownBy(() -> client.send("ren", id, "CAPTURING", null, null, null, null))
+                    .isInstanceOf(IllegalStateException.class);
+            mvc.perform(signed(EVENT, "{\"avatar\":\"ren\",\"seatId\":" + id + ",\"kind\":\"PHOTO\"}", 0, KEYS))
+                    .andExpect(status().isForbidden());
+        }
+        mvc.perform(signed(EVENT, "{\"avatar\":\"ren\",\"seatId\":101,\"kind\":\"REEL_SCRIPT\"}", 0, KEYS))
+                .andExpect(status().isForbidden());
+        mvc.perform(signed(EVENT, "{\"avatar\":\"ren\",\"seatId\":102,\"kind\":\"PHOTO\"}", 0, KEYS))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
     void 三人の業務通知と公開時の署名を照合し未公開の素材を進捗に含めない() {
         var staff = List.of(worker(1, "ren", "suit"), worker(2, "ren", "none"), worker(3, "komugi", "none"));
         when(seating.workers()).thenReturn(staff);

@@ -282,6 +282,24 @@ class OfficeWorkJournalTests {
     }
 
     @Test
+    void こもれびの三桁の席でも公開後の業務履歴と写真はログインした人だけに返す() throws Exception {
+        var actor = seats.findBySeatId(1L).orElseThrow();
+        actor.seatId = 124L;
+        seats.saveAndFlush(actor);
+        journal.report(new InstagramOffice.Report(124L, "nukumo", System.currentTimeMillis(),
+                "木の席", "方針", "原稿", "指示", UUID.randomUUID()), PHOTO);
+        var id = journal.history(124L).items().getFirst().id();
+        String path = "/api/seats/124/work";
+        mvc.perform(get(path)).andExpect(status().isUnauthorized());
+        mvc.perform(get(path).with(user("reader"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].kind").value("PUBLISHED"));
+        mvc.perform(get(photoUrl(124, id))).andExpect(status().isUnauthorized());
+        mvc.perform(get(photoUrl(124, id)).with(user("reader"))).andExpect(status().isOk())
+                .andExpect(content().bytes(PHOTO));
+        mvc.perform(get(COUNTS).with(user("reader"))).andExpect(jsonPath("$.counts[0].seatId").value(124));
+    }
+
+    @Test
     void 席替え後も同じ分身にだけ表示し同席の別人や着替えた別キャラに移さない() {
         published(System.currentTimeMillis());
         var id = journal.history(1L).items().getFirst().id();

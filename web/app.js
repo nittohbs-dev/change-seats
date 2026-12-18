@@ -120,22 +120,42 @@ function watchSeatMap(refresh, viewReady) {
   });
 }
 
-// 着席後の2D図・3Dオフィス用。自分の席も座席図に含まれるので、毎回 /me を別に取得する必要はない。
-function watchMySeat(viewReady, msg) {
-  let latest = 0;
+// 出勤後は実際に割り当てられた席で表示するオフィスを判断する。
+function officeOfSeat(seat) {
+  return seat.id >= 101 && seat.id <= 124 ? 'komorebi' : 'himeji';
+}
+
+function officeMap(data, office) {
+  const seats = data.seats.filter(s => officeOfSeat(s) === office);
+  if (office === 'komorebi') return { seats, office, now: data.now };
+  return { ...data, seats, office };
+}
+
+// 自分の席を確認してから該当するオフィスを一度だけ読み込む。更新時は同じ視点を維持する。
+function watchMySeat(createView, msg) {
+  let latest = 0, activeOffice, start;
+  const viewReady = new Promise(resolve => { start = resolve; }).then(mine => createView(activeOffice, mine));
   async function refresh() {
     const request = ++latest;
     try {
-      const data = await api('/seat-map');
+      const data = await api('/seat-map?office=all');
       if (request !== latest) return;
-      if (!data.seats.some((s) => s.state === 'mine')) {
+      const mine = data.seats.find(s => s.state === 'mine');
+      if (!mine) {
         alert('0時になったため、自動で帰社しました。');
         return logoutAndGoHome();
       }
+      const office = officeOfSeat(mine);
+      // 別タブで勤務場所を変更したら、新しいオフィスの座席図や3Dモデルを読み直す。
+      if (activeOffice && activeOffice !== office) return location.reload();
       const receivedAt = Date.now();
+      if (!activeOffice) {
+        activeOffice = office;
+        start(mine);
+      }
       const view = await viewReady;
       if (request !== latest) return;
-      view.update(data, receivedAt);
+      view.update(officeMap(data, office), receivedAt, data);
       showMsg(msg, '');
     } catch (err) { if (request === latest) fail(msg)(err); }
   }
@@ -157,12 +177,14 @@ function fail(el) {
  * 戻り値の update(seatMap) に /api/seat-map の結果を渡すと、着席者の模型と名前が更新される。
  * 分身や名前を押すと、実運用の業務履歴とプロフィールを確認できる。
  */
-async function createSeatMap(container, { admin = false } = {}) {
+async function createSeatMap(container, { admin = false, office = 'himeji' } = {}) {
   container.replaceChildren(el('div', 'office-loading', '座席配置図を読み込み中…'));
   try {
     const { createOfficeView } = await import('/static/office-view.js');
     const { server } = await backendReady;
+    const fetchPerson = (id, signal) => api(`/seats/${id}/person`, { signal });
     return await createOfficeView(container, {
+      office,
       // 管理画面だけが当日分の撮影と運用状況の確認を行う。公開はサーバーの定期処理に任せる。
       instagram: admin && server ? {
         preview: () => api('/admin/instagram'),
@@ -172,10 +194,10 @@ async function createSeatMap(container, { admin = false } = {}) {
         verify: (data) => api('/admin/instagram/verify', { method: 'POST', data }),
         posts: () => api('/admin/instagram/posts'),
       } : null,
-      fetchPerson: (id, signal) => api(`/seats/${id}/person`, { signal }),
+      fetchPerson,
       fetchWork: server ? (id, signal) => api(`/seats/${id}/work`, { signal }) : null,
       fetchWorkCounts: server ? signal => api('/office/work-counts', { signal }) : null,
-      fetchTv: server ? signal => api('/office/tv', { signal }) : null,
+      fetchTv: server && office === 'himeji' ? signal => api('/office/tv', { signal }) : null,
       startKaiju: () => api('/kaiju', { method: 'POST' }),   // 怪獣ボタン（押せる人にだけ、ボタンが出る）
     });
   } catch (e) {

@@ -43,7 +43,9 @@ public class InstagramOffice {
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
             .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT)
             .disable(MapperFeature.ALLOW_COERCION_OF_SCALARS).build();
-    static final byte[] EMPTY = "{}".getBytes(StandardCharsets.UTF_8);
+    private static final byte[] EMPTY = "{}".getBytes(StandardCharsets.UTF_8);
+    // 旧撮影PCとリールPCは {} を署名し、姫路の一般席だけを受け取る。
+    static final byte[] ALL_OFFICES = "{\"office\":\"all\"}".getBytes(StandardCharsets.UTF_8);
     private static final int SKEW = 90;
     private static final Set<String> POSTING = Set.of("CAPTURING", "PHOTO", "CHECKING", "WRITING", "CODEX_ANALYZING", "CODEX_DONE",
             "PREPARING", "PUBLISHING", "PUBLISHED", "FAILED", "UNKNOWN");
@@ -90,7 +92,9 @@ public class InstagramOffice {
                     Long partnerSeatId, String partnerAvatar, Long analysisStartedAt) {
         boolean valid(long now) {
             if (!workerId(seatId, avatar) || kind == null) return false;
-            if (POSTING.contains(kind) || REEL_STEPS.contains(kind) || REEL_RESULTS.contains(kind))
+            boolean reel = REEL_STEPS.contains(kind) || REEL_RESULTS.contains(kind);
+            if (reel && !himejiSeat(seatId)) return false;
+            if (POSTING.contains(kind) || reel)
                 return delta == null && partnerSeatId == null && partnerAvatar == null && analysisStartedAt == null;
             if (!ANALYSIS.contains(kind) || analysisStartedAt == null
                     || analysisStartedAt < now - 900_000L || analysisStartedAt > now + SKEW * 1000L) return false;
@@ -161,8 +165,13 @@ public class InstagramOffice {
         }
     }
 
+    static boolean himejiSeat(Long id) {
+        return id != null && id >= 1 && id <= 24;
+    }
+
     static boolean workerId(Long seatId, String avatar) {
-        return seatId != null && seatId >= 1 && seatId <= 24 && avatar != null && AccountService.AVATARS.contains(avatar);
+        return (himejiSeat(seatId) || seatId != null && seatId >= 101 && seatId <= 124)
+                && avatar != null && AccountService.AVATARS.contains(avatar);
     }
 
     private List<Worker> current() {
@@ -175,8 +184,10 @@ public class InstagramOffice {
     }
 
     public List<Worker> workers(Headers headers, InputStream body) {
-        if (!Arrays.equals(EMPTY, verify(WORKERS, headers, body))) throw denied();
-        return current();
+        byte[] request = verify(WORKERS, headers, body);
+        if (Arrays.equals(ALL_OFFICES, request)) return current();
+        if (Arrays.equals(EMPTY, request)) return current().stream().filter(w -> himejiSeat(w.seatId())).toList();
+        throw denied();
     }
 
     private static boolean present(List<Worker> workers, Long seat, String avatar) {

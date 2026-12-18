@@ -1,8 +1,8 @@
-// デモ版: サーバー（SeatApp.java）がない環境（Vercelなど）で、サーバーの代わりにブラウザ内で処理する。
+// デモ版: サーバーがない環境（Vercelなど）で、サーバーの代わりにブラウザ内で処理する。
 // 席・アカウント・お題は localStorage（同じブラウザの全タブで共有）、
 // ログイン中のIDは sessionStorage（タブごと）に保存する。
 // → 同じブラウザで別タブを開き、違うIDでログインすると複数人の席決めを試せる。
-// URL・入力チェック・メッセージ・席の配置は SeatApp.java と同じにしている。
+// URL・入力チェック・メッセージ・席の配置はサーバー版に合わせる。
 window.demoBackend = (() => {
   const MSG = {
     'E-01': 'IDまたはパスワードが違います',
@@ -17,15 +17,20 @@ window.demoBackend = (() => {
     'E-14': 'MBTIを一覧から選んでください',
     'E-15': 'A・Tは一覧から選んでください',
     'E-16': 'キャラクターコードが違います',
+    'E-17': '勤務場所を選び直してください',
+    'E-18': '移動先が満席のため、変更を保存できませんでした。現在の席はそのままです。',
     'I-01': '管理者アカウントを追加しました',
     AUTH: 'ログインしてください',
   };
 
-  // ---------- 席（office-seats.json から読む。SeatApp.java と同じ） ----------
-  let SEATS = [];
+  // ---------- 席（office-seats.json と komorebi-layout.js に対応） ----------
+  let himeji = [];
+  const komorebi = Array.from({ length: 24 }, (_, i) => ({
+    id: 101 + i, group: i < 8 ? 'tree' : i < 20 ? 'desk' : 'window',
+  }));
   async function init() {
     const data = await (await fetch('/static/office-seats.json')).json();
-    SEATS = data.seats.filter((x) => !x.reserved).map((x) => ({ id: x.id, group: x.group }));
+    himeji = data.seats.filter((x) => !x.reserved).map((x) => ({ id: x.id, group: x.group }));
   }
 
   // ---------- データ保存 ----------
@@ -74,6 +79,7 @@ window.demoBackend = (() => {
   const unlock = (code) => Object.keys(AVATAR_CODES).filter((id) => AVATAR_CODES[id] === String(code ?? '').trim());
   const costumeOf = (a) => (COSTUMES.includes(a.costume) ? a.costume : 'none');
   const avatarOf = (a) => (AVATARS.includes(a.avatar) ? a.avatar : 'nukumo');
+  const officeOf = (a) => a.office === 'komorebi' ? 'komorebi' : 'himeji';
   const MBTI = /^[EI][SN][TF][JP]$/i;
   const MBTI_VARIANT = /^[AT]$/i;
   const mbtiOf = (a) => (typeof a.mbti === 'string' && MBTI.test(a.mbti) ? a.mbti.toUpperCase() : '');
@@ -96,10 +102,30 @@ window.demoBackend = (() => {
   const KAIJU_IDS = ['xxxxx'];
   const KAIJU_ACTIVE_MS = 240000;
   const kaijuSince = (s) => (s.kaijuAt && Date.now() - s.kaijuAt < KAIJU_ACTIVE_MS ? s.kaijuAt : null);
+  const canKaiju = (s, user) => KAIJU_IDS.includes(user) && !komorebi.some(seat => s.seatings[seat.id] === user);
 
-  function seatMap(s, viewer) {
+  // 出勤・勤務場所の変更に共通。空席が見つかるまで現在の席を手放さない。
+  function place(s, user, office, previous = null) {
+    const seats = office === 'komorebi' ? komorebi : himeji;
+    if (previous !== null && seats.some(seat => seat.id === Number(previous))) return true;
+    const free = seats.filter(seat => !s.seatings[seat.id]);
+    if (!free.length) return false;
+    const tree = free.filter(seat => seat.group === 'tree');
+    const choices = tree.length ? tree : free;
+    const seatId = choices[Math.floor(Math.random() * choices.length)].id;
+    s.seatedAt ??= {};
+    if (previous !== null) {
+      delete s.seatings[previous];
+      delete s.seatedAt[previous];
+    }
+    s.seatings[seatId] = user;
+    s.seatedAt[seatId] = Date.now();
+    return true;
+  }
+
+  function seatMap(s, viewer, all = false) {
     return {
-      seats: SEATS.map((seat) => {
+      seats: (all ? himeji.concat(komorebi) : himeji).map((seat) => {
         const who = s.seatings[seat.id];
         const state = !who ? 'free' : who === viewer ? 'mine' : 'taken';
         const o = { ...seat, state };
@@ -117,7 +143,7 @@ window.demoBackend = (() => {
       }),
       now: Date.now(),
       kaiju: kaijuSince(s),
-      canKaiju: KAIJU_IDS.includes(viewer),
+      canKaiju: canKaiju(s, viewer),
     };
   }
 
@@ -145,8 +171,8 @@ window.demoBackend = (() => {
     return seatOf(s, id) !== null ? '/seat' : '/seat-change';
   }
 
-  // ---------- サーバーの代わり（URLと動きは SeatApp.java と同じ） ----------
-  function handle(url, method, f) {
+  // ---------- サーバーの代わり ----------
+  function handle(url, method, f = {}) {
     const s = load();
     const user = currentUser();
     const done = (result) => { save(s); return result; };
@@ -203,12 +229,15 @@ window.demoBackend = (() => {
     let m;
     if (method === 'GET' && url === '/me') {
       const a = account(s, user);
-      return { id: user, admin: isAdmin(s, user), ...a, mbti: mbtiOf(a), mbtiVariant: mbtiVariantOf(a),
+      return { id: user, admin: isAdmin(s, user), ...a, office: officeOf(a), mbti: mbtiOf(a), mbtiVariant: mbtiVariantOf(a),
         costume: costumeOf(a), avatar: avatarOf(a), seated: seatOf(s, user) !== null, topic: topicText(s) };
     }
     if (method === 'GET' && url === '/seat-map') return seatMap(s, user);
+    if (method === 'GET' && url.startsWith('/seat-map?')) {
+      return seatMap(s, user, new URLSearchParams(url.split('?')[1]).get('office') === 'all');
+    }
     if (method === 'POST' && url === '/kaiju') {
-      if (!KAIJU_IDS.includes(user)) throw { error: 'KAIJU-FORBIDDEN', message: '怪獣ボタンを押せるのは、決められたアカウントだけです' };
+      if (!canKaiju(s, user)) throw { error: 'KAIJU-FORBIDDEN', message: '怪獣ボタンを押せるのは、決められたアカウントだけです' };
       if (kaijuSince(s)) throw { error: 'KAIJU-ACTIVE', message: '前回の対戦開始から4分経つと、また怪獣を呼べます' };
       s.kaijuAt = Date.now();
       return done({ kaiju: s.kaijuAt, now: Date.now() });
@@ -220,16 +249,12 @@ window.demoBackend = (() => {
       return { name: a.name, issue: a.issue ?? '', effort: a.effort ?? '' };
     }
     if (method === 'POST' && url === '/seat-change/assign') {
-      const bad = validate([[f.name ?? '', true, 100]]); if (bad) err(bad);
       const a = account(s, user);
+      const name = f.name ?? a.name;
+      const bad = validate([[name, true, 100]]); if (bad) err(bad);
       setMbti(a, f);
-      a.name = f.name;
-      if (seatOf(s, user) !== null) return done({ redirect: '/seat' });
-      const free = SEATS.filter((seat) => !s.seatings[seat.id]);
-      if (!free.length) { save(s); err('E-03'); }
-      const seatId = free[Math.floor(Math.random() * free.length)].id;
-      s.seatings[seatId] = user;
-      (s.seatedAt ??= {})[seatId] = Date.now();
+      a.name = name;
+      if (seatOf(s, user) === null && !place(s, user, officeOf(a))) { save(s); err('E-03'); }
       return done({ redirect: '/seat' });
     }
     if (method === 'POST' && url === '/seat/leave') {
@@ -240,6 +265,7 @@ window.demoBackend = (() => {
       return { redirect: '/' };
     }
     if (method === 'POST' && url === '/account') {
+      if (f.office !== undefined && !['himeji', 'komorebi'].includes(f.office)) err('E-17');
       // 課題の2項目は任意。保存した内容は、次に変更するまで残る（帰社・0時の処理でも消さない）
       const bad = validate([[f.name ?? '', true, 100], [f.issue ?? '', false, 200], [f.effort ?? '', false, 200]]); if (bad) err(bad);
       if (f.costume && !COSTUMES.includes(f.costume)) err('E-12');
@@ -250,6 +276,12 @@ window.demoBackend = (() => {
       if (avatar in AVATAR_CODES && avatarOf(a) !== avatar && !unlock(f.avatarCode).includes(avatar)) err('E-16');
       setMbti(a, f);
       Object.assign(a, { name: f.name, issue: f.issue ?? '', effort: f.effort ?? '' });
+      if (f.office !== undefined) {
+        const current = seatOf(s, user);
+        // 失敗時は done を呼ばず、プロフィールと席の両方を変更前のまま残す。
+        if (current !== null && !place(s, user, f.office, current)) err('E-18');
+        a.office = f.office;
+      }
       if (f.costume) a.costume = f.costume;
       if (avatar) a.avatar = avatar;
       return done({ redirect: '/seat' });

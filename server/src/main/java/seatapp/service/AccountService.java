@@ -130,6 +130,10 @@ public class AccountService {
         return a != null && a.avatar != null && AVATARS.contains(a.avatar) ? a.avatar : Account.DEFAULT_AVATAR;
     }
 
+    public static String officeOf(Account a) {
+        return Account.KOMOREBI.equals(a.office) ? Account.KOMOREBI : Account.HIMEJI;
+    }
+
     public static String mbtiOf(Account a) {
         return a != null && a.mbti != null && MBTI.matcher(a.mbti).matches() ? a.mbti.toUpperCase(Locale.ROOT) : "";
     }
@@ -222,11 +226,11 @@ public class AccountService {
         return out;
     }
 
-    /** 席決めの時の名前とMBTIを保存する */
+    /** 出勤だけの場合は保存済みの名前・MBTIを使う。従来の席決め画面からの入力にも対応する。 */
     @Transactional
     public Account saveNameAndMbti(String id, String name, String mbti, String mbtiVariant) {
         Account a = get(id);
-        setNameAndMbti(a, name, mbti, mbtiVariant);
+        setNameAndMbti(a, name == null ? a.name : name, mbti, mbtiVariant);
         return accounts.save(a);
     }
 }

@@ -13,7 +13,7 @@ import seatapp.service.OfficeWorkJournal;
 /** ログイン中のオフィス画面専用。Metaへの一時配信URLとは分け、クリックした分身の写真だけを返す。 */
 @RestController
 public class OfficeWorkController {
-    private static final String WORK = "/api/seats/{seatId:[0-9]{1,2}}/work";
+    private static final String WORK = "/api/seats/{seatId:[0-9]{1,3}}/work";
     private final OfficeWorkJournal journal;
 
     public OfficeWorkController(OfficeWorkJournal journal) {

@@ -292,6 +292,27 @@ class InstagramBackgroundTests {
     }
 
     @Test
+    void 両オフィスの名簿をそのまま撮影に渡し隣り合う枠で撮影場所が交代する() throws IOException {
+        var remote = new Worker(107L, "nukumo", "chef");
+        var staff = List.of(ACTOR, remote);
+        when(office.workers()).thenReturn(staff);
+        when(instagram.preview()).thenReturn(new InstagramService.Preview(false, "", ""));
+        when(instagram.usesRelay()).thenReturn(false);
+        when(camera.capture(any(), eq(staff))).thenReturn(jpeg());
+        job("preview", NOON).tick();
+        job("preview", NOON.plusSeconds(3600)).tick();
+        verify(camera).capture(ACTOR, staff);
+        verify(camera).capture(remote, staff);
+        noSubmission();
+        long now = System.currentTimeMillis();
+        var frame = new ObjectMapper().readTree(InstagramCamera.frame(remote, staff, now, now));
+        assertThat(frame.path("seatId").asLong()).isEqualTo(107);
+        assertThat(frame.path("workers").size()).isEqualTo(2);
+        assertThatThrownBy(() -> InstagramCamera.frame(remote, List.of(remote, new Worker(25L, "ren", "none")), now, now))
+                .isInstanceOf(IOException.class);
+    }
+
+    @Test
     void 試写は同日一枚をローカルだけに保存する() throws IOException {
         when(instagram.preview()).thenReturn(new InstagramService.Preview(false, "", ""));
         when(instagram.usesRelay()).thenReturn(false);

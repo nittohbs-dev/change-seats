@@ -359,7 +359,80 @@ html:has(.office-view.is-fullscreen) { overflow: hidden; }
   margin: 8px 0 0;
 }
 
+/* ---- 交流中も勤務場所と席は固定 ---- */
+.floor-nav:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+.floor-options { display: flex; gap: 3px; border-radius: 12px; background: #f6f3ef; padding: 3px; }
+.floor-options button, #exchange {
+  padding: 8px 14px;
+  font-size: 13px;
+  line-height: 1.4;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  color: #615a54;
+  background: transparent;
+  font-weight: 700;
+}
+.floor-options [aria-pressed="true"] {
+  color: #98411d;
+  background: #fff;
+  border-color: #eed7c6;
+  box-shadow: 0 1px 4px #4e311513;
+}
+.floor-options [data-office="komorebi"][aria-pressed="true"] { border-color: #bcd9c9; color: #245347; }
+.home-tag { font-size: 10px; margin-left: 6px; background: #0000000a; padding: 2px 4px; border-radius: 4px; }
+#exchange:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #fff;
+  background: #245347;
+}
+#exchange:hover { background: #173e34; }
+.exchange-info { font-size: 13px; text-align: center; color: #245347; overflow-wrap: anywhere; margin: 10px 0 0; }
+.office-view .person-label.guest:not(.mine) { color: #fff; background: #236553; border-color: #c3e4d6; }
+.office-view .speech.exchange { border-color: #77b5a2; color: #153d32; font-weight: 700; }
+@media (max-width: 520px) {
+  .office-view .speech.exchange { max-width: 136px; }
+  .office-view .speech.exchange.from-guest { left: -25px; }
+  .office-view .speech.exchange.from-guest::after { left: calc(50% + 25px); }
+  .office-view .person-label.guest { max-width: 124px; }
+  .floor-options button, #exchange { font-size: 12px; padding: 8px; }
+  #exchange:not([hidden]) { gap: 4px; }
+  .home-tag { margin-left: 3px; padding-inline: 3px; }
+}
+
+/* ---- こもれびオフィス ---- */
+.komorebi-seated .header { flex-wrap: wrap; }
+.komorebi-seated .btn-primary { background: #245347; border-color: #245347; }
+.komorebi-seated #seat-info { color: #245347; font-size: 14px; }
+.komorebi-view .office-rooms { gap: 5px; }
+.komorebi-view .office-room-btn {
+  color: #234d40;
+  border-color: #cfe0d4;
+  background: #fffffff5;
+  padding: 8px 12px;
+}
+.komorebi-view .office-room-btn:hover { background: #e2f0e6; }
+.komorebi-view .office-room-btn.mine { background: #265c49; border-color: #265c49; color: #fff; }
+.komorebi-view .office-room-name { color: #245445; }
+@media (max-width: 710px) {
+  .komorebi-view .office-pad { display: none; }
+  .komorebi-view .office-rooms { width: calc(100% - 20px); max-width: none; justify-content: center; }
+  .komorebi-view .office-room-btn { font-size: 12px; padding: 6px 9px; }
+}
+@media (max-width: 475px) {
+  .komorebi-view .office-room-btn { flex-basis: calc(25% - 5px); padding-inline: 2px; white-space: nowrap; }
+}
+
 /* ---- 管理用画面 ---- */
+.tabs[hidden] { display: none; }
 .tabs { display: flex; gap: 6px; margin-bottom: 12px; }
 .tabs button { flex: 1; font-size: 13px; padding: 8px 4px; }
 .tabs button.active { background: var(--accent-bg); color: var(--accent); border-color: var(--accent); font-weight: 700; }

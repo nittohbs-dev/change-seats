@@ -1,3 +1,5 @@
+import { drawKomorebi, komorebiPlan } from './komorebi-map2d.js';
+
 // 真上から見た2Dの座席配置図（<canvas>）
 // 家具の位置は office-layout.json、席の位置は office-seats.json（どちらも Blender のオフィスから書き出し。座標も Blender と同じ）。
 // 家具・壁は、真上から見た形を小さな長方形の集まりにしたもの（Blender の形どおり）。
@@ -24,8 +26,8 @@ export async function createOfficeMap2d(container) {
     fetch('/static/office-layout.json').then((r) => r.json()),
     fetch('/static/office-seats.json').then((r) => r.json()),
   ]);
-  const b = layout.bounds;
-  const W = b.x1 - b.x0, H = b.y1 - b.y0;
+  const himeji = { bounds: layout.bounds, seats: seatData.seats, radius: SEAT_R };
+  let plan;
   container.classList.add('office-map2d');
   container.replaceChildren();
   const canvas = document.createElement('canvas');
@@ -36,6 +38,9 @@ export async function createOfficeMap2d(container) {
   let state = new Map();   // 席ID → {state, initial}
 
   function draw() {
+    if (!plan) return;
+    const b = plan.bounds;
+    const W = b.x1 - b.x0, H = b.y1 - b.y0;
     const cssW = container.clientWidth;
     if (!cssW) return;
     const cssH = Math.round(cssW * H / W);
@@ -47,6 +52,14 @@ export async function createOfficeMap2d(container) {
     const sc = cssW / W * dpr;                              // 1単位あたりのピクセル
     const X = (x) => (x - b.x0) * sc, Y = (y) => (b.y1 - y) * sc;   // 北（+y）を上にする
 
+    if (plan === komorebiPlan) drawKomorebi(ctx, sc);
+    else drawHimeji(ctx, sc, X, Y, dpr);
+
+    drawSeats(sc, X, Y, dpr);
+  }
+
+  function drawHimeji(ctx, sc, X, Y, dpr) {
+    const b = layout.bounds;
     ctx.fillStyle = COLORS.floor;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.strokeStyle = COLORS.grid;
@@ -74,15 +87,17 @@ export async function createOfficeMap2d(container) {
       const r = layout.anchors?.[key];
       if (r) ctx.fillText(text, X((r[0] + r[2]) / 2), Y((r[1] + r[3]) / 2));
     }
+  }
 
-    // 席
-    for (const seat of seatData.seats) {
+  function drawSeats(sc, X, Y, dpr) {
+    for (const seat of plan.seats) {
       const st = state.get(seat.id);
       if (seat.reserved && (!st || st.state === 'free')) continue;
-      const cx = X(seat.x), cy = Y(seat.y), r = SEAT_R * sc;
+      const cx = X(seat.x), cy = Y(seat.y), r = plan.radius * sc;
       ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      if (plan === komorebiPlan) { ctx.fillStyle = '#fff'; ctx.fill(); }
       if (!st || st.state === 'free') {
-        ctx.setLineDash([4 * dpr, 3 * dpr]); ctx.lineWidth = Math.max(1.5, 1.5 * dpr); ctx.strokeStyle = COLORS.free; ctx.stroke(); ctx.setLineDash([]);
+        ctx.setLineDash([4 * dpr, 3 * dpr]); ctx.lineWidth = Math.max(1.5, 1.5 * dpr); ctx.strokeStyle = plan === komorebiPlan ? '#95a8a3' : COLORS.free; ctx.stroke(); ctx.setLineDash([]);
         continue;
       }
       const [fill, stroke, text] = st.state === 'mine' ? COLORS.mine : COLORS.taken;
@@ -110,6 +125,7 @@ export async function createOfficeMap2d(container) {
   draw();
   return {
     update(data) {
+      plan = data?.office === 'komorebi' ? komorebiPlan : himeji;
       state = new Map((data?.seats ?? []).map((s) => [s.id, s]));
       draw();
     },

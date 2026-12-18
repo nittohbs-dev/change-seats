@@ -2,10 +2,11 @@
 <html lang="ja">
 <head>
   <meta charset="utf-8">
+  <link rel="icon" href="data:,">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>座席</title>
   <link rel="stylesheet" href="/static/style.css">
-  </head>
+</head>
 <body>
 <main class="card mid">
   <div class="header">
@@ -16,7 +17,7 @@
     </div>
   </div>
   <div id="map"></div>
-  <p class="note">青い円があなたの席です。</p>
+  <p class="note" id="seat-info">青い円があなたの席です。</p>
   <p id="msg" class="msg error"></p>
   <a href="/office"><button type="button" class="btn-block btn-primary">バーチャルオフィスへ</button></a>
   <button type="button" id="leave" class="btn-block">帰社（ログアウト）</button>
@@ -26,7 +27,6 @@
 <script>
   const msg = document.getElementById('msg');
   const map = document.getElementById('map');
-  const viewReady = createSeatMap2d(map);
 
   backendReady.then(async ({ lineWorksEnabled }) => {
     if (lineWorksEnabled && (await api('/me')).admin) document.getElementById('to-admin').hidden = false;
@@ -43,7 +43,16 @@
     } catch (err) { fail(msg)(err); }
   });
 
-  watchMySeat(viewReady, msg);
+  watchMySeat((office, mine) => {
+    if (office === 'komorebi') {
+      document.querySelector('main').classList.add('komorebi-seated');
+      document.querySelector('h1').textContent = 'こもれびオフィス';
+      document.title = 'こもれびオフィスの座席';
+      const area = { tree: '木の席', desk: '執務席', window: '窓際の席' }[mine.group];
+      document.getElementById('seat-info').textContent = area + 'に着席しました。青い円があなたの席です。';
+    }
+    return createSeatMap2d(map);
+  }, msg);
 </script>
 </body>
 </html>

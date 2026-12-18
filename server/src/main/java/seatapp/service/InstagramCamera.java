@@ -67,7 +67,8 @@ class InstagramCamera {
     }
 
     static byte[] frame(Worker actor, List<Worker> workers, long fromMs, long nowMs, int retake) throws IOException {
-        if (retake < 0 || retake > MAX_RETAKES || !workers.contains(actor)
+        if (retake < 0 || retake > MAX_RETAKES || actor == null
+                || !InstagramOfficeClient.validRoster(workers) || !workers.contains(actor)
                 || fromMs < 0 || fromMs > nowMs || nowMs > System.currentTimeMillis()
                 || nowMs - fromMs > LOOKBACK) throw new IOException();
         return JSON.writeValueAsBytes(new Frame(actor.seatId(), actor.avatar(), workers, fromMs, nowMs, retake));

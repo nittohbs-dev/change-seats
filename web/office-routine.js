@@ -115,7 +115,7 @@ function free(f) {
 export function createRoutine(figures, discussion) {
   let turn, team, order = [], roster, start, tried, editor;
   // 通常の散歩と同じ時間単位で当番を決める。ターン途中の出勤者は既存の経路を変えない。
-  function prepare(list, now, battle, canMeet) {
+  function prepare(list, now, battle, canMeet, exchangeId) {
     const next = Math.floor(now / TURN_MS);
     if (next !== turn || team !== list) {
       if (next !== turn) {
@@ -130,8 +130,8 @@ export function createRoutine(figures, discussion) {
         (a.since > start) - (b.since > start) || hash32(turn, a.id, 83) - hash32(turn, b.id, 83) || a.id - b.id);
       // 1人のときも時々見回りに出られるよう、3ターンに1度は通常の移動を優先する。
       const desk = order.length === 1 && turn % 3 === 2 ? null : order[0]?.id;
-      roster = desk == null && editor == null ? list : list.map(p =>
-        (p.id === desk || p.id === editor) && p.since <= start ? { ...p, since: start + TURN_MS } : p);
+      roster = desk == null && editor == null && exchangeId == null ? list : list.map(p =>
+        (p.id === desk || p.id === editor || p.id === exchangeId) && p.since <= start ? { ...p, since: start + TURN_MS } : p);
     }
     if (battle || !order.length) return list;
     if (!tried) {
@@ -145,7 +145,7 @@ export function createRoutine(figures, discussion) {
           return hash32(turn, p.id, 83) / (variant === 'A' ? weight * 1.25 : weight);
         };
         const pair = order.slice(order.length > 2 ? 1 : 0)
-          .filter(p => !p.fixed && p.since <= start && free(figures.get(p.id)))
+          .filter(p => p.id !== exchangeId && !p.fixed && p.since <= start && free(figures.get(p.id)))
           .sort((a, b) => rank(a) - rank(b)).slice(0, 2);
         if (pair.length === 2) discussion.startRoutine(pair.map(p => p.id), Math.floor(turn / 4) % 3, start);
       }

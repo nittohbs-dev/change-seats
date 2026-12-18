@@ -13,6 +13,7 @@ function pageDom(html) {
   const nodes = Object.fromEntries([...html.matchAll(/<[^>]* id="([^"]+)"[^>]*>/g)]
     .map(([tag, id]) => [id, {
       hidden: tag.includes(' hidden'),
+      classList: { toggle() {} },
       addEventListener(event, fn) { this[event] = fn; },
       remove() { delete nodes[id]; },
     }]));
@@ -121,7 +122,12 @@ test('管理者だけが席決め・座席から管理画面へ戻れる。利�
       let requests = 0;
       runInNewContext(script.replace(/^\s*import .*?;/, ''), {
         document, backendReady: Promise.resolve(enabled),
-        api: async url => { if (url === '/me') requests++; return { admin }; },
+        api: async url => {
+          if (url === '/me') { requests++; return { admin, office: 'himeji' }; }
+          assert.equal(url, '/seat-map?office=all');
+          return { seats: [{ id: 1, state: 'free' }] };
+        },
+        officeMap: data => data,
         history: { pushState() {} }, location: {}, addEventListener() {}, fail: () => assert.fail,
         createSeatMap2d: () => ({ update() {} }), watchMySeat() {}, watchSeatMap() {}, initMbtiPicker() {},
       });
@@ -129,5 +135,83 @@ test('管理者だけが席決め・座席から管理画面へ戻れる。利�
       assert.equal(nodes['to-admin'].hidden, !admin);
       assert.equal(requests, 1);
     }
+  }
+});
+
+test('姫路以外は勤務先だけの空席数で出勤を制御し、席決め用の入力を求めない', async () => {
+  const page = read('seat-change.html');
+  const { nodes, document } = pageDom(page);
+  const seats = [{ id: 1, state: 'free' }, { id: 101, state: 'taken' }];
+  const me = { office: 'komorebi', name: '木村', crowned: true };
+  let refresh, map;
+  const helpers = runInNewContext(read('app.js') + '\n({officeOfSeat, officeMap})', {
+    fetch: async () => ({ ok: true, json: () => enabled }),
+  });
+  const script = page.match(/<script type="module">([\s\S]*?)<\/script>/)[1];
+  runInNewContext(script.replace(/^\s*import .*?;/, ''), {
+    ...helpers, document, fail: () => assert.fail,
+    api: async url => url === '/me' ? me : { seats },
+    createSeatMap2d: () => ({ update(data) { map = data; } }),
+    watchSeatMap(fn) { refresh = fn; },
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(nodes['office-name'].textContent, 'こもれびオフィス');
+  assert.equal(nodes.profile.disabled, true);
+  assert.equal(nodes.profile.hidden, true);
+  assert.equal(nodes.submit.textContent, '出勤');
+  assert.equal(nodes.submit.disabled, true);
+  assert.match(nodes['seat-note'].textContent, /満席/);
+  assert.equal(map.seats.length, 1);
+  seats[1].state = 'free';
+  await refresh();
+  assert.equal(nodes.submit.disabled, false);
+  assert.equal(nodes.vacancies.textContent, '空き1席');
+  me.office = 'himeji';
+  seats[1].state = 'mine';
+  await refresh();
+  assert.equal(map.office, 'komorebi');
+  assert.equal(nodes.submit.hidden, true);
+});
+
+test('自分の着席中のオフィスだけを読み込み、座席更新では同じビューを使う', async () => {
+  for (const office of ['himeji', 'komorebi']) {
+    const seats = [{ id: 25 }, { id: 101 }, { id: 124 }];
+    const mine = office === 'himeji' ? seats[0] : seats[2];
+    mine.state = 'mine';
+    let refresh, created = 0, reloads = 0;
+    const updates = [], msg = {};
+    const watch = runInNewContext(read('app.js') + '\nwatchMySeat', {
+      document: { addEventListener() {} }, Blob, EventSource: class { addEventListener() {} },
+      setInterval(fn) { refresh = fn; }, location: { reload() { reloads++; } },
+      fetch: async url => {
+        if (url === '/api/ping') return { ok: true, json: () => enabled };
+        assert.equal(url, '/api/seat-map?office=all');
+        return { ok: true, json: () => ({ seats, now: 10, kaiju: 42 }) };
+      },
+    });
+    watch((room, seat) => {
+      created++;
+      assert.equal(room, office);
+      assert.equal(seat, mine);
+      return { update(data) { updates.push(data); } };
+    }, msg);
+    await new Promise(resolve => setImmediate(resolve));
+    refresh();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(msg.textContent, '');
+    assert.equal(created, 1);
+    assert.equal(updates.length, 2);
+    for (const data of updates) {
+      assert.equal(data.now, 10);
+      assert.deepEqual(data.seats.map(s => s.id), office === 'himeji' ? [25] : [101, 124]);
+      assert.equal(data.kaiju, office === 'himeji' ? 42 : undefined);
+    }
+    // 別タブのアカウント情報で勤務場所を切り替えたら、古い部屋には描画しない。
+    mine.state = 'free';
+    seats[office === 'himeji' ? 1 : 0].state = 'mine';
+    refresh();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(reloads, 1);
+    assert.equal(updates.length, 2);
   }
 });
