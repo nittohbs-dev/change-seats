@@ -32,6 +32,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.HttpMethod;
 import org.springframework.mock.env.MockEnvironment;
@@ -65,8 +66,7 @@ class LineWorksClientTest {
                 .withProperty("PORTAL_LW_TENANT_ID", "321").withProperty("PORTAL_LW_DOMAIN_ID", "42")
                 .withProperty("PORTAL_LW_SERVICE_ACCOUNT", "test@example.org")
                 .withProperty("PORTAL_LW_ADMIN_IDS", "member-2, member-3")
-                .withProperty("PORTAL_LW_PRIVATE_KEY", "-----BEGIN PRIVATE KEY-----\\n" + key + "\\n-----END PRIVATE KEY-----")
-                .withProperty("PORTAL_LW_EMPLOYEE_LEVEL_ID", "nbs").withProperty("PORTAL_LW_BP_LEVEL_ID", "bp");
+                .withProperty("PORTAL_LW_PRIVATE_KEY", "-----BEGIN PRIVATE KEY-----\\n" + key + "\\n-----END PRIVATE KEY-----");
         client = new LineWorksClient(env, builder.build());
     }
 
@@ -141,7 +141,6 @@ class LineWorksClientTest {
         var row = new ObjectMapper().createObjectNode().put("userId", "member-1").put("domainId", 42)
                 .put("isSuspended", false).put("isDeleted", false).put("isPending", false).put("isAwaiting", false);
         row.putObject("userName").put("lastName", "山田").put("firstName", "花子");
-        row.putArray("organizations").addObject().put("domainId", 42).put("primary", true).put("levelId", "nbs");
         return row;
     }
 
@@ -152,13 +151,21 @@ class LineWorksClientTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"nbs", "bp"})
-    void 署名を検証してから自社の在籍者を取得する(String level) throws Exception {
+    @NullSource
+    @ValueSource(strings = {"nbs", "bp", "ncs"})
+    void 職級が未設定でも職級の種類を問わず自社の有効なアカウントでログインできる(String level) throws Exception {
         exchange("");
         var row = profile();
-        ((ObjectNode) row.at("/organizations/0")).put("levelId", level);
+        var org = row.putArray("organizations").addObject().put("domainId", 42).put("primary", true);
+        if (level != null) org.put("levelId", level);
         directory(row);
         assertThat(client.authenticate("a+b&c", "nonce")).isEqualTo(new LineWorksClient.Member("321", "member-1", "山田 花子"));
+    }
+
+    @Test
+    void 組織情報がなくても自社の有効なアカウントを確認できる() {
+        directory(profile());
+        assertThat(client.profile("member-1")).isEqualTo(new LineWorksClient.Member("321", "member-1", "山田 花子"));
     }
 
     @ParameterizedTest
@@ -170,18 +177,14 @@ class LineWorksClientTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"isSuspended", "isDeleted", "isPending", "isAwaiting", "missingFlag", "wrongUser",
-            "domain", "otherLevel", "missingLevel", "secondary", "duplicate"})
-    void 自社の有効な代表組織と対象職級が必要(String invalid) {
+            "domain", "missingDomain"})
+    void 本人と自社ドメインと有効な状態を確認できない場合は拒否する(String invalid) {
         var row = profile();
-        var org = (ObjectNode) row.at("/organizations/0");
         switch (invalid) {
             case "missingFlag" -> row.remove("isSuspended");
             case "wrongUser" -> row.put("userId", "member-2");
             case "domain" -> row.put("domainId", 99);
-            case "otherLevel" -> org.put("levelId", "ncs");
-            case "missingLevel" -> org.remove("levelId");
-            case "secondary" -> org.put("primary", false);
-            case "duplicate" -> row.withArray("organizations").add(org.deepCopy());
+            case "missingDomain" -> row.remove("domainId");
             default -> row.put(invalid, true);
         }
         directory(row);

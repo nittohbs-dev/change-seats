@@ -61,7 +61,7 @@ test('LINE WORKS有効時は管理者を含めて登録・パスワード認証�
 
 test('認証結果を日本語で案内し、任意のクエリ値は表示しない', async () => {
   for (const [code, expected] of [
-    ['denied', /NBS・BP/], ['cancelled', /キャンセル/], ['expired', /有効期限/],
+    ['denied', /自社の有効なLINE WORKSアカウント/], ['cancelled', /キャンセル/], ['expired', /有効期限/],
     ['failed', /もう一度/], ['constructor', /もう一度/],
   ]) {
     const { nodes } = await loadLogin(enabled, '?lineworks=' + code);

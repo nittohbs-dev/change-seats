@@ -41,20 +41,24 @@ try:
 except (ValueError, KeyError, TypeError):
     sys.exit("Cannot read LINE WORKS settings via Compose.")
 credentials = "CLIENT_ID CLIENT_SECRET SERVICE_ACCOUNT PRIVATE_KEY".split()
-directory = "TENANT_ID DOMAIN_ID EMPLOYEE_LEVEL_ID BP_LEVEL_ID ADMIN_IDS".split()
+directory = "TENANT_ID DOMAIN_ID ADMIN_IDS".split()
+# Old images require both level IDs on rollback. They are optional for new releases.
+legacy = ["EMPLOYEE_LEVEL_ID", "BP_LEVEL_ID"]
 client, prefix = portal, "PORTAL_LW_"
 for candidate in ("SEAT_LW_", "PORTAL_LW_"):
     if any(seats.get(candidate + k) for k in credentials):
         client, prefix = seats, candidate
         break
 missing = []
-for field in credentials + directory:
+for field in credentials + directory + legacy:
     key = "PORTAL_LW_" + field
     if field in credentials:
         value = client.get(prefix + field)
     else:
         value = seats.get("SEAT_LW_" + field) or seats.get(key) or portal.get(key)
-    if not value or not value.strip():
+    if field in legacy:
+        value = value or ""
+    elif not value or not value.strip():
         missing.append(field)
         continue
     # Compose escapes dollar signs in config output. Never evaluate these values in a shell.
@@ -63,6 +67,7 @@ if missing:
     sys.exit("Missing LINE WORKS settings: " + ", ".join(missing))
 '
 )
+# Seven required settings plus two legacy entries (possibly empty).
 if [[ ${#lineworks[@]} -ne 9 ]]; then
   echo 'Check LINE WORKS settings in shared/portal.env or the dedicated settings in change-seats/.env.' >&2
   exit 1
