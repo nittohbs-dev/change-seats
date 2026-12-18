@@ -668,6 +668,8 @@ body.login .card:has(#lineworks-login:not([hidden])) h1 { font-size: 20px; }
 .office-battle::before, .office-battle::after { content: '✦'; color: #ffdc65; margin-inline: 8px; }
 .office-battle[data-state="win"] { background: #125d59; color: #ffefab; }
 .office-battle[data-state="lose"] { background: #712550; }
+.office-battle[data-state="zombie"] { background: #26452b; border-color: #b9e08f; color: #e9ffd2; }
+.office-battle[data-state="zombie"]::before, .office-battle[data-state="zombie"]::after { content: '☠'; color: #b9e08f; }
 .monster-line {
   padding: 6px 14px;
   background: #fff;

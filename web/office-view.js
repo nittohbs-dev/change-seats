@@ -12,9 +12,10 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { OfficeNav, speechAt, hash32, FIGHT_S, FIGHT_PHASES, KAIJU, teamWins } from '/static/office-nav.js';
-import { LINES, FIGHT_LINES, ANGRY_LINES, KAIJU_LINES, RELIEF_LINES } from '/static/office-lines.js';
+import { OfficeNav, speechAt, hash32, FIGHT_S, FIGHT_PHASES, KAIJU, ZOMBIE, teamWins } from '/static/office-nav.js';
+import { LINES, FIGHT_LINES, ANGRY_LINES, KAIJU_LINES, RELIEF_LINES, ZOMBIE_LINES, HIDE_LINES, CAUGHT_LINES, SAFE_LINES, NINJA_LINE } from '/static/office-lines.js';
 import { createKaiju } from '/static/office-kaiju.js';
+import { createZombieHorde } from '/static/office-zombies.js';
 import { battlePose, createStarMagic } from '/static/office-battle.js';
 import { createCollapse } from '/static/office-collapse.js';
 import { createScatter } from '/static/office-scatter.js';
@@ -460,6 +461,7 @@ export async function createOfficeView(container, opts = {}) {
   const photographer = createPhotographer(THREE, k, cameraProps);
   let collapse = null, scattered = null, closeUp = false;
   const kaiju = komorebi ? null : createKaiju({ scene: office.scene, k });
+  const horde = komorebi ? null : createZombieHorde(THREE, k, office.scene, nav);
   // 交流中も業務・撮影の担当、PC、完了件数は自席に紐付く。訪問者は描画とプロフィールだけに加える。
   const figures = new Map(), actors = new Map();
   const exchange = opts.deskPhoto ? null : createExchange(komorebi ? 'komorebi' : 'himeji', nav, seats, k);
@@ -473,7 +475,7 @@ export async function createOfficeView(container, opts = {}) {
   const discussion = komorebi ? null : createDiscussion({
     model: officeModel, tvResults: () => tv?.results(),
     showMeeting: show => tv?.showMeeting(show),
-    THREE, k, scene: office.scene, nav, figures, posesAt: now => nav.poses(now, seatedList, kaijuAt),
+    THREE, k, scene: office.scene, nav, figures, posesAt: now => nav.poses(now, seatedList, kaijuAt, zombie),
     camera(phase, center, place) {
       if (phase === 'restore') return restoreTaskView();
       if (room !== office || !result.hidden || beforeWindow || (phase !== 'out' && !beforeTask)) return;
@@ -645,6 +647,9 @@ export async function createOfficeView(container, opts = {}) {
   let warmed = false;                  // 道の先読みが終わったか
   let clockOffset = 0;                 // サーバーの時刻 − この端末の時刻（全端末で同じ動きにするため）
   let kaijuAt = null;                  // 怪獣ボタンが押された時刻（サーバーの時刻）。暴れていなければ null
+  // ゾンビ襲来 { at: 開始時刻（サーバーの時刻）, roster: 気づいた時の名簿 }。なければ null。
+  // 襲来中は会議・相談を止めて名簿が変わるので、きっかけの喧嘩が消えないよう、気づいた時のものを終わるまで使う。
+  let zombie = null;
   let canKaiju = false;                // この人が怪獣ボタンを押せるか
 
   const STAND_HIP = 0.93 * k;                    // 立った時の腰の高さ
@@ -724,7 +729,7 @@ export async function createOfficeView(container, opts = {}) {
     try {
       const model = await import('/static/office-ren.js');
       // 読み込み中に退席や着替えがあっても、今の分身だけを差し替える。
-      const poses = komorebi ? null : opts.deskPhoto ? nav.sitting(seatedList) : nav.poses(Date.now() + clockOffset, seatedList, kaijuAt);
+      const poses = komorebi ? null : opts.deskPhoto ? nav.sitting(seatedList) : nav.poses(Date.now() + clockOffset, seatedList, kaijuAt, zombie);
       for (const [id, f] of actors) {
         if (!isModelAvatar(f.character) || f.sync) continue;
         if (!makers.has(f.character)) {
@@ -766,7 +771,7 @@ export async function createOfficeView(container, opts = {}) {
     } else if (murmur != null) {
       text = murmur;
       if (text) key = 'murmur:' + text;
-    } else if (job && !pose?.kaiju && pose?.state !== 'fight' && !pose?.hidden && !pose?.angry) {
+    } else if (job && !pose?.kaiju && !pose?.zombie && pose?.state !== 'fight' && !pose?.hidden && !pose?.angry) {
       const thought = f.personality && job === f.routine?.line;
       key = (thought ? 'thought:' : film ? 'ig:film:' : shot ? 'ig:shot:' : 'ig:') + (f.notice?.tone || 'work') + ':' + job;
       text = job;
@@ -782,6 +787,20 @@ export async function createOfficeView(container, opts = {}) {
         const i = hash32(kaijuAt % 1000003, id, slot) % KAIJU_LINES.length;
         key = 'k' + slot + ':' + i; text = KAIJU_LINES[i];
       }
+    } else if (pose?.zombie && zombie) {
+      // 襲来の直後は、きっかけを作った忍者のぬくもが一言。逃げる間・隠れている間は少人数ずつ叫び、つかまった時と助かったあとにも一言
+      const sec = (nowMs - zombie.at) / 1000, slot = Math.floor(sec / 3.5), seed = zombie.at % 1000003;
+      const early = sec - slot * 3.5 < 2.3;
+      const pick = (kind, lines, salt) => {
+        const i = hash32(seed, id, salt) % lines.length;
+        key = kind + i; text = lines[i];
+      };
+      if (sec < 3.6 && nav.zombieSeats?.has(id) && pose.state !== 'zdown') { key = 'zn'; text = NINJA_LINE; }
+      else if (pose.state === 'zdown') { if (pose.t < 2.4 && !pose.rise) pick('zc', CAUGHT_LINES, 3); }
+      else if (pose.relieved) { if (hash32(slot, id, 5) % 3 === 0) pick('zs', SAFE_LINES, 7); }
+      else if (pose.panic || pose.alarm) {
+        if (early && hash32(slot, id, 9) % Math.ceil(figures.size / 4) === 0) pick('zr' + slot + ':', ZOMBIE_LINES, slot);
+      } else if (pose.state === 'cower' && !pose.rise && early && hash32(slot, id, 13) % 4 === 0) pick('zh' + slot + ':', HIDE_LINES, slot + 1);
     } else if (pose?.angry && (pose.rt ?? 0) < 3) {
       const i = hash32(pose.key ?? 0, id, 3) % ANGRY_LINES.length;
       key = 'a' + i; text = ANGRY_LINES[i];
@@ -839,6 +858,7 @@ export async function createOfficeView(container, opts = {}) {
     f.torso.rotation.x = 0;
     f.armL.rotation.z = f.armR.rotation.z = 0;
     if (pose.state === 'fight') { fightPose(f, pose, dt); return; }
+    if (pose.state === 'cower' || pose.state === 'zdown') { victimPose(f, pose, dt); return; }
     const e = pose.state === 'sit' ? 0 : pose.state === 'standup' || pose.state === 'sitdown' ? ease(pose.t) : 1;
     const walking = pose.state === 'walk';
     const ph = pose.phase;
@@ -875,6 +895,19 @@ export async function createOfficeView(container, opts = {}) {
       return;
     }
     if (pose.angry && walking) f.pelvis.rotation.x = 0.1;
+    if (pose.panic && walking) {
+      // ゾンビから逃げる：両腕を上げてばたばたさせ、前のめりに走る
+      f.armL.rotation.x = -2.55 + sw * 0.5;
+      f.armR.rotation.x = -2.55 - sw * 0.5;
+      f.armL.rotation.z = -0.35;
+      f.armR.rotation.z = 0.35;
+      f.pelvis.rotation.x = 0.14;
+    } else if (pose.alarm) {
+      // ゾンビに気づいた瞬間：びくっとして両手を上げる
+      f.armL.rotation.x = f.armR.rotation.x = -0.9;
+      f.armL.rotation.z = -0.55;
+      f.armR.rotation.z = 0.55;
+    }
     if (pose.talking && !reducedMotion.matches) {
       // 訪問先では、話す側が手を添え、聞く側がうなずく。
       if (pose.line) {
@@ -963,6 +996,44 @@ export async function createOfficeView(container, opts = {}) {
     f.armR.rotation.z = armZ;
   }
 
+  // ゾンビ襲来の、逃げ場所での姿勢（腰の高さ・前への傾き・太もも・膝・腕を上げる角度・腕を内へ寄せる角度）
+  const VICTIM = {
+    stand: { hip: STAND_HIP, lean: 0, thigh: 0, knee: 0, armX: 0, armZ: 0 },
+    cower: { hip: 0.44 * k, lean: 0.42, thigh: -1.77, knee: 2.25, armX: -3.1, armZ: 0.4 },   // しゃがんで頭を抱える
+    down: { hip: 0.14 * k, lean: -0.62, thigh: -0.88, knee: 0.2, armX: 1.0, armZ: -0.35 },   // 尻もちをついて、のけぞる
+  };
+  const mixVictim = (a, b, w) => Object.fromEntries(Object.keys(a).map((key) => [key, a[key] + (b[key] - a[key]) * w]));
+
+  /**
+   * ゾンビ襲来の、逃げ場所での姿勢。cower：しゃがんで頭を抱えて震える。zdown：つかまって尻もちをつき、目を回す。
+   * pose.t は、しゃがんでから・倒れてからの秒。pose.rise（0〜1）は、ゾンビが消えたあと立ち上がる途中。
+   */
+  function victimPose(f, pose, dt) {
+    f.root.position.set(pose.x, 0, -pose.y);
+    let d = pose.yaw - (f.yaw ?? pose.yaw);
+    d = Math.atan2(Math.sin(d), Math.cos(d));
+    f.yaw = (f.yaw ?? pose.yaw) + Math.sign(d) * Math.min(Math.abs(d), 8 * dt);
+    f.root.rotation.y = f.yaw;
+    const down = pose.state === 'zdown', rising = pose.rise > 0;
+    let p = mixVictim(VICTIM.stand, VICTIM.cower, ease(Math.min(1, down ? 1 : pose.t / 0.35)));
+    if (down) p = mixVictim(p, VICTIM.down, ease(Math.min(1, pose.t / 0.45)));
+    p = mixVictim(p, VICTIM.stand, ease(Math.min(1, pose.rise)));
+    // しゃがんでいる間は小刻みに震え、倒れている間は時々ぴくっと動く
+    const shiver = !down && !rising ? Math.sin(pose.t * 47) * 0.035 : 0;
+    const twitch = down && !rising && pose.t > 1 && pose.t % 2.7 < 0.3 ? Math.sin(pose.t * 55) * 0.18 : 0;
+    f.pelvis.position.set(0, p.hip, 0);
+    f.pelvis.rotation.set(p.lean, 0, shiver);
+    f.torso.position.z = 0;
+    f.L.thigh.rotation.x = f.R.thigh.rotation.x = p.thigh;
+    f.L.thigh.position.z = f.R.thigh.position.z = 0;
+    f.L.knee.rotation.x = f.R.knee.rotation.x = p.knee;
+    f.armL.rotation.x = p.armX + twitch;
+    f.armR.rotation.x = p.armX - twitch;
+    f.armL.rotation.z = p.armZ;
+    f.armR.rotation.z = -p.armZ;
+    f.lids.visible = down && pose.rise < 0.5;
+  }
+
   function removePerson(id) {
     const f = actors.get(id);
     if (!f) return;
@@ -1045,6 +1116,11 @@ export async function createOfficeView(container, opts = {}) {
     kaijuBtn.hidden = room !== office || !canKaiju;
     const now = new Map((data?.seats ?? []).filter((s) => s.state !== 'free').map((s) => [s.id, s]));
     seatedList = [...now.values()].map((s) => ({ id: s.id, since: s.since ?? 0, fixed: s.crowned === true }));
+    // 忍者のぬくもが喧嘩をすると、ゾンビが襲来する（姫路だけ。撮影専用の画面では起こさない）
+    if (nav && !opts.deskPhoto) {
+      nav.setZombieSeats([...now.values()].filter((s) => seats.has(s.id) && avatarOf(s.avatar) === 'nukumo' &&
+        costumeOf(s.costume) === 'ninja').map((s) => s.id));
+    }
     for (const id of [...figures.keys()]) {
       // 分身や服が変わった場合も、ほかの席はそのままで本人だけ作り直す
       const s = now.get(id), f = figures.get(id);
@@ -1224,7 +1300,7 @@ export async function createOfficeView(container, opts = {}) {
     return { target, position };
   }
 
-  function showBattle(t) {
+  function showBattle(t, nowMs) {
     const elapsed = t == null || won ? -1 : t - KAIJU.IMPACT_S;
     const wrecked = elapsed >= 0 && elapsed < KAIJU.RESTORE_S;
     // オフィスの表示だけを切り替える。再読み込み・別室からの復帰時も開始時刻から再現する。
@@ -1284,8 +1360,11 @@ export async function createOfficeView(container, opts = {}) {
     shout.visible = active && won && t >= KAIJU.IMPACT_S + 0.25 && t < KAIJU.HIDE_S - 1;
     if (!shout.visible && !figures.size && shout.element.isConnected) shout.element.remove();
     const show = active || wrecked;
-    if (result.hidden === show) result.hidden = !show;
-    if (!show) return;
+    if (!show) {
+      showZombies(nowMs);
+      return;
+    }
+    if (result.hidden) result.hidden = false;
     const decided = t >= KAIJU.IMPACT_S;
     const caption = wrecked && elapsed >= KAIJU.LAUNCH_S
       ? `オフィス復旧まで あと${Math.ceil(KAIJU.RESTORE_S - elapsed)}秒`
@@ -1299,8 +1378,29 @@ export async function createOfficeView(container, opts = {}) {
     }
   }
 
+  /** ゾンビ襲来の案内（怪獣戦の案内が出ていない時だけ）。案内が出ている間は、会議・相談・Instagram の作業を止める */
+  function showZombies(nowMs) {
+    const sec = zombie ? (nowMs - zombie.at) / 1000 : -1;
+    const show = sec >= 0 && sec < ZOMBIE.END_S;
+    if (result.hidden === show) result.hidden = !show;
+    if (!show) return;
+    const counting = sec >= 4 && sec < ZOMBIE.GONE_S;
+    const caption = sec < 4 ? '忍者の喧嘩でゾンビが目覚めた！'
+      : counting ? `逃げろ！ ゾンビが消えるまで あと${Math.ceil(ZOMBIE.GONE_S - sec)}秒`
+      : 'ゾンビが去った… 席に戻ろう';
+    if (result.textContent !== caption) {
+      result.setAttribute('role', counting ? 'timer' : 'status');
+      result.textContent = caption;
+      result.dataset.state = 'zombie';
+    }
+  }
+
   function updateOffice(dt, nowMs) {
-    const frame = exchange.frame(nowMs);
+    // 終わった襲来・怪獣戦で取りやめた襲来を忘れる（時計を合わせ直して開始前に戻った時も）
+    if (zombie && (nowMs < zombie.at || nowMs >= nav.zombieUntil(zombie.at) || nav.zombieCancelled(zombie.at, kaijuAt))) zombie = null;
+    let frame = exchange.frame(nowMs);
+    // ゾンビ襲来の間は、新しい交流を始めない（気づいた時に別室との行き来の途中だった人と相手は、襲われずにそのまま続ける）
+    if (zombie && frame?.localId !== zombie.away) frame = null;
     instagram.updateActivity(nowMs);
     updateVisitor(frame, dt, nowMs);
     if (komorebi) {
@@ -1317,23 +1417,35 @@ export async function createOfficeView(container, opts = {}) {
     if (!warmed) warmed = nav.warmUp(3, figures.keys()) === 0;
     const kaijuSec = kaijuAt != null ? (nowMs - kaijuAt) / 1000 : null;
     won = kaijuAt != null && teamWins(kaijuAt);
-    showBattle(kaijuSec);
+    showBattle(kaijuSec, nowMs);
     const shake = kaiju.update(kaijuSec, won);
     const left = kaijuSec != null ? Math.ceil(KAIJU.COOLDOWN_S - kaijuSec) : 0;
-    const busy = summoning || left > 0 || !figures.size;
+    const invaded = zombie != null && nowMs - zombie.at < ZOMBIE.END_S * 1000;
+    const busy = summoning || left > 0 || !figures.size || invaded;
     const label = left > 0 ? `次回まで ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : '怪獣ボタン';
     if (kaijuBtn.textContent !== label) kaijuBtn.textContent = label;
     kaijuBtn.classList.toggle('busy', busy);
     if (kaijuBtn.disabled !== busy) kaijuBtn.disabled = busy;
     const team = routine.prepare(seatedList, nowMs, !result.hidden, instagram.canMeet() && !reducedMotion.matches, frame?.localId);
     const participants = discussion.participants(team, nowMs, !result.hidden);
-    const visit = visitGrandpa(nowMs, figures, kaijuAt);
+    // 忍者のぬくもの喧嘩が終わった瞬間に襲来が始まる。案内が出ていない時に、画面に出ている喧嘩と同じ名簿で調べる
+    if (!zombie && result.hidden && figures.size) {
+      const at = nav.zombieAt(nowMs, participants, kaijuAt);
+      if (at != null) {
+        zombie = { at, roster: participants, away: frame?.pose ? frame.localId : null };
+        showZombies(nowMs);
+      }
+    }
+    const visit = visitGrandpa(nowMs, figures, kaijuAt, zombie != null);
     if (visit?.pose && !beforeMeeting) {
       if (!guestTag.parent) people.add(guestTag);
       guestTag.element.style.opacity = String(visit.pose.opacity);
     } else if (guestTag.parent) guestTag.removeFromParent();
+    // 襲来中は、気づいた時に止めた会議や当番の分も含めて、出勤している全員が逃げる
+    const zombieSec = zombie ? (nowMs - zombie.at) / 1000 : null;
+    horde.update(zombie && zombieSec < ZOMBIE.GONE_S ? nav.zombiePlan(zombie.at, seatedList, zombie.roster, zombie.away) : null, zombieSec, dt);
     if (figures.size) {
-      const poses = nav.poses(nowMs, participants, kaijuAt);
+      const poses = nav.poses(nowMs, zombie ? seatedList : participants, kaijuAt, zombie);
       discussion.apply(poses, nowMs);
       if (frame?.pose) poses.set(frame.localId, frame.pose);
       routine.apply(poses, nowMs, !result.hidden);

@@ -2,9 +2,10 @@
 //  1. すべての「席 × ルート」の道が、家具を貫通しないか
 //  2. 同時に同じルートを歩く分身がいないか／1人が同時に2か所にいないか／1ターンに収まるか
 //  3. 別々に作った計算（別の端末を想定）で、同じ時刻なら同じ位置になるか
+//  ほか：喧嘩・怪獣戦・ゾンビ襲来（忍者のぬくもの喧嘩がきっかけ）の流れ
 import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
-import { OfficeNav, TURN_MS, KAIJU, teamWins, speechAt, SPEECH_SLOT_S, SPEECH_SHOW_S, TELECUBES, telecubePose } from '../web/office-nav.js';
+import { OfficeNav, TURN_MS, KAIJU, ZOMBIE, FIGHT_S, teamWins, speechAt, SPEECH_SLOT_S, SPEECH_SHOW_S, TELECUBES, telecubePose } from '../web/office-nav.js';
 import { LINES } from '../web/office-lines.js';
 
 const read = (f) => JSON.parse(readFileSync(new URL('../web/' + f, import.meta.url), 'utf8'));
@@ -376,6 +377,117 @@ check(sdiff === 0, '同じ時刻なら、同じ人が同じセリフを話す（
     if (!isDeepStrictEqual(a, b)) kdiff++;
   }
   check(kdiff === 0, `別々に作った計算でも、怪獣の時の動きが同じ（違い: ${kdiff}）`);
+}
+
+// ---- 9. ゾンビ襲来（忍者のぬくもの喧嘩が終わった瞬間に始まり、全員が逃げて、自席へ戻る） ----
+{
+  const people = ids.slice(0, 12).map((id) => ({ id, since: 0 }));
+  const ninja = people[0].id;
+  const zn = new OfficeNav(read('office-layout.json'), read('office-seats.json'));
+  const zn2 = new OfficeNav(read('office-layout.json'), read('office-seats.json'));
+  const T = 29000000;
+  const trigger = (n, t, list = people) => n.zombieTrigger(t, n.turnParticipants(t, list));
+  let quiet = 0;
+  for (let t = T; t < T + 200; t++) if (zn.zombieAt((t + 1) * TURN_MS - 1, people) != null) quiet++;
+  check(quiet === 0, '忍者のぬくもがいなければ、ゾンビは来ない');
+  zn.setZombieSeats([ninja]);
+  zn2.setZombieSeats([ninja]);
+  // 襲来の開始時刻（ターン内の最後の時刻に調べると、そのターンに始まった襲来が分かる）
+  const events = [];
+  for (let t = T; t < T + 600 && events.length < 8; t++) {
+    const at = zn.zombieAt((t + 1) * TURN_MS - 1, people);
+    if (at != null && Math.floor(at / TURN_MS) === t) events.push(at);
+  }
+  check(events.length >= 4, `忍者のぬくもが喧嘩をすると、ゾンビが来る（${events.length}回）`);
+  let wrong = 0;
+  for (const at of events) {
+    const turn = Math.floor(at / TURN_MS), sec = (at - turn * TURN_MS) / 1000;
+    const fight = zn.timeline(turn, zn.turnParticipants(turn, people))
+      .filter((p) => p.fight && (p.seatId === ninja || p.fight.partner === ninja))
+      .map((p) => p.fight.t0 + FIGHT_S).sort((a, b) => a - b)[0];
+    if (fight == null || Math.abs(fight - sec) > 0.001 || zn.poses(at - 500, people).get(ninja).state !== 'fight' ||
+        zn.zombieAt(at - 1, people) != null || zn2.zombieAt(at + 30000, [...people].reverse()) !== at) wrong++;
+  }
+  check(wrong === 0, '襲来は忍者のぬくもの喧嘩が終わった瞬間に始まり、別の端末・名簿の順番でも同じ時刻になる');
+  let pairs = 0, twice = 0;
+  for (let t = T; t < T + 600; t++) {
+    const sec = trigger(zn, t);
+    if (sec == null || trigger(zn, t - 1) == null) continue;
+    pairs++;
+    if (zn.zombieAt(t * TURN_MS + Math.round(sec * 1000) + 1000, people) === t * TURN_MS + Math.round(sec * 1000)) twice++;
+  }
+  check(pairs > 0 && twice === 0, `前のターンにも忍者の喧嘩があった時は、続けて来ない（${pairs}回を確認）`);
+  const kaijuAt = events[0] + 5000;
+  let mixed = 0;
+  for (let s = 0; s < 3 * TURN_MS / 1000; s += 1.3) {
+    const now = kaijuAt + s * 1000;
+    if (!isDeepStrictEqual(zn.poses(now, people, kaijuAt, { at: events[0], roster: people }), zn.poses(now, people, kaijuAt))) mixed++;
+  }
+  check(zn.zombieCancelled(events[0], kaijuAt) && zn.zombieAt(events[0] + 1000, people, events[0] - 20000) == null && mixed === 0,
+    '怪獣戦と重なった襲来は取りやめ、怪獣戦を優先する（途中で怪獣ボタンが押されても、そのあと襲来に戻らない）');
+
+  // 1回分の流れ
+  const at = events[0], zombie = { at, roster: people };
+  const plan = zn.zombiePlan(at, people);
+  const phase = (sec, list = people, n = zn) => n.poses(at + sec * 1000, list, null, zombie);
+  check(plan.items.length === people.length && new Set(plan.items.map((p) => p.spot.join(','))).size === people.length,
+    `出勤していた全員（${plan.items.length}人）に、別々の逃げ場所がある`);
+  check(plan.zombies.length >= ZOMBIE.MIN && plan.zombies.length <= ZOMBIE.MAX &&
+    plan.zombies.every((z) => isDeepStrictEqual(z.path.pts[0], plan.door) && z.spawn < 15 && z.reach < ZOMBIE.SINK_S),
+    `ゾンビは ${ZOMBIE.MIN}～${ZOMBIE.MAX} 体（今回 ${plan.zombies.length} 体）で、東のロビーの外から入り、沈む前に相手に着く`);
+  const caught = plan.items.filter((p) => p.caughtAt != null);
+  check(caught.length > 0 && caught.every((p) => p.caughtAt >= p.arrive && p.caughtAt < ZOMBIE.SINK_S) &&
+    caught.every((p) => phase(p.caughtAt + 0.5).get(p.seatId).state === 'zdown'),
+    `ゾンビに追いつかれた人は床に倒れる（${caught.length}人）`);
+  const states = new Set();
+  for (let s = 0; s < ZOMBIE.END_S; s += 0.5) for (const p of phase(s).values()) states.add(p.state + (p.panic ? ':panic' : ''));
+  check(['walk:panic', 'cower', 'zdown', 'standup', 'sitdown'].every((s) => states.has(s)) &&
+    [...phase(ZOMBIE.SINK_S - 1).values()].every((p) => p.zombie && ['cower', 'zdown'].includes(p.state)),
+    '全員が席を立って逃げ、逃げ場所でしゃがむか倒れる');
+  const bodies = (sec) => zn.zombieBodies(plan, sec);
+  check(bodies(0).filter(Boolean).length === 1 && bodies(ZOMBIE.SINK_S - 0.5).every((z) => z && z.sink === 0) &&
+    bodies(ZOMBIE.GONE_S - 0.5).every((z) => z.sink > 0.8) && bodies(ZOMBIE.GONE_S).every((z) => z == null),
+    `ゾンビは1体ずつ入ってきて、${ZOMBIE.SINK_S}秒から床に沈み、${ZOMBIE.GONE_S}秒で消える`);
+  check(isDeepStrictEqual(phase(ZOMBIE.END_S), zn.sitting(people)) && isDeepStrictEqual(phase(ZOMBIE.END_S - 0.01), zn.sitting(people)),
+    `全員が${ZOMBIE.END_S}秒までに自席に戻る`);
+  const until = zn.zombieUntil(at);
+  check(until % TURN_MS === 0 && until > at + ZOMBIE.END_S * 1000 &&
+    isDeepStrictEqual(zn.poses(until - 1, people, null, zombie), zn.sitting(people)) &&
+    isDeepStrictEqual(zn.poses(until + 18000, people, null, zombie), zn.turnPoses(until + 18000, people)),
+    '戻ったあとは次のターンまで座ったままで、次のターンからふだんの動きに戻る');
+  const late = [...people.slice(1), { id: ninja, since: at + 1 }];
+  check(phase(10, late).get(ninja).state === 'sit' && !phase(10, late).get(ninja).zombie &&
+    !phase(10, people.slice(1)).has(ninja), '襲来の途中で来た人は自席に座ったまま、帰った人は消える');
+  const awayId = people[2].id, awayPlan = zn.zombiePlan(at, people, people, awayId);
+  check(awayPlan.items.length === people.length - 1 && !awayPlan.items.some((p) => p.seatId === awayId) &&
+    zn.poses(at + 10000, people, null, { at, roster: people, away: awayId }).get(awayId).state === 'sit',
+    '別のオフィスとの行き来の途中だった人は襲われず、ほかの全員が逃げる');
+  // 机の当番（その時の名簿では散歩に出ない人）も、気づいた時の姿から逃げる
+  const desk = people[3].id, roster = people.map((p) => p.id === desk ? { ...p, since: (Math.floor(at / TURN_MS) + 1) * TURN_MS } : p);
+  const withDesk = zn.zombiePlan(at, people, roster).items.find((p) => p.seatId === desk);
+  check(withDesk?.initial.state === 'sit' && withDesk.runFrom > withDesk.t0, '会議や当番で名簿から外れていた人も、その時の姿から立って逃げる');
+  zn.zombieCache = null;
+  let zdiff = 0;
+  for (let s = 0; s < ZOMBIE.END_S + 1; s += 0.7) {
+    if (!isDeepStrictEqual(phase(s), phase(s, [...people].reverse(), zn2)) ||
+        !isDeepStrictEqual(zn.zombieBodies(zn.zombiePlan(at, people), s), zn2.zombieBodies(zn2.zombiePlan(at, people), s))) zdiff++;
+  }
+  check(zdiff === 0, `別々に作った計算でも、襲来の時の人とゾンビの動きが同じ（違い: ${zdiff}）`);
+  // 逃げる道・戻る道・ゾンビの道が、家具・壁を通らない（席から立つ最初の区間・座る最後の区間・滞在先から出る最初の区間は除く）
+  let blocked = 0;
+  const walkThrough = (pts, from, to) => {
+    for (let k = from; k < pts.length - 1 - to; k++) {
+      const [a, b] = [pts[k], pts[k + 1]];
+      const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.1));
+      for (let i = 0; i <= n; i++) if (distToRects(a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n) <= 0) blocked++;
+    }
+  };
+  for (const e of events) {
+    const p = zn.zombiePlan(e, people);
+    for (const item of p.items) { walkThrough(item.run.pts, 1, 0); walkThrough(item.ret.pts, 0, 1); }
+    for (const z of p.zombies) walkThrough(z.path.pts, 0, 0);
+  }
+  check(blocked === 0, `逃げる道・戻る道・ゾンビの道が、家具・壁の中を通らない（通った点: ${blocked}）`);
 }
 
 console.log(failed ? `\n${failed} 件が失敗` : '\nすべて合格');

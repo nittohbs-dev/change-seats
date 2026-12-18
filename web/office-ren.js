@@ -1,17 +1,20 @@
 // 3Dモデルの分身（レン・マリン）。形とテクスチャを共有し、骨格だけを1人ずつ複製する。
 // どのモデルも同じ名前・つながりの15本の骨（Hips・Spine・Head、ArmL/R・ElbowL/R・HandL/R、ThighL/R・KneeL/R・FootL/R）を持ち、
 // 腰が床から 0.93m（オフィスの脚の長さ）。腕の下ろし方・目の位置・王冠の位置・名前を出す高さだけをモデルごとに決める。
+// ゾンビ（襲来の演出。office-zombies.js）も同じ骨の構成で、腰の高さだけが違う（hipY）。
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { buildCrown } from './office-avatar.js';
 
 /**
  * url：モデル、armRest：作った時の腕の開きから下ろす角度（ラジアン。マイナスは外へ開く）、
- * eyes：頭の骨から両目の中央（m）、crown：頭の骨から王冠の位置（m）、top：名前を出す高さ（腰から。m）
+ * eyes：頭の骨から両目の中央（m）、crown：頭の骨から王冠の位置（m）、top：名前を出す高さ（腰から。m）、
+ * hipY：腰の骨の床からの高さ（m。省略時は 0.93）
  */
 export const MODELS = {
   ren: { url: '/static/ren.glb', armRest: 0.299, eyes: [0, 0.12, 0.114], crown: [0, 0.222, 0.008], top: 1.04 },
   marin: { url: '/static/marin.glb', armRest: -0.08, eyes: [0, 0.119, 0.124], crown: [0, 0.25, 0.0], top: 1.04 },
+  zombie: { url: '/static/zombie.glb', armRest: 0.24, eyes: [0, 0.14, 0.09], crown: [0, 0.3, 0.0], top: 1.0, hipY: 0.735 },
 };
 export const isModel = (id) => Object.hasOwn(MODELS, id);
 
@@ -75,7 +78,7 @@ export function makeModel(THREE, k, id, template, crowned = false) {
   };
   pelvis.add(model);
   model.scale.setScalar(k);
-  model.position.y = -0.93 * k;
+  model.position.y = -(config.hipY ?? 0.93) * k;
   const spine = model.getObjectByName('Spine'), head = model.getObjectByName('Head');
   // 頭のボーンを基準に両目の中央を置く。モデル側で k 倍しているため、ここはメートル。
   const eyes = joint(head);
@@ -100,7 +103,7 @@ export function makeModel(THREE, k, id, template, crowned = false) {
     model.traverse((part) => { if (part.isSkinnedMesh) part.skeleton.dispose(); });
     crown?.traverse((part) => { if (part.isMesh) { part.geometry.dispose(); part.material.dispose(); } });
   }
-  return { root, pelvis, torso, eyes, lids, L, R, armL: L.arm, armR: R.arm, top: config.top + (crowned ? 0.08 : 0), sync, dispose };
+  return { root, pelvis, torso, head, eyes, lids, L, R, armL: L.arm, armR: R.arm, top: config.top + (crowned ? 0.08 : 0), sync, dispose };
 }
 
 // レン用のこれまでの呼び方（リール制作の道具などが使う）
