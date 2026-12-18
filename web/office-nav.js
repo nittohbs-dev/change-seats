@@ -59,10 +59,11 @@ export const KAIJU = {
 const kaijuEndMs = (start, won) => start + (won ? KAIJU.END_S : KAIJU.IMPACT_S + KAIJU.RESTORE_S) * 1000;
 const RUN_MPS = 3.2;         // 集合する時の速さ（メートル/秒）
 
-// ゾンビの襲来：忍者のぬくもが喧嘩をすると、その喧嘩が終わった時に、東のロビーからゾンビの群れが入ってきて全員を襲う。
+// ゾンビの襲来：誰かが喧嘩をすると、喧嘩ごとに ODDS 分の1の確率で、その喧嘩が終わった時に、東のロビーからゾンビの群れが入ってきて全員を襲う。
 // 喧嘩と同じくターンの予定表（timeline）から時刻を決めるので、全端末で同じ時刻・同じ動きになる（サーバーは関わらない）。
 // 時刻表は、襲来が始まってからの秒数。喧嘩はターン内に終わるので、襲来は次のターンのうちに終わる（END_S < 60）。
 export const ZOMBIE = {
+  ODDS: 319,             // 喧嘩1回ごとに、この数の1の確率で襲来する（キャラクターや服は関係ない）
   ALARM_S: 1.2,          // 気づいて逃げ出すまで
   SPAWN_GAP_S: 0.75,     // ゾンビが1体ずつ入ってくる間隔
   SINK_S: 34,            // ゾンビが崩れて床に沈み始める
@@ -810,26 +811,20 @@ export class OfficeNav {
   }
 
   // ---- ゾンビの襲来 ----
-  /** 忍者のぬくもがいる席（襲来のきっかけになる人）。画面は座席図を受け取るたびに設定する */
-  setZombieSeats(ids) {
-    const list = [...ids].sort((a, b) => a - b);
-    const key = list.join(',');
-    if (key === this.zombieKey) return;
-    this.zombieKey = key;
-    this.zombieSeats = new Set(list);
-    if (list.length) this.hideSpots();      // 逃げ場所は重いので、襲来の瞬間ではなく先に求めておく
+  /** その喧嘩でゾンビが目覚めるか（喧嘩ごとに ODDS 分の1。喧嘩の番号から決めるので、全端末で同じになる） */
+  zombieFight(f) {
+    return hash32(f.key, 41) % ZOMBIE.ODDS === 0;
   }
 
-  /** そのターンで、忍者のぬくもの喧嘩がいちばん早く終わる時刻（ターンの初めからの秒）。なければ null */
+  /** そのターンで、ゾンビが目覚める喧嘩がいちばん早く終わる時刻（ターンの初めからの秒）。なければ null */
   zombieTrigger(turn, participants) {
-    if (!this.zombieSeats?.size || !participants.some((id) => this.zombieSeats.has(id))) return null;
-    const key = turn + ':' + participants.join(',') + ':' + this.zombieKey;
+    const key = turn + ':' + participants.join(',');
     this.zombieTriggers ??= new Map();
     if (this.zombieTriggers.has(key)) return this.zombieTriggers.get(key);
     let sec = null;
     for (const p of this.timeline(turn, participants)) {
       const f = p.fight;
-      if (!f || !(this.zombieSeats.has(p.seatId) || this.zombieSeats.has(f.partner))) continue;
+      if (!f || !this.zombieFight(f)) continue;
       const end = f.t0 + FIGHT_S;
       if (sec == null || end < sec) sec = end;
     }
@@ -842,11 +837,10 @@ export class OfficeNav {
    * 今続いているゾンビ襲来の開始時刻（ミリ秒）。襲来のあと、次のターンまで座っている間も含む。なければ null。
    * seated は、ふだんの動き（喧嘩）を画面に出す時と同じ名簿。画面は襲来に気づいた時の名簿と開始時刻を覚えておき、
    * poses に { at, roster } として渡す（襲来中は会議などを止めるので、名簿が変わってもきっかけが消えないように）。
-   * 1つ前のターンにも忍者の喧嘩があった時は起こさない（続けて起こらないように。1つ前だけを見るので端末で結果が変わらない）。
-   * 怪獣戦と重なる時も起こさない。
+   * 1つ前のターンにもきっかけの喧嘩があった時は起こさない（その襲来の最中か、襲来のあと座っている間で、喧嘩が画面に出ないため。
+   * 1つ前だけを見るので、端末で結果が変わらない）。怪獣戦と重なる時も起こさない。
    */
   zombieAt(nowMs, seated, kaijuAt = null) {
-    if (!this.zombieSeats?.size) return null;
     const turn = Math.floor(nowMs / TURN_MS);
     for (const t of [turn, turn - 1]) {
       const sec = this.zombieTrigger(t, this.turnParticipants(t, seated));
@@ -858,6 +852,14 @@ export class OfficeNav {
       return at;
     }
     return null;
+  }
+
+  /** 襲来のきっかけになった喧嘩の2人（席ID）。at は zombieAt の結果、seated は気づいた時の名簿 */
+  zombieFighters(at, seated) {
+    const turn = Math.floor(at / TURN_MS), sec = (at - turn * TURN_MS) / 1000;
+    return this.timeline(turn, this.turnParticipants(turn, seated))
+      .filter((p) => p.fight && this.zombieFight(p.fight) && Math.abs(p.fight.t0 + FIGHT_S - sec) < 0.001)
+      .map((p) => p.seatId).sort((a, b) => a - b);
   }
 
   /** 襲来が終わったあと、全員が座ったまま次のターンを迎える時刻（この時刻まで、ふだんの散歩や喧嘩をしない） */

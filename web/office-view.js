@@ -13,7 +13,7 @@ import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { OfficeNav, speechAt, hash32, FIGHT_S, FIGHT_PHASES, KAIJU, ZOMBIE, teamWins } from '/static/office-nav.js';
-import { LINES, FIGHT_LINES, ANGRY_LINES, KAIJU_LINES, RELIEF_LINES, ZOMBIE_LINES, HIDE_LINES, CAUGHT_LINES, SAFE_LINES, NINJA_LINE } from '/static/office-lines.js';
+import { LINES, FIGHT_LINES, ANGRY_LINES, KAIJU_LINES, RELIEF_LINES, ZOMBIE_LINES, HIDE_LINES, CAUGHT_LINES, SAFE_LINES, FIGHTER_LINES } from '/static/office-lines.js';
 import { createKaiju } from '/static/office-kaiju.js';
 import { createZombieHorde } from '/static/office-zombies.js';
 import { battlePose, createStarMagic } from '/static/office-battle.js';
@@ -788,14 +788,15 @@ export async function createOfficeView(container, opts = {}) {
         key = 'k' + slot + ':' + i; text = KAIJU_LINES[i];
       }
     } else if (pose?.zombie && zombie) {
-      // 襲来の直後は、きっかけを作った忍者のぬくもが一言。逃げる間・隠れている間は少人数ずつ叫び、つかまった時と助かったあとにも一言
+      // 襲来の直後は、きっかけの喧嘩をした2人が一言ずつ。逃げる間・隠れている間は少人数ずつ叫び、つかまった時と助かったあとにも一言
       const sec = (nowMs - zombie.at) / 1000, slot = Math.floor(sec / 3.5), seed = zombie.at % 1000003;
       const early = sec - slot * 3.5 < 2.3;
       const pick = (kind, lines, salt) => {
         const i = hash32(seed, id, salt) % lines.length;
         key = kind + i; text = lines[i];
       };
-      if (sec < 3.6 && nav.zombieSeats?.has(id) && pose.state !== 'zdown') { key = 'zn'; text = NINJA_LINE; }
+      const fighter = zombie.fighters?.indexOf(id) ?? -1;
+      if (sec < 3.6 && fighter >= 0 && pose.state !== 'zdown') { key = 'zf' + fighter; text = FIGHTER_LINES[fighter % FIGHTER_LINES.length]; }
       else if (pose.state === 'zdown') { if (pose.t < 2.4 && !pose.rise) pick('zc', CAUGHT_LINES, 3); }
       else if (pose.relieved) { if (hash32(slot, id, 5) % 3 === 0) pick('zs', SAFE_LINES, 7); }
       else if (pose.panic || pose.alarm) {
@@ -1116,11 +1117,6 @@ export async function createOfficeView(container, opts = {}) {
     kaijuBtn.hidden = room !== office || !canKaiju;
     const now = new Map((data?.seats ?? []).filter((s) => s.state !== 'free').map((s) => [s.id, s]));
     seatedList = [...now.values()].map((s) => ({ id: s.id, since: s.since ?? 0, fixed: s.crowned === true }));
-    // 忍者のぬくもが喧嘩をすると、ゾンビが襲来する（姫路だけ。撮影専用の画面では起こさない）
-    if (nav && !opts.deskPhoto) {
-      nav.setZombieSeats([...now.values()].filter((s) => seats.has(s.id) && avatarOf(s.avatar) === 'nukumo' &&
-        costumeOf(s.costume) === 'ninja').map((s) => s.id));
-    }
     for (const id of [...figures.keys()]) {
       // 分身や服が変わった場合も、ほかの席はそのままで本人だけ作り直す
       const s = now.get(id), f = figures.get(id);
@@ -1385,7 +1381,7 @@ export async function createOfficeView(container, opts = {}) {
     if (result.hidden === show) result.hidden = !show;
     if (!show) return;
     const counting = sec >= 4 && sec < ZOMBIE.GONE_S;
-    const caption = sec < 4 ? '忍者の喧嘩でゾンビが目覚めた！'
+    const caption = sec < 4 ? '喧嘩の騒ぎでゾンビが目覚めた！'
       : counting ? `逃げろ！ ゾンビが消えるまで あと${Math.ceil(ZOMBIE.GONE_S - sec)}秒`
       : 'ゾンビが去った… 席に戻ろう';
     if (result.textContent !== caption) {
@@ -1428,11 +1424,11 @@ export async function createOfficeView(container, opts = {}) {
     if (kaijuBtn.disabled !== busy) kaijuBtn.disabled = busy;
     const team = routine.prepare(seatedList, nowMs, !result.hidden, instagram.canMeet() && !reducedMotion.matches, frame?.localId);
     const participants = discussion.participants(team, nowMs, !result.hidden);
-    // 忍者のぬくもの喧嘩が終わった瞬間に襲来が始まる。案内が出ていない時に、画面に出ている喧嘩と同じ名簿で調べる
+    // 誰かの喧嘩（319回に1回）が終わった瞬間に襲来が始まる。案内が出ていない時に、画面に出ている喧嘩と同じ名簿で調べる
     if (!zombie && result.hidden && figures.size) {
       const at = nav.zombieAt(nowMs, participants, kaijuAt);
       if (at != null) {
-        zombie = { at, roster: participants, away: frame?.pose ? frame.localId : null };
+        zombie = { at, roster: participants, away: frame?.pose ? frame.localId : null, fighters: nav.zombieFighters(at, participants) };
         showZombies(nowMs);
       }
     }
