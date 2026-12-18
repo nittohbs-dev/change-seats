@@ -450,6 +450,7 @@ export async function createOfficeView(container, opts = {}) {
   // 大きさは事務椅子に合わせる（座面＝床から約0.45m）
   const officeSeat = [...seats.values()].find((s) => s.type === 'chair') ?? [...seats.values()][0];
   const k = officeSeat.pos.y / 0.45;   // 1m あたりの大きさ
+  if (!komorebi) office.cutaway = addHimejiCeiling(THREE, office.scene, officeModel, layoutData.tables, k);
   const windows = komorebi ? null : createWindowView(office.scene, officeModel, k, invalidate);
   const nav = komorebi ? null : new OfficeNav(layoutData, seatData, { unitsPerMeter: k });
   const laptops = createLaptops(officeModel, seats, k);
@@ -1267,7 +1268,8 @@ export async function createOfficeView(container, opts = {}) {
     // 登場・決着の瞬間だけ画面を揺らす（描く時だけずらして、すぐ戻す）
     const jolt = shake > 0 ? new THREE.Vector3(Math.sin(nowMs * 0.09), Math.sin(nowMs * 0.13), Math.cos(nowMs * 0.07)).multiplyScalar(shake * 0.25 * k) : null;
     if (jolt) camera.position.add(jolt);
-    if (room === office) office.cutaway(camera);
+    // 室内と俯瞰で壁の高さが切り替わったら、影もそのフレームで更新する。
+    if (room === office && office.cutaway(camera)) renderer.shadowMap.needsUpdate = true;
     if (!komorebi && room === office) {
       windows.update(camera);
       if (beforeWindow && windows.failed && !switching && !roomName.classList.contains('load-error')) {
@@ -1513,7 +1515,6 @@ async function loadHimeji() {
   officeModel.position.y = -(officeFloor ? new THREE.Box3().setFromObject(officeFloor).max.y : seatData.seats[0]?.floor ?? 0);
   officeModel.updateMatrixWorld(true);
   const office = buildRoom(ROOMS[0], { model: officeModel, floorMesh: officeFloor });
-  office.cutaway = addHimejiCeiling(THREE, office.scene, layoutData.tables);
   return { office, officeModel, seatData, layoutData };
 }
 
